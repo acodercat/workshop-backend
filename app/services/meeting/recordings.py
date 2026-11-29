@@ -1,11 +1,14 @@
 """Making recordings — live or uploaded — that are archived to Meeting.
 
 The request-side half: starting a live recording, taking its audio and
-caption lines, closing it, registering an upload, retrying a failure, and
-reading a recording's state. Handing the closed recording to Meeting is
-the background half, :mod:`app.workers.meeting_archiver`.
+caption lines, closing it, registering an upload, retrying or dismissing a
+failure, and reading a recording's state or the list of those still on
+their way. Handing the closed recording to Meeting is the background half,
+:mod:`app.workers.meeting_archiver`.
 """
 
+import asyncio
+import logging
 import os
 import uuid
 from datetime import UTC, datetime
@@ -44,6 +47,8 @@ from app.schemas.meeting import (
     MediaRegistration,
     MediaUploadUrlRequest,
     RecordingDetail,
+    RecordingList,
+    RecordingSummary,
     TranscriptLine,
 )
 from app.services import file_storage
@@ -58,6 +63,13 @@ MAX_WINDOW_BYTES = SAMPLE_RATE * BYTES_PER_SAMPLE * 10
 # A caption's translation is a convenience during the meeting: when Meeting
 # cannot give one now, the line is kept without it.
 _TRANSLATION_CAN_WAIT = (MeetingUnavailable, MeetingRefused, MeetingRateLimited, OutputError)
+# The recordings the list shows: those not yet a meeting. An archived one is
+# a meeting in Meeting's list from then on.
+_UNSETTLED = (RecordingStatus.RECORDING, RecordingStatus.ARCHIVING, RecordingStatus.FAILED)
+# Most recordings the list answers with, newest first.
+MAX_LISTED_RECORDINGS = 50
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_id(recording_id: str) -> uuid.UUID:
@@ -86,6 +98,39 @@ async def _owned(
     if row is None:
         raise RecordingNotFoundError("No such recording.")
     return row
+
+
+def _retryable(row: MeetingRecording) -> bool:
+    """Whether retrying can help: a failure whose cause may have passed — a
+    lost session can, no speech cannot."""
+    return row.status == RecordingStatus.FAILED and row.error is not None and not row.error.final
+
+
+async def list_unsettled(db: AsyncSession, user_id: int) -> RecordingList:
+    """The user's recordings not yet a meeting: still recording, archiving,
+    or failed and not yet dismissed."""
+    rows = (
+        await db.execute(
+            select(MeetingRecording)
+            .where(MeetingRecording.user_id == user_id, MeetingRecording.status.in_(_UNSETTLED))
+            .order_by(MeetingRecording.created_at.desc())
+            .limit(MAX_LISTED_RECORDINGS)
+        )
+    ).scalars()
+    return RecordingList(
+        items=[
+            RecordingSummary(
+                id=str(row.id),
+                kind=row.kind,
+                status=row.status,
+                title=row.title,
+                time=row.meeting_time,
+                error=row.error,
+                retryable=_retryable(row),
+            )
+            for row in rows
+        ]
+    )
 
 
 async def detail(db: AsyncSession, user_id: int, recording_id: str) -> RecordingDetail:
@@ -119,9 +164,7 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
         archived_meeting_id=(
             HOSTED_PREFIX + row.archived_meeting_id if row.archived_meeting_id else None
         ),
-        retryable=row.status == RecordingStatus.FAILED
-        and row.error is not None
-        and not row.error.final,
+        retryable=_retryable(row),
     )
 
 
@@ -260,7 +303,7 @@ async def retry(
     """Queue a failed recording again, acting as the session that asks —
     the one it had may be what failed."""
     row = await _owned(db, user_id, recording_id, for_update=True)
-    if row.status != RecordingStatus.FAILED or row.error is None or row.error.final:
+    if not _retryable(row):
         raise RecordingConflictError("This recording cannot be retried.")
     row.status = RecordingStatus.ARCHIVING
     row.error = None
@@ -269,6 +312,28 @@ async def retry(
     row.identity_session_id = session_id
     row.updated_at = datetime.now(UTC)
     await db.commit()
+
+
+async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
+    """Delete a failed recording, which nothing will archive any more, and
+    let its upload go. Its windows and lines go with it (``ON DELETE
+    CASCADE``); the uploaded object is deleted after the commit, as the
+    archiver does with one it has finished with."""
+    row = await _owned(db, user_id, recording_id, for_update=True)
+    if row.status != RecordingStatus.FAILED:
+        raise RecordingConflictError("Only a failed recording can be dismissed.")
+    media_key = row.media_key
+    await db.delete(row)
+    await db.commit()
+    if media_key:
+        try:
+            await asyncio.to_thread(
+                file_storage.delete, file_storage.MEETING_MEDIA_POLICY, media_key
+            )
+        except Exception:
+            # The row is gone; the bucket keeps an orphan, which costs
+            # storage, not correctness.
+            logger.warning("could not delete dismissed upload %s", media_key)
 
 
 def media_extension(filename: str) -> str:

@@ -190,6 +190,23 @@ class RecordingDetail(BaseModel):
     retryable: bool
 
 
+class RecordingSummary(BaseModel):
+    """A recording still on its way to becoming a meeting — recording,
+    archiving, or failed and not yet dismissed — as the list shows it."""
+
+    id: str
+    kind: RecordingKind
+    status: RecordingStatus
+    title: str
+    time: datetime
+    error: RecordingError | None
+    retryable: bool
+
+
+class RecordingList(BaseModel):
+    items: list[RecordingSummary]
+
+
 class LiveStart(BaseModel):
     title: _Title
     notes: _Notes = ""

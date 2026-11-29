@@ -43,6 +43,7 @@ from app.schemas.meeting import (
     RecordingCreated,
     RecordingDetail,
     RecordingFinish,
+    RecordingList,
     RecycleBinDeletion,
     RecycleBinDeletionResult,
     TranscriptLineUpdate,
@@ -259,6 +260,16 @@ async def register_recording_upload(
     return RecordingCreated(id=recording_id)
 
 
+@router.get("/meeting-recordings")
+async def list_recordings(
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> RecordingList:
+    """The recordings not yet a meeting — recording, archiving, or failed —
+    newest first."""
+    return await recordings.list_unsettled(db, principal.user.id)
+
+
 @router.get("/meeting-recordings/{recording_id}")
 async def get_recording(
     recording_id: str,
@@ -314,6 +325,16 @@ async def finish_recording(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await recordings.finish(db, principal.user.id, recording_id, units=body.units)
+
+
+@router.delete("/meeting-recordings/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_recording(
+    recording_id: str,
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete a failed recording. Any other is ``recording_conflict``."""
+    await recordings.dismiss(db, principal.user.id, recording_id)
 
 
 @router.post("/meeting-recordings/{recording_id}/retry", status_code=status.HTTP_202_ACCEPTED)
