@@ -70,10 +70,14 @@ class FakeMeeting:
         # acknowledges and then does not show.
         self.drop_writes = False
         self.deny = False
+        # When set, every call is refused as one this account may not make.
+        self.forbid = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.deny:
             return httpx.Response(200, json={"code": 401})
+        if self.forbid:
+            return httpx.Response(403)
         path = request.url.path
         body = json.loads(request.content) if request.content else {}
         if path == "/meeting/api/v1/info" and request.method == "GET":
@@ -90,7 +94,11 @@ class FakeMeeting:
                 self.record["meeting_info"]["meeting_name"] = body["meeting_name"]
             return httpx.Response(200, json={"code": 0})
         if path == "/meeting/api/v1/meeting" and request.method == "DELETE":
-            self.deleted.append(body["meeting_id"])
+            # Meeting reads a DELETE's parameters from the query string.
+            meeting_id = request.url.params.get("meeting_id")
+            if meeting_id is None or request.content:
+                return httpx.Response(400)
+            self.deleted.append(meeting_id)
             return httpx.Response(200, json={"code": 0})
         if path == "/meeting/api/v1/list":
             return httpx.Response(

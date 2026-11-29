@@ -17,12 +17,17 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from app.errors import (
     AccountFrozenError,
     AccountLockedError,
+    EmailTakenError,
     IdentityProviderRateLimitedError,
     IdentityProviderRejectedError,
     IdentityProviderUnavailableError,
     InvalidCredentialsError,
+    InvalidVerificationCodeError,
     NamePolicyError,
+    NotRegisteredError,
     PasswordPolicyError,
+    PasswordReusedError,
+    RegistrationRestrictedError,
 )
 from app.integrations.meeting.accounts import MeetingAccounts
 from app.integrations.meeting.transport import MeetingSession, MeetingTransport, open_meeting_http
@@ -35,6 +40,9 @@ _PUBLIC_PEM = (
     .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     .decode()
 )
+
+# A new password Meeting's rules accept: 8 bytes, every kind of character.
+_NEW_PASSWORD = "Pw1234!x"
 
 
 def _ok(data=None, *, passport: str | None = None) -> httpx.Response:
@@ -173,6 +181,9 @@ async def test_meeting_saying_signed_out_rejects_the_credential(response) -> Non
     [
         httpx.Response(502),
         httpx.Response(429),
+        # Forbidden is a refusal of the request, not a signed-out session.
+        httpx.Response(403),
+        httpx.Response(200, json={"code": "403"}),
         httpx.Response(200, text="<html>gateway</html>"),
         httpx.Response(200, json={"code": "5000"}),
     ],
@@ -224,13 +235,76 @@ async def test_account_request_refusals_carry_meetings_code() -> None:
     assert caught.value.details == {"code": "3002"}
 
 
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("804", RegistrationRestrictedError),
+        ("2002", EmailTakenError),
+        ("2005", PasswordPolicyError),
+        ("2100", InvalidVerificationCodeError),
+        ("2102", IdentityProviderRateLimitedError),
+        ("500", IdentityProviderUnavailableError),
+        # On a registration "not found" may be the invitation code, so it is
+        # not read as a claim about the email.
+        ("802", IdentityProviderRejectedError),
+    ],
+)
+async def test_registration_refusals_map_to_what_the_user_should_do(code, error) -> None:
+    async with _provider(lambda _request: httpx.Response(200, json={"code": code})) as provider:
+        with pytest.raises(error):
+            await provider.register(
+                email="a@example.com",
+                password=_NEW_PASSWORD,
+                code="123456",
+                name="A",
+                invite_code="INV",
+            )
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("802", NotRegisteredError),
+        ("2007", PasswordReusedError),
+        ("2100", InvalidVerificationCodeError),
+    ],
+)
+async def test_password_reset_refusals_map_to_what_the_user_should_do(code, error) -> None:
+    async with _provider(lambda _request: httpx.Response(200, json={"code": code})) as provider:
+        with pytest.raises(error):
+            await provider.reset_password(
+                email="a@example.com", password=_NEW_PASSWORD, code="123456"
+            )
+
+
+async def test_a_recovery_code_for_an_unknown_email_says_so() -> None:
+    async with _provider(lambda _request: httpx.Response(200, json={"code": "802"})) as provider:
+        with pytest.raises(NotRegisteredError):
+            await provider.send_verification_code(
+                email="a@example.com", purpose="recover", invite_code=None
+            )
+
+
 async def test_account_requests_are_throttled_as_such() -> None:
     async with _provider(lambda _request: httpx.Response(429)) as provider:
         with pytest.raises(IdentityProviderRateLimitedError):
-            await provider.reset_password(email="a@example.com", password="pw123456", code="123456")
+            await provider.reset_password(
+                email="a@example.com", password=_NEW_PASSWORD, code="123456"
+            )
 
 
-@pytest.mark.parametrize("password", ["short", "x" * 16, "密密密密密密"])  # 18 bytes
+@pytest.mark.parametrize(
+    "password",
+    [
+        "Sh0rt!",
+        "Pw1234!x" * 2,  # 16 bytes
+        "密密密密密密",  # 18 bytes
+        "pw1234!x",  # no uppercase
+        "PW1234!X",  # no lowercase
+        "Pwabcd!x",  # no digit
+        "Pw12345x",  # no symbol
+    ],
+)
 async def test_new_passwords_meet_meetings_rules_before_it_is_asked(password) -> None:
     async with _provider(lambda _request: pytest.fail("must not call Meeting")) as provider:
         with pytest.raises(PasswordPolicyError):
@@ -244,7 +318,7 @@ async def test_a_name_over_meetings_bound_is_refused_before_it_is_asked() -> Non
         with pytest.raises(NamePolicyError) as caught:
             await provider.register(
                 email="a@example.com",
-                password="pw123456",
+                password=_NEW_PASSWORD,
                 code="123456",
                 name="密" * 14,  # 42 bytes
                 invite_code=None,
@@ -263,7 +337,7 @@ async def test_registration_forwards_an_invitation_code() -> None:
     async with _provider(handler) as provider:
         await provider.register(
             email="a@example.com",
-            password="pw123456",
+            password=_NEW_PASSWORD,
             code="123456",
             name="Alice",
             invite_code="INV",

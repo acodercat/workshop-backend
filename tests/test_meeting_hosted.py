@@ -13,6 +13,7 @@ import pytest
 from app.errors import (
     MeetingChangedError,
     MeetingRecordUnreadableError,
+    MeetingRefusedError,
     MeetingSaveUnconfirmedError,
     MeetingSessionExpiredError,
 )
@@ -112,6 +113,22 @@ async def test_meeting_denying_the_session_ends_it_here(monkeypatch) -> None:
     assert ended == [ctx.session_id]
 
 
+async def test_meeting_forbidding_a_request_leaves_the_session(monkeypatch) -> None:
+    # A 403 refuses the one request; signing the user out over it would end
+    # a session Meeting still honours.
+    async def end_refused_session(session_id, *, refused):
+        pytest.fail("a 403 must not end the session")
+
+    monkeypatch.setattr(meeting_context, "end_refused_session", end_refused_session)
+    fake = FakeMeeting()
+    fake.forbid = True
+    async with meeting_context_for(fake) as ctx:
+        with pytest.raises(MeetingRefusedError) as caught:
+            await hosted.meeting_detail(ctx, "m1")
+
+    assert caught.value.details == {"code": "403"}
+
+
 async def test_a_page_past_the_end_answers_with_the_last_page() -> None:
     fake = FakeMeeting()
     fake.list_pages = {
@@ -184,3 +201,25 @@ async def test_a_rotated_passport_is_handed_to_the_owner() -> None:
 
     assert rotations == [("stale", "fresh")]
     assert actor.session.passport == "fresh"
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+async def test_a_query_method_with_a_body_is_refused_before_it_is_sent(method) -> None:
+    # Meeting reads these methods' parameters from the query string, so a
+    # body would be dropped there and the call would act on nothing.
+    def handler(request: httpx.Request) -> httpx.Response:
+        pytest.fail("must not reach Meeting")
+
+    async with open_meeting_http(
+        "https://meeting.test", transport=httpx.MockTransport(handler)
+    ) as http:
+        transport = MeetingTransport(
+            http, app_id="2", cookie_name="passport", accept_language="zh-HK", timeout=5
+        )
+        with pytest.raises(ValueError):
+            await transport.call(
+                method,
+                "/meeting/api/v1/meeting",
+                MeetingActor(MeetingSession("p", "d")),
+                body={"meeting_id": "a"},
+            )

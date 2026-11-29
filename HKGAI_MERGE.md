@@ -211,6 +211,12 @@ deleted here — resolve `git rm` — or as silent additions, which go too:
 
 Probe: `grep -rln "app.services.auth\|apply_referral_reward\|render_register_verification" app/ tests/ scripts/` prints nothing.
 
+Three of metaseq's error types are back under their own names, raised now by Meeting's refusals
+(`app/services/identity/provider.py`): `EmailTakenError`, `InvalidVerificationCodeError` and
+`NotRegisteredError`. Same names and `error_type`s on purpose, so the frontend copy stays shared —
+but a merge that brings metaseq's definitions in may land them beside ours rather than on top. Keep
+the ones in the *Sign-in and account* section; `ruff check` (F811) fails while there are two.
+
 ## Excluding payment (充值) — the one thing a plain merge gets wrong
 
 **A plain merge brings the whole payment stack in, with zero conflicts.** hkgai has never held

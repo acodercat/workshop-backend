@@ -13,6 +13,8 @@ the meeting workspace to act as the user (:mod:`app.services.meeting.delegation`
 """
 
 import logging
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -21,12 +23,17 @@ from app.errors import (
     AccountInactiveError,
     AccountLockedError,
     AppError,
+    EmailTakenError,
     IdentityProviderRateLimitedError,
     IdentityProviderRejectedError,
     IdentityProviderUnavailableError,
     InvalidCredentialsError,
+    InvalidVerificationCodeError,
     NamePolicyError,
+    NotRegisteredError,
     PasswordPolicyError,
+    PasswordReusedError,
+    RegistrationRestrictedError,
 )
 from app.integrations.meeting.accounts import MeetingAccount, MeetingAccounts, PasswordTooLong
 from app.integrations.meeting.transport import (
@@ -48,6 +55,13 @@ CodePurpose = Literal["register", "recover"]
 # Meeting's bounds on a password it will store, in bytes...
 MIN_PASSWORD_BYTES = 8
 MAX_PASSWORD_BYTES = 15
+# ...the kinds of character it must contain — lowercase, uppercase, digit,
+# symbol. Meeting names its own symbols; "anything but an ASCII letter or
+# digit" is looser on purpose, so this check never refuses a password
+# Meeting would take, and Meeting's own ``2005`` answers the rest...
+_PASSWORD_CHARACTER_KINDS = tuple(
+    re.compile(kind) for kind in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]")
+)
 # ...and on a display name.
 MAX_NAME_BYTES = 40
 
@@ -119,12 +133,51 @@ def _sign_in_error(exc: MeetingError) -> AppError:
     return _unavailable()
 
 
-def _account_request_error(exc: MeetingError) -> AppError:
+def _password_policy_error() -> PasswordPolicyError:
+    return PasswordPolicyError(
+        f"Password must be {MIN_PASSWORD_BYTES}-{MAX_PASSWORD_BYTES} bytes and contain "
+        "a lowercase letter, an uppercase letter, a digit and a symbol.",
+        details={"min_bytes": MIN_PASSWORD_BYTES, "max_bytes": MAX_PASSWORD_BYTES},
+    )
+
+
+def _account_rate_limited() -> IdentityProviderRateLimitedError:
+    return IdentityProviderRateLimitedError("Too many requests to the identity provider.")
+
+
+# Builds the error one refusal code stands for.
+_Refusal = Callable[[], AppError]
+
+# What the codes Meeting refuses an account request with — a code, a
+# registration, a password reset — mean. A code missing from here reaches
+# the client as IdentityProviderRejectedError carrying it.
+_ACCOUNT_REFUSALS: dict[str, _Refusal] = {
+    "500": _unavailable,
+    "804": lambda: RegistrationRestrictedError("This email needs an invitation code."),
+    "2002": lambda: EmailTakenError("This email is already registered."),
+    "2005": _password_policy_error,
+    "2007": lambda: PasswordReusedError("This password was used recently."),
+    "2100": lambda: InvalidVerificationCodeError("The verification code is invalid."),
+    "2102": _account_rate_limited,
+}
+# ``802`` is "not found". On a password reset only the email can be missing;
+# on a registration it may be the invitation code, so there it stays a bare
+# refusal rather than a claim about the email.
+_RECOVERY_REFUSALS: dict[str, _Refusal] = {
+    **_ACCOUNT_REFUSALS,
+    "802": lambda: NotRegisteredError("No account is registered with this email."),
+}
+
+
+def _account_request_error(exc: MeetingError, refusals: dict[str, _Refusal]) -> AppError:
     """For the calls made before anyone is signed in: codes, registration,
     password reset."""
     if isinstance(exc, MeetingRateLimited):
-        return IdentityProviderRateLimitedError("Too many requests to the identity provider.")
+        return _account_rate_limited()
     if isinstance(exc, MeetingRefused):
+        refusal = refusals.get(exc.code)
+        if refusal is not None:
+            return refusal()
         return IdentityProviderRejectedError(
             "The identity provider declined the request.", details={"code": exc.code}
         )
@@ -132,11 +185,10 @@ def _account_request_error(exc: MeetingError) -> AppError:
 
 
 def _check_new_password(password: str) -> None:
-    if not MIN_PASSWORD_BYTES <= len(password.encode()) <= MAX_PASSWORD_BYTES:
-        raise PasswordPolicyError(
-            f"Password must be {MIN_PASSWORD_BYTES}-{MAX_PASSWORD_BYTES} bytes.",
-            details={"min_bytes": MIN_PASSWORD_BYTES, "max_bytes": MAX_PASSWORD_BYTES},
-        )
+    if not MIN_PASSWORD_BYTES <= len(password.encode()) <= MAX_PASSWORD_BYTES or not all(
+        kind.search(password) for kind in _PASSWORD_CHARACTER_KINDS
+    ):
+        raise _password_policy_error()
 
 
 class MeetingIdentityProvider:
@@ -218,12 +270,14 @@ class MeetingIdentityProvider:
     async def send_verification_code(
         self, *, email: str, purpose: CodePurpose, invite_code: str | None
     ) -> None:
+        recover = purpose == "recover"
         try:
             await self._accounts.send_verify_code(
-                email=email, recover=purpose == "recover", invitation_code=invite_code
+                email=email, recover=recover, invitation_code=invite_code
             )
         except MeetingError as exc:
-            raise _account_request_error(exc) from exc
+            refusals = _RECOVERY_REFUSALS if recover else _ACCOUNT_REFUSALS
+            raise _account_request_error(exc, refusals) from exc
 
     async def register(
         self, *, email: str, password: str, code: str, name: str, invite_code: str | None
@@ -242,11 +296,11 @@ class MeetingIdentityProvider:
                 email=email, password=password, code=code, name=name, invitation_code=invite_code
             )
         except MeetingError as exc:
-            raise _account_request_error(exc) from exc
+            raise _account_request_error(exc, _ACCOUNT_REFUSALS) from exc
 
     async def reset_password(self, *, email: str, password: str, code: str) -> None:
         _check_new_password(password)
         try:
             await self._accounts.forget_password(email=email, password=password, code=code)
         except MeetingError as exc:
-            raise _account_request_error(exc) from exc
+            raise _account_request_error(exc, _RECOVERY_REFUSALS) from exc

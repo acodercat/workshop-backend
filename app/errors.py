@@ -131,12 +131,23 @@ class AccountLockedError(AppError):
 
 
 class PasswordPolicyError(AppError):
-    """A new password the identity provider would not accept. Checked here
-    first because the provider answers a bad one with nothing a user can
-    act on. ``details`` carries the bounds, in bytes."""
+    """A new password the identity provider would not accept: outside its
+    length bounds, or missing one of the kinds of character it requires
+    (lowercase, uppercase, digit, symbol). Checked here first because the
+    provider answers a bad one with nothing a user can act on. ``details``
+    carries the bounds, in bytes."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "password_policy"
+
+
+class PasswordReusedError(AppError):
+    """A new password the identity provider refuses because the account has
+    used it recently. Not a :class:`PasswordPolicyError`: the password is
+    well-formed, and no check here could have known."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "password_reused"
 
 
 class NamePolicyError(AppError):
@@ -146,6 +157,40 @@ class NamePolicyError(AppError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "name_policy"
+
+
+class InvalidVerificationCodeError(AppError):
+    """The emailed code is wrong, expired, or already spent. Wrong and
+    expired collapse to one reason because the way out is the same: a new
+    code."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "invalid_verification_code"
+
+
+class EmailTakenError(AppError):
+    """Registration with an email the identity provider already has an
+    account for. The provider says so to anyone who asks, so passing it on
+    discloses nothing it does not; the way out is to sign in."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "email_taken"
+
+
+class NotRegisteredError(AppError):
+    """A password reset for an email the identity provider has no account
+    for; the way out is to register."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "not_registered"
+
+
+class RegistrationRestrictedError(AppError):
+    """The identity provider does not let this email register on its own —
+    it needs a valid invitation code."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "registration_restricted"
 
 
 class IdentityProviderUnavailableError(AppError):

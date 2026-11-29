@@ -16,6 +16,8 @@ it to the next request for the same host — the next request being some
 
 **Two layers of status.** A call can fail as HTTP, or succeed as HTTP and
 carry a refusal in the envelope's ``code``. :func:`envelope` reads both.
+Only a 401 says the session is over; a 403 is a refusal of the one
+request, and the session it was made with stands.
 """
 
 import http.cookiejar
@@ -32,8 +34,14 @@ import httpx
 OK_CODES = frozenset({"0", "200"})
 # Envelope codes meaning "this session is not signed in", on calls made
 # with one. ``2001`` doubles as "wrong password" on the sign-in call, which
-# reads the envelope itself for that reason.
-DENIED_CODES = frozenset({"401", "403", "2001"})
+# reads the envelope itself for that reason. ``403`` is not one of them:
+# Meeting answers it for a request this account may not make, and ending
+# the session over it would sign the user out for asking.
+DENIED_CODES = frozenset({"401", "2001"})
+
+# Methods whose parameters Meeting reads from the query string rather than
+# a JSON body — its own web client's SDK sends them that way.
+_QUERY_METHODS = frozenset({"GET", "DELETE"})
 
 # Meeting identifies the kind of client by this header; ``0`` is the web
 # client, the only kind whose API this backend has been shown.
@@ -58,7 +66,8 @@ class MeetingRateLimited(MeetingError):
 
 
 class MeetingRefused(MeetingError):
-    """Meeting understood the request and declined it, with a code of its own."""
+    """Meeting understood the request and declined it. ``code`` is the
+    envelope's, or ``"403"`` when the refusal came as that HTTP status."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -108,12 +117,12 @@ def envelope(response: httpx.Response, *, signed_in: bool = True) -> Any:
     Meeting reports most refusals inside one.
 
     ``signed_in`` says whether the call carried a session. Only then can a
-    401 / 403 / ``2001`` mean "this session is not signed in"; on a call
-    made before anyone is (registration, a code, a password reset) the same
+    401 / ``2001`` mean "this session is not signed in"; on a call made
+    before anyone is (registration, a code, a password reset) the same
     answers are refusals of the request, and are raised as such.
     """
-    if not signed_in and response.status_code in (401, 403):
-        raise MeetingRefused(str(response.status_code))
+    if not signed_in and response.status_code == 401:
+        raise MeetingRefused("401")
     raise_for_http(response)
     try:
         payload = response.json()
@@ -132,8 +141,10 @@ def envelope(response: httpx.Response, *, signed_in: bool = True) -> Any:
 def raise_for_http(response: httpx.Response) -> None:
     if response.status_code == 429:
         raise MeetingRateLimited
-    if response.status_code in (401, 403):
+    if response.status_code == 401:
         raise MeetingDenied
+    if response.status_code == 403:
+        raise MeetingRefused("403")
     if not response.is_success:
         raise MeetingUnavailable(f"HTTP {response.status_code}")
 
@@ -173,6 +184,8 @@ class MeetingTransport:
         # that carries a session cookie somewhere else on the host.
         if not path.startswith("/meeting/"):
             raise ValueError(f"not a Meeting API path: {path!r}")
+        if body is not None and method in _QUERY_METHODS:
+            raise ValueError(f"{method} takes its parameters in the query, not a body")
         headers = {
             "x-app-id": self._app_id,
             "x-device-id": actor.session.device_id,
@@ -190,7 +203,7 @@ class MeetingTransport:
         return self._http.build_request(
             method,
             path,
-            json=body if method != "GET" else None,
+            json=body,
             params=query or None,
             headers=headers,
             timeout=httpx.Timeout(seconds),

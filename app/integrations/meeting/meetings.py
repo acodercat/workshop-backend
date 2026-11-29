@@ -121,7 +121,7 @@ class MeetingMeetings:
 
     async def delete(self, actor: MeetingActor, meeting_id: str) -> None:
         await self._transport.data(
-            "DELETE", "/meeting/api/v1/meeting", actor, body={"meeting_id": meeting_id}
+            "DELETE", "/meeting/api/v1/meeting", actor, params={"meeting_id": meeting_id}
         )
 
     async def rename(self, actor: MeetingActor, record: MeetingRecord, name: str) -> None:
