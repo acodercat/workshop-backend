@@ -315,10 +315,10 @@ async def retry(
 
 
 async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
-    """Delete a failed recording, which nothing will archive any more, and
-    let its upload go. Its windows and lines go with it (``ON DELETE
-    CASCADE``); the uploaded object is deleted after the commit, as the
-    archiver does with one it has finished with."""
+    """Delete a failed recording — the user giving up on it, retryable or
+    not — and let its upload go. Its windows and lines go with it (``ON
+    DELETE CASCADE``); the uploaded object is deleted after the commit, as
+    the archiver does with one it has finished with."""
     row = await _owned(db, user_id, recording_id, for_update=True)
     if row.status != RecordingStatus.FAILED:
         raise RecordingConflictError("Only a failed recording can be dismissed.")
