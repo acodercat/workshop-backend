@@ -228,7 +228,9 @@ async def lifespan(app: FastAPI):
         async with open_meeting_clients() as meeting_clients:
             app.state.meeting_clients = meeting_clients
             app.state.identity_provider = MeetingIdentityProvider(
-                meeting_clients.accounts, issuer=settings.meeting_service_url
+                meeting_clients.accounts,
+                issuer=settings.meeting_service_url,
+                invitation_code=settings.meeting_invitation_code,
             )
             logger.info("API started")
             yield

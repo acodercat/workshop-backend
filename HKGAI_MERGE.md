@@ -204,12 +204,23 @@ Customers sign in through Meeting (`app/services/identity/`); metaseq still
 signs them in locally. Its auth code lands as modify/delete conflicts once
 deleted here — resolve `git rm` — or as silent additions, which go too:
 
-- `app/services/auth/`, `app/services/credits/referral.py`, `tests/test_{admin_invite,email_change,password_login,register_enumeration,sudo_gate,verification_cooldown}.py`, `scripts/{create_invite_code,seed_users,test_send_verify_email}.py`
-- endpoints `POST /auth/access-tokens-by-code`, `GET /me/referral`, `POST /me/verification-codes`, `PUT /me/password`, `POST /me/email/verification-codes`, `PUT /me/email`, `POST /invite-codes` (admin)
-- `config.py`: `register_code_*`, `invite_referral_*`; `app/services/redis.py`: `email_verify` / `email_change` / `sudo_code` keys; `app/services/email/templates.py`: the `*_verification` renderers
+- `app/services/auth/`, `tests/test_{email_change,password_login,register_enumeration,sudo_gate,verification_cooldown}.py`, `scripts/{create_invite_code,seed_users,test_send_verify_email}.py`
+- endpoints `POST /auth/access-tokens-by-code`, `POST /me/verification-codes`, `PUT /me/password`, `POST /me/email/verification-codes`, `PUT /me/email`
+- `config.py`: `register_code_*`; `app/services/redis.py`: `email_verify` / `email_change` / `sudo_code` keys; `app/services/email/templates.py`: the `*_verification` renderers
 - `user.token_version` and `user_email_key` are dropped in `e4b8a1c6d9f2`, and `user.password_hash` in `a73ebb235d0c`: a metaseq `User` that declares any of them is a column this database does not have
 
-Probe: `grep -rln "app.services.auth\|apply_referral_reward\|render_register_verification" app/ tests/ scripts/` prints nothing.
+Probe: `grep -rln "app.services.auth\|render_register_verification" app/ tests/ scripts/` prints nothing.
+
+**Invite codes stay local.** Registering through this app takes one of its own invite codes, as
+on metaseq; only the account is created at Meeting, which is shown the deployment's one
+invitation (`meeting_invitation_code`) instead. So metaseq's invite and referral code is kept —
+in `app/services/invite.py` rather than `app/services/auth/invite.py`, because the redemption
+moves: a registration checks the code (`check_redeemable`) before Meeting is asked, and redeems
+it (`redeem_invite`) in the first sign-in's provisioning transaction (`identity/signin.py`).
+Kept as metaseq has them: `app/services/credits/referral.py`, `GET /me/referral`,
+`POST /invite-codes` (admin), `tests/test_admin_invite.py`, `invite_referral_*`. A metaseq edit to
+`app/services/auth/invite.py` lands as modify/delete — fold it into `app/services/invite.py`,
+then `git rm`. Any Meeting account may still sign in without one (no redemption, no reward).
 
 Three of metaseq's error types are back under their own names, raised now by Meeting's refusals
 (`app/services/identity/provider.py`): `EmailTakenError`, `InvalidVerificationCodeError` and

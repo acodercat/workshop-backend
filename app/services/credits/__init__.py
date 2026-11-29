@@ -40,6 +40,10 @@ from app.services.credits.check_in import (
     CheckInAlreadyClaimed,
     apply_check_in_reward,
 )
+from app.services.credits.referral import (
+    ReferralRewardAlreadyApplied,
+    apply_referral_reward,
+)
 from app.services.credits.reserve import reserve_for_turn
 from app.services.credits.settle import (
     refund_reservation,
@@ -58,12 +62,14 @@ __all__ = [
     "AdjustmentAlreadyApplied",
     "BalanceNotSettled",
     "CheckInAlreadyClaimed",
+    "ReferralRewardAlreadyApplied",
     "TopupAlreadyApplied",
     "TransactionKind",
     "TransactionRow",
     "apply_adjust",
     "apply_adjust_to",
     "apply_check_in_reward",
+    "apply_referral_reward",
     "apply_topup",
     "get_balance",
     "list_transactions",

@@ -3,8 +3,9 @@
 Accounts belong to the identity provider (Meeting); every endpoint here
 relays to it through :class:`~app.services.identity.provider.MeetingIdentityProvider`,
 and none of them touches a password beyond passing it on. What the backend adds is
-the local half: the account row a provider identity maps to, and the
-session a successful sign-in opens.
+the local half: the account row a provider identity maps to, the
+session a successful sign-in opens, and the invite code a registration
+through this app redeems (``app/services/invite.py``).
 
 All failure paths raise ``AppError`` subclasses (:mod:`app.errors`) that
 bubble up to ``app_error_handler`` — ``status_code`` and ``error_type``
@@ -27,9 +28,19 @@ from app.schemas.auth import (
 )
 from app.services.identity.provider import MeetingIdentityProvider
 from app.services.identity.signin import sign_in, sign_out
+from app.services.invite import check_redeemable
 from config import settings
 
 router = APIRouter()
+
+
+async def _check_invite(db: AsyncSession, code: str) -> None:
+    """Refuse an invite code that could not be redeemed now, then end the
+    read — the provider call that follows must not hold a connection."""
+    try:
+        await check_redeemable(db, code=code)
+    finally:
+        await db.rollback()
 
 
 @router.post("/auth/access-tokens", response_model=AccessTokenResponse)
@@ -70,16 +81,19 @@ async def logout(
 async def create_verification_code(
     request: Request,
     body: VerificationCodeRequest,
+    db: AsyncSession = Depends(get_db),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
 ):
     """Have the provider send a verification code to ``email``.
 
     The provider sends it and the provider checks it; nothing about the
-    code is stored here.
+    code is stored here. A registration code is only sent for an invite
+    code that could be redeemed now.
     """
-    await provider.send_verification_code(
-        email=body.email, purpose=body.purpose, invite_code=body.invite_code
-    )
+    # Present exactly on a registration code — the schema requires it there.
+    if body.invite_code is not None:
+        await _check_invite(db, body.invite_code)
+    await provider.send_verification_code(email=body.email, purpose=body.purpose)
 
 
 @router.post(
@@ -98,19 +112,26 @@ async def create_user(
 
     Two steps on purpose. Registration creates the provider's account and
     nothing else; the sign-in that follows is the *same* one every
-    returning user goes through, and is what creates the local account.
-    So there is one way an account comes to exist here, not two that have
-    to be kept equivalent — and if the second step fails, the provider
-    account still exists and signing in normally completes the job.
+    returning user goes through, and is what creates the local account —
+    redeeming ``invite_code`` as it does. So there is one way an account
+    comes to exist here, not two that have to be kept equivalent — and if
+    the second step fails, the provider account still exists and signing
+    in normally completes the job (without the invite).
+
+    The invite code is checked first, so a bad one never becomes an
+    account at the provider.
     """
+    await _check_invite(db, body.invite_code)
     await provider.register(
-        email=body.email,
+        email=body.email, password=body.password, code=body.code, name=body.name
+    )
+    signed_in = await sign_in(
+        db,
+        provider,
+        account=body.email,
         password=body.password,
-        code=body.code,
-        name=body.name,
         invite_code=body.invite_code,
     )
-    signed_in = await sign_in(db, provider, account=body.email, password=body.password)
     return LoggedInResponse(
         access_token=signed_in.access_token,
         token_type="bearer",

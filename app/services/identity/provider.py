@@ -196,10 +196,17 @@ class MeetingIdentityProvider:
 
     name = PROVIDER_NAME
 
-    def __init__(self, accounts: MeetingAccounts, *, issuer: str) -> None:
+    def __init__(
+        self, accounts: MeetingAccounts, *, issuer: str, invitation_code: str | None
+    ) -> None:
         self._accounts = accounts
         # The deployment vouching — stored as ``user_identity.issuer``.
         self.issuer = issuer
+        # The deployment's invitation from Meeting, presented on every
+        # registration. Meeting's to issue and this adapter's to present:
+        # the invite code a user types is this app's own and never reaches
+        # Meeting.
+        self._invitation_code = invitation_code or None
 
     def _grant(self, account: MeetingAccount, session: MeetingSession) -> ProviderGrant:
         return ProviderGrant(
@@ -267,21 +274,21 @@ class MeetingIdentityProvider:
         except MeetingError as exc:
             raise _unavailable() from exc
 
-    async def send_verification_code(
-        self, *, email: str, purpose: CodePurpose, invite_code: str | None
-    ) -> None:
+    async def send_verification_code(self, *, email: str, purpose: CodePurpose) -> None:
         recover = purpose == "recover"
         try:
             await self._accounts.send_verify_code(
-                email=email, recover=recover, invitation_code=invite_code
+                email=email,
+                recover=recover,
+                # Meeting checks the invitation when a registration code is
+                # asked for; a recovery has nothing to be invited to.
+                invitation_code=None if recover else self._invitation_code,
             )
         except MeetingError as exc:
             refusals = _RECOVERY_REFUSALS if recover else _ACCOUNT_REFUSALS
             raise _account_request_error(exc, refusals) from exc
 
-    async def register(
-        self, *, email: str, password: str, code: str, name: str, invite_code: str | None
-    ) -> None:
+    async def register(self, *, email: str, password: str, code: str, name: str) -> None:
         """Create the account at Meeting. Signs nobody in — the caller
         follows with :meth:`authenticate`, so a new account and a returning
         one enter through the same door."""
@@ -293,7 +300,11 @@ class MeetingIdentityProvider:
             )
         try:
             await self._accounts.register(
-                email=email, password=password, code=code, name=name, invitation_code=invite_code
+                email=email,
+                password=password,
+                code=code,
+                name=name,
+                invitation_code=self._invitation_code,
             )
         except MeetingError as exc:
             raise _account_request_error(exc, _ACCOUNT_REFUSALS) from exc

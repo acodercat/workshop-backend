@@ -1,15 +1,23 @@
-"""Invite codes and redemptions, read-only history.
+"""Invite codes and redemptions — the console's view of the front door.
 
-- ``GET /invite-codes?origin=&q=`` — every code, operator and referral.
-- ``GET /invite-redemptions``      — who joined on whose code.
+- ``GET  /invite-codes?origin=&q=``  — every code, operator and referral.
+- ``POST /invite-codes``             — issue a ``SYSTEM`` code.
+- ``GET  /invite-redemptions``       — who joined on whose code.
 
-Registration is at the Meeting service, with Meeting's own invitation
-codes, so nothing here is redeemed or issued. These tables are the
-read-only record of who joined on which local code.
+Registering through this app takes one of its invite codes (the account
+itself is created at Meeting, which is shown the deployment's own
+invitation), so this is the growth funnel: issuing is how an operator
+lets someone register, and the redemption list is the referral trail
+behind every referral reward.
+
+Issuing goes through :func:`app.services.invite.create_invite_code` — the
+same service the referral codes come from, so code generation, the
+origin/owner consistency check and collision retry are not
+re-implemented here.
 """
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
@@ -18,8 +26,13 @@ from app.common.pagination import paginate
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.user import User
-from app.schemas.admin.invite import InviteCodeResponse, InviteRedemptionResponse
+from app.schemas.admin.invite import (
+    InviteCodeCreate,
+    InviteCodeResponse,
+    InviteRedemptionResponse,
+)
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
+from app.services import invite as invite_service
 
 router = APIRouter(tags=["invites"])
 
@@ -78,6 +91,25 @@ async def list_invite_codes(
         items=[_to_code_response(code, username) for code, username in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
+
+
+@router.post(
+    "/invite-codes",
+    response_model=InviteCodeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_invite_code(ctx: StaffContext, body: InviteCodeCreate) -> InviteCodeResponse:
+    """Issue a ``SYSTEM`` invite code."""
+    code = await invite_service.create_invite_code(
+        ctx.db,
+        origin=InviteCodeOrigin.SYSTEM,
+        max_uses=body.max_uses,
+        note=body.note,
+    )
+    await ctx.db.commit()
+
+    await ctx.db.refresh(code)
+    return _to_code_response(code, None)
 
 
 @router.get(

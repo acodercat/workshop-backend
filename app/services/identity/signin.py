@@ -18,8 +18,9 @@ from app.models.user import User
 from app.services.identity.credentials import CredentialUnreadable, unseal
 from app.services.identity.federation import resolve_user
 from app.services.identity.provider import MeetingIdentityProvider
-from app.services.identity.provisioning import grant_welcome_credits
+from app.services.identity.provisioning import grant_referral_reward, grant_welcome_credits
 from app.services.identity.sessions import open_session, revoke_session
+from app.services.invite import INVITE_REFUSALS, redeem_invite
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,12 @@ class SignedIn:
 
 
 async def sign_in(
-    db: AsyncSession, provider: MeetingIdentityProvider, *, account: str, password: str
+    db: AsyncSession,
+    provider: MeetingIdentityProvider,
+    *,
+    account: str,
+    password: str,
+    invite_code: str | None = None,
 ) -> SignedIn:
     """Authenticate with the provider and open a local session.
 
@@ -40,14 +46,16 @@ async def sign_in(
        yet, so a refusal leaves no trace — and no database connection is
        held while it answers.
     2. The identity is resolved to a local account, created if this is the
-       first time it has been seen.
+       first time it has been seen. A new account redeems ``invite_code``,
+       the one its registration here carried, in the same transaction.
     3. The account must be ``ACTIVE`` *here*. The provider vouching for
        someone does not override an operator disabling them.
     4. A session row is opened holding the provider's credential, and the
        access token is minted naming it. Token and row share one lifetime.
-    5. Only after all of that commits is a new account's welcome grant
-       attempted (see :func:`~.provisioning.grant_welcome_credits` for why
-       it cannot ride in the same transaction).
+    5. Only after all of that commits are a new account's welcome grant and
+       its referrer's reward attempted (see
+       :func:`~.provisioning.grant_welcome_credits` for why they cannot ride
+       in the same transaction).
 
     If anything after step 1 fails, the session the provider just opened
     is ended there too, rather than left open with nothing here using it.
@@ -57,6 +65,11 @@ async def sign_in(
         user, identity, created = await resolve_user(db, grant.identity)
         if not is_user_active(user):
             raise AccountInactiveError("Account is not active")
+        referrer_user_id = (
+            await _redeem_registration_invite(db, code=invite_code, invitee_user_id=user.id)
+            if created and invite_code
+            else None
+        )
 
         lifetime = timedelta(minutes=settings.access_token_expire_minutes)
         session = await open_session(
@@ -74,8 +87,30 @@ async def sign_in(
 
     if created:
         await grant_welcome_credits(db, user_id=user_id)
+    if referrer_user_id is not None:
+        await grant_referral_reward(db, referrer_user_id=referrer_user_id, invitee_user_id=user_id)
     await db.refresh(user)
     return SignedIn(access_token=access_token, user=user)
+
+
+async def _redeem_registration_invite(
+    db: AsyncSession, *, code: str, invitee_user_id: int
+) -> int | None:
+    """Redeem the invite a registration carried; return whom it pays.
+
+    The registration checked the code before creating the account at the
+    provider, so a refusal here means it lost the race for its last use in
+    between. The account stays: it exists at the provider either way, and
+    any provider account may sign in here — the code is only this app's
+    front door, and the trail it leaves. So the sign-in goes on, unredeemed.
+    """
+    try:
+        redemption = await redeem_invite(db, code=code, invitee_user_id=invitee_user_id)
+    except INVITE_REFUSALS:
+        # Not the code itself: an operator's code is a way in.
+        logger.warning("new user %s signed in with an invite it could not redeem", invitee_user_id)
+        return None
+    return redemption.referrer_user_id
 
 
 async def sign_out(

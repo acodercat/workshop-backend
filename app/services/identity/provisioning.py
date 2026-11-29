@@ -114,6 +114,41 @@ async def grant_welcome_credits(db: AsyncSession, *, user_id: int) -> None:
         )
 
 
+async def grant_referral_reward(
+    db: AsyncSession, *, referrer_user_id: int, invitee_user_id: int
+) -> None:
+    """Pay the owner of the referral code a new account registered with.
+
+    Same posture as :func:`grant_welcome_credits`, for the same reasons:
+    after the provisioning commit, in its own transaction, best-effort —
+    the invitee is in either way, and a missed reward is an operator's
+    manual grant. ``referral-{invitee}`` is unique by construction, so a
+    retry pays once.
+    """
+    reward_credits = settings.invite_referral_reward_credits
+    if reward_credits <= 0:
+        return
+    try:
+        await credits.apply_referral_reward(
+            db,
+            referrer_user_id=referrer_user_id,
+            invitee_user_id=invitee_user_id,
+            amount_micro=micro_from_credits(reward_credits),
+            idempotency_key=f"referral-{invitee_user_id}",
+        )
+        await db.commit()
+    except credits.ReferralRewardAlreadyApplied:
+        pass
+    except Exception:
+        await db.rollback()
+        logger.exception(
+            "referral reward failed: referrer=%s invitee=%s — account created; "
+            "manual grant required",
+            referrer_user_id,
+            invitee_user_id,
+        )
+
+
 async def _reserve_next_user_id(db: AsyncSession) -> int:
     """Allocate the next ``user.id`` from its serial sequence.
 

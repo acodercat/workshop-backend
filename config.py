@@ -199,6 +199,14 @@ class Settings(BaseSettings):
         ),
         description="PEM public key Meeting's sign-in expects passwords encrypted under",
     )
+    # Meeting only lets invited addresses register. This deployment holds
+    # one invitation from it and presents it on every registration, so the
+    # user never sees it: the invite code they type is this app's own
+    # (``invite_code`` table), checked and redeemed here. Empty sends none.
+    meeting_invitation_code: str = Field(
+        default="1DY6AS",
+        description="The invitation code every registration presents to Meeting",
+    )
     meeting_request_timeout_seconds: float = Field(
         default=45.0,
         gt=0,
@@ -817,6 +825,17 @@ class Settings(BaseSettings):
     credit_welcome_grant_credits: int = Field(
         default=1000,
         description="Whole credits granted to every new user at first sign-in. Set to 0 to disable.",
+    )
+    # Invitations: registering through this app takes one of its own invite
+    # codes — an operator's ``SYSTEM`` code or a user's personal
+    # ``REFERRAL`` code — and a referral pays its owner.
+    invite_referral_max_uses: int = Field(
+        default=20,
+        description="Max successful registrations per user's personal referral code. Growth-control cap; raise to widen referral reach.",
+    )
+    invite_referral_reward_credits: int = Field(
+        default=500,
+        description="Whole credits granted to the referrer for each successful registration via their referral code. Set to 0 to disable referral rewards.",
     )
     # Daily check-in: a user claims a fixed credit reward once per business
     # day. Set the reward to 0 to disable the feature (403 on claim). The

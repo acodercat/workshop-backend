@@ -1,4 +1,4 @@
-"""User endpoints — own profile and the per-user SSE feed.
+"""User endpoints — own profile, referral code, and the per-user SSE feed.
 
 Nothing here changes a credential: the password and the email belong to
 the identity provider and are changed there (a password reset is relayed
@@ -18,8 +18,10 @@ from app.api.dependencies import get_db, get_user_event_hub
 from app.auth import authenticate_and_get_user, authenticate_for_streaming
 from app.models.user import User
 from app.rate_limit import limiter
-from app.schemas.user import ProfileUpdate, UserResponse
+from app.schemas.user import ProfileUpdate, ReferralResponse, UserResponse
+from app.services.invite import get_or_create_referral_code
 from app.services.user import UserEventHub, stream_user_events
+from config import settings
 
 router = APIRouter()
 
@@ -29,6 +31,25 @@ async def get_current_user(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> UserResponse:
     return UserResponse.model_validate(current_user)
+
+
+@router.get("/me/referral")
+async def get_referral(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> ReferralResponse:
+    """The caller's personal referral code + the per-referral reward.
+
+    Minted (and committed) on the first request — see
+    :func:`~app.services.invite.get_or_create_referral_code`.
+    """
+    code = await get_or_create_referral_code(db, user_id=current_user.id)
+    await db.commit()
+    return ReferralResponse(
+        code=code.code,
+        reward_credits=settings.invite_referral_reward_credits,
+        invited_count=code.used_count,
+    )
 
 
 @router.patch("/me")

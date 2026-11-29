@@ -193,6 +193,27 @@ class RegistrationRestrictedError(AppError):
     error_type = "registration_restricted"
 
 
+class InvalidInviteCodeError(AppError):
+    """This app's invite code doesn't exist or is disabled."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "invalid_invite_code"
+
+
+class InviteExpiredError(AppError):
+    """Invite code's ``expires_at`` has passed."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "invite_expired"
+
+
+class InviteExhaustedError(AppError):
+    """Invite code has reached its ``max_uses`` cap."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "invite_exhausted"
+
+
 class IdentityProviderUnavailableError(AppError):
     """The identity provider could not be reached, or answered with
     something that is not an answer. Nothing is wrong with the request —

@@ -216,16 +216,26 @@ compare-and-swap on `revision`, so two operators editing at once get a
 
 ### Invites (`app/api/admin/invite.py` — `/invite-codes`, `/invite-redemptions`)
 
-Read-only. Registration is at the Meeting service, which has invitation
-codes of its own, so no code here is issued or redeemed; these tables
-record who came in through whom on a local code.
+Issuing an operator code, and seeing who came in through whom.
+Registering through the app takes one of these codes (Meeting itself is
+shown the deployment's own invitation — see `CLAUDE.md`, *Invite codes*).
 
 | Route | What |
 |---|---|
 | `GET /invite-codes?origin=&q=` | Codes, newest first; `REFERRAL` rows carry their owner. `used_count` / `max_uses` is the whole state. |
+| `POST /invite-codes` | Mint a `SYSTEM` code (`max_uses` 1–10000, or `null` for unlimited) |
 | `GET /invite-redemptions` | Who redeemed what, invitee and referrer both resolved through aliased joins |
 
-No delete and no edit: the history is itself the record.
+**Only `SYSTEM` codes are mintable here.** A `REFERRAL` code is a
+user's own, minted on first request (`GET /me/referral`) and capped by
+`invite_referral_max_uses`; letting an operator conjure one would hand
+out someone else's referral credit. The endpoint calls the same
+`invite_service.create_invite_code` referral codes are minted through —
+one code path, never a second implementation of it.
+
+The redemption history names every account a code let through. No
+delete and no edit: exhausting a code is setting `max_uses`, and that history is
+itself the record.
 
 ### Dashboard (`app/api/admin/stats.py`, `app/services/credits/analytics.py`)
 

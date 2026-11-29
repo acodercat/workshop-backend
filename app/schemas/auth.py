@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.common.email import NormalizedEmail
 from app.schemas.user import UserResponse
@@ -10,12 +10,19 @@ from app.schemas.user import UserResponse
 # so these bodies are requests *to be relayed*, and validate only what any
 # request must: that the email is an email, that the code is six digits,
 # that nothing is unboundedly long. The provider's own rules — how long a
-# password may be, which invite codes exist — belong to its adapter
-# (``identity/provider.py``), the one place that speaks for it.
+# password may be — belong to its adapter (``identity/provider.py``), the
+# one place that speaks for it.
+#
+# The one thing here that is not relayed is ``invite_code``: it is this
+# app's own (``app/services/invite.py``), checked and redeemed here. The
+# provider is shown the deployment's invitation instead.
 
 # Generous on purpose: an upper bound on what is accepted off the wire,
 # not a password policy.
 _MAX_PASSWORD_LENGTH = 128
+
+# ``invite_code.code`` is ``String(32)``.
+_InviteCodeText = Annotated[str, Field(min_length=1, max_length=32)]
 
 
 class AccessTokenResponse(BaseModel):
@@ -35,20 +42,27 @@ class VerificationCodeRequest(_IdentifierBody):
 
     ``purpose`` says which request the code will prove: the provider
     issues a different kind for each and will not accept one for the
-    other. ``invite_code`` is forwarded when registering with one."""
+    other. A registration code needs the invite code the registration
+    will redeem, so a bad one is refused before an email goes out."""
 
     purpose: Literal["register", "recover"] = "register"
-    invite_code: str | None = Field(default=None, min_length=1, max_length=64)
+    invite_code: _InviteCodeText | None = None
+
+    @model_validator(mode="after")
+    def _a_registration_is_invited(self) -> Self:
+        if self.purpose == "register" and self.invite_code is None:
+            raise ValueError("invite_code is required for a registration code")
+        return self
 
 
 class RegisterRequest(_IdentifierBody):
     """Body for ``POST /users`` — create an account at the provider and
-    sign straight in to it."""
+    sign straight in to it, redeeming one of this app's invite codes."""
 
     password: str = Field(..., min_length=1, max_length=_MAX_PASSWORD_LENGTH)
     code: str = Field(..., pattern=r"^\d{6}$")
     name: str = Field(..., min_length=1, max_length=255)
-    invite_code: str | None = Field(default=None, min_length=1, max_length=64)
+    invite_code: _InviteCodeText
 
 
 class PasswordResetRequest(_IdentifierBody):

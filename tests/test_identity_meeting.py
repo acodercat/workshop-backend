@@ -34,6 +34,7 @@ from app.integrations.meeting.transport import MeetingSession, MeetingTransport,
 from app.services.identity.provider import CredentialRejected, MeetingIdentityProvider
 
 _ORIGIN = "https://meeting.test"
+_INVITATION = "DEPLOY"
 _PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _PUBLIC_PEM = (
     _PRIVATE_KEY.public_key()
@@ -63,7 +64,9 @@ async def _provider(handler):
             http, app_id="2", cookie_name="passport", accept_language="zh-HK", timeout=5
         )
         yield MeetingIdentityProvider(
-            MeetingAccounts(transport, login_public_key=_PUBLIC_PEM), issuer=_ORIGIN
+            MeetingAccounts(transport, login_public_key=_PUBLIC_PEM),
+            issuer=_ORIGIN,
+            invitation_code=_INVITATION,
         )
 
 
@@ -106,9 +109,7 @@ async def test_a_session_cookie_is_never_replayed_for_someone_else() -> None:
 
     async with _provider(handler) as provider:
         await provider.authenticate("a@example.com", "pw123456")
-        await provider.send_verification_code(
-            email="b@example.com", purpose="register", invite_code=None
-        )
+        await provider.send_verification_code(email="b@example.com", purpose="register")
 
     assert cookies[-1] is None
 
@@ -228,9 +229,7 @@ async def test_account_request_refusals_carry_meetings_code() -> None:
 
     async with _provider(handler) as provider:
         with pytest.raises(IdentityProviderRejectedError) as caught:
-            await provider.send_verification_code(
-                email="a@example.com", purpose="register", invite_code=None
-            )
+            await provider.send_verification_code(email="a@example.com", purpose="register")
 
     assert caught.value.details == {"code": "3002"}
 
@@ -257,7 +256,6 @@ async def test_registration_refusals_map_to_what_the_user_should_do(code, error)
                 password=_NEW_PASSWORD,
                 code="123456",
                 name="A",
-                invite_code="INV",
             )
 
 
@@ -280,9 +278,7 @@ async def test_password_reset_refusals_map_to_what_the_user_should_do(code, erro
 async def test_a_recovery_code_for_an_unknown_email_says_so() -> None:
     async with _provider(lambda _request: httpx.Response(200, json={"code": "802"})) as provider:
         with pytest.raises(NotRegisteredError):
-            await provider.send_verification_code(
-                email="a@example.com", purpose="recover", invite_code=None
-            )
+            await provider.send_verification_code(email="a@example.com", purpose="recover")
 
 
 async def test_account_requests_are_throttled_as_such() -> None:
@@ -309,7 +305,7 @@ async def test_new_passwords_meet_meetings_rules_before_it_is_asked(password) ->
     async with _provider(lambda _request: pytest.fail("must not call Meeting")) as provider:
         with pytest.raises(PasswordPolicyError):
             await provider.register(
-                email="a@example.com", password=password, code="123456", name="A", invite_code=None
+                email="a@example.com", password=password, code="123456", name="A"
             )
 
 
@@ -321,13 +317,14 @@ async def test_a_name_over_meetings_bound_is_refused_before_it_is_asked() -> Non
                 password=_NEW_PASSWORD,
                 code="123456",
                 name="密" * 14,  # 42 bytes
-                invite_code=None,
             )
 
     assert caught.value.details == {"max_bytes": 40}
 
 
-async def test_registration_forwards_an_invitation_code() -> None:
+async def test_a_registration_presents_the_deployments_invitation() -> None:
+    # The invite code a user types is this app's own; Meeting is shown the
+    # deployment's invitation, on the code request and on the registration.
     bodies: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -335,13 +332,26 @@ async def test_registration_forwards_an_invitation_code() -> None:
         return _ok()
 
     async with _provider(handler) as provider:
+        await provider.send_verification_code(email="a@example.com", purpose="register")
         await provider.register(
             email="a@example.com",
             password=_NEW_PASSWORD,
             code="123456",
             name="Alice",
-            invite_code="INV",
         )
 
-    assert bodies[0]["invitation_code"] == "INV"
-    assert bodies[0]["verify_code"] == "123456"
+    assert [body["invitation_code"] for body in bodies] == [_INVITATION, _INVITATION]
+    assert bodies[1]["verify_code"] == "123456"
+
+
+async def test_a_recovery_code_carries_no_invitation() -> None:
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _ok()
+
+    async with _provider(handler) as provider:
+        await provider.send_verification_code(email="a@example.com", purpose="recover")
+
+    assert "invitation_code" not in bodies[0]
