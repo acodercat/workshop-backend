@@ -29,6 +29,7 @@ from app.schemas.meeting import (
     LineTranslation,
     LiveSession,
     LiveStart,
+    LiveStream,
     MediaRegistration,
     MediaUploadUrlRequest,
     MeetingDetail,
@@ -236,6 +237,17 @@ async def start_live_recording(
     The browser connects to the returned stream itself for captions, and
     sends the audio and the finalized lines here."""
     return await recordings.start_live(ctx, db, body)
+
+
+@router.post("/meeting-recordings/{recording_id}/streams", status_code=status.HTTP_201_CREATED)
+async def reopen_recording_stream(
+    recording_id: str,
+    ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
+) -> LiveStream:
+    """A fresh caption stream for a live recording still being made, once
+    the browser lost the one it had. ``recording_conflict`` once closed."""
+    return await recordings.reopen_stream(ctx, db, recording_id)
 
 
 @router.post("/meeting-recordings/upload-urls")

@@ -1,9 +1,9 @@
 """Making recordings — live or uploaded — that are archived to Meeting.
 
 The request-side half: starting a live recording, taking its audio and
-caption lines, closing it, registering an upload, retrying or dismissing a
-failure, and reading a recording's state or the list of those still on
-their way. Handing the closed recording to Meeting is the background half,
+caption lines, reopening its caption stream, closing it, registering an
+upload, retrying or dismissing a failure, and reading a recording's state
+or the list of those still on their way. Handing the closed recording to Meeting is the background half,
 :mod:`app.workers.meeting_archiver`.
 """
 
@@ -168,6 +168,23 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
     )
 
 
+async def _open_stream(
+    ctx: MeetingContext, *, title: str, notes: str, meeting_time: datetime
+) -> LiveStream:
+    """Open a Meeting live-interpretation stream for captions. It is not
+    kept: the recording is archived from the audio stored here, so a stream
+    is only ever the browser's way to captions."""
+    async with meeting_errors(ctx):
+        stream = await ctx.meetings.create_streaming(
+            ctx.actor,
+            creator_id=ctx.account_id,
+            name=title,
+            remark=notes,
+            time_sec=int(meeting_time.timestamp()),
+        )
+    return LiveStream(meeting_id=stream.meeting_id, websocket_url=stream.websocket_url)
+
+
 async def start_live(ctx: MeetingContext, db: AsyncSession, body: LiveStart) -> LiveSession:
     """Open Meeting's live stream and the recording that will capture it.
 
@@ -176,14 +193,7 @@ async def start_live(ctx: MeetingContext, db: AsyncSession, body: LiveStart) -> 
     would leave a recording with no stream.
     """
     meeting_time = body.meeting_time or datetime.now(UTC)
-    async with meeting_errors(ctx):
-        stream = await ctx.meetings.create_streaming(
-            ctx.actor,
-            creator_id=ctx.account_id,
-            name=body.title,
-            remark=body.notes,
-            time_sec=int(meeting_time.timestamp()),
-        )
+    stream = await _open_stream(ctx, title=body.title, notes=body.notes, meeting_time=meeting_time)
     row = MeetingRecording(
         user_id=ctx.user_id,
         identity_session_id=ctx.session_id,
@@ -196,10 +206,21 @@ async def start_live(ctx: MeetingContext, db: AsyncSession, body: LiveStart) -> 
     )
     db.add(row)
     await db.commit()
-    return LiveSession(
-        id=str(row.id),
-        stream=LiveStream(meeting_id=stream.meeting_id, websocket_url=stream.websocket_url),
-    )
+    return LiveSession(id=str(row.id), stream=stream)
+
+
+async def reopen_stream(ctx: MeetingContext, db: AsyncSession, recording_id: str) -> LiveStream:
+    """A fresh caption stream for a live recording still being made — the
+    browser's way back to captions after its stream was lost. The audio is
+    unaffected: it never went through the stream."""
+    row = await _owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
+    if row.status != RecordingStatus.RECORDING:
+        raise RecordingConflictError("The recording is closed.")
+    # Read before the Meeting call, which must not hold the connection's
+    # transaction open.
+    title, notes, meeting_time = row.title, row.notes, row.meeting_time
+    await db.rollback()
+    return await _open_stream(ctx, title=title, notes=notes, meeting_time=meeting_time)
 
 
 async def append_audio(
