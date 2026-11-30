@@ -30,7 +30,7 @@ MEETING_REFERENCES_MAX = 5
 
 # A meeting as the meeting workspace names it (``meeting-<id>``). Held to a
 # plain charset: the id is written into what the model is told.
-_MeetingReference = Annotated[str, StringConstraints(pattern=r"^meeting-[A-Za-z0-9_-]{1,128}$")]
+_MeetingId = Annotated[str, StringConstraints(pattern=r"^meeting-[A-Za-z0-9_-]{1,128}$")]
 
 
 class SessionCreate(BaseModel):
@@ -205,9 +205,7 @@ class MessageCreate(MessageInput):
     answers: list[AnsweredQuestion] = Field(default_factory=list, max_length=4)
     # The user's meetings the message is about, picked in the composer. The
     # agent is told to read them (``meeting.briefing``); nothing is stored.
-    meeting_ids: list[_MeetingReference] = Field(
-        default_factory=list, max_length=MEETING_REFERENCES_MAX
-    )
+    meeting_ids: list[_MeetingId] = Field(default_factory=list, max_length=MEETING_REFERENCES_MAX)
 
     @field_validator("meeting_ids")
     @classmethod
