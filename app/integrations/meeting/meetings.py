@@ -257,8 +257,9 @@ class MeetingMeetings:
     async def create_streaming(
         self, actor: MeetingActor, *, creator_id: str, name: str, remark: str, time_sec: int
     ) -> LiveStream:
-        """Open a live-interpretation meeting and its caption stream."""
-        data = await self._transport.data(
+        """Open a live-interpretation meeting and its caption stream. Meeting's
+        streaming service answers with the meeting itself, not an envelope."""
+        data = await self._transport.payload(
             "POST",
             "/meeting/api/v1/streaming/create_meeting",
             actor,

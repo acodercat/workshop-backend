@@ -138,6 +138,26 @@ def envelope(response: httpx.Response, *, signed_in: bool = True) -> Any:
     return payload.get("data")
 
 
+def payload(response: httpx.Response) -> Any:
+    """What the response answers, whether it is enveloped or not.
+
+    Most of Meeting answers ``{"code": ..., "data": ...}``; its streaming
+    service answers with the object itself (``201`` and the new meeting).
+    An envelope is read as :func:`envelope` reads it, since the bare-object
+    endpoints still refuse with one; anything else must be an object.
+    """
+    raise_for_http(response)
+    try:
+        value = response.json()
+    except ValueError as exc:
+        raise MeetingUnavailable("response is not JSON") from exc
+    if isinstance(value, dict) and "code" in value:
+        return envelope(response)
+    if not isinstance(value, dict):
+        raise MeetingUnavailable("response is not an object")
+    return value
+
+
 def raise_for_http(response: httpx.Response) -> None:
     if response.status_code == 429:
         raise MeetingRateLimited
@@ -245,6 +265,18 @@ class MeetingTransport:
         return envelope(
             await self.call(method, path, actor, body=body, params=params, timeout=timeout)
         )
+
+    async def payload(
+        self,
+        method: str,
+        path: str,
+        actor: MeetingActor,
+        *,
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        """Send one request and return what it answers, enveloped or not
+        (:func:`payload`)."""
+        return payload(await self.call(method, path, actor, body=body))
 
     @asynccontextmanager
     async def stream(
