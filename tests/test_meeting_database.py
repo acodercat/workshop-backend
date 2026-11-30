@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app.database import AsyncSessionLocal
-from app.errors import RecordingConflictError
+from app.errors import MeetingGenerationBusyError, RecordingConflictError
 from app.integrations.meeting.transport import MeetingSession
 from app.models.meeting_recording import (
     ArchiveState,
@@ -257,9 +257,13 @@ def _model_writes(monkeypatch: pytest.MonkeyPatch, write: Any) -> None:
 
 
 async def _written(ctx: Any, recording_id: uuid.UUID) -> LiveSummary:
-    events = [
-        event async for event in live_summary.stream_summary(ctx, str(recording_id), language="sc")
-    ]
+    async with AsyncSessionLocal() as db:
+        events = [
+            event
+            async for event in live_summary.stream_summary(
+                ctx, db, str(recording_id), language="sc"
+            )
+        ]
     finished = events[-1]
     assert isinstance(finished, Finished)
     return finished.result
@@ -314,7 +318,8 @@ async def test_a_closed_recordings_summary_is_not_written() -> None:
     ctx = SimpleNamespace(user_id=user_id, redis=FakeRedis())
 
     with pytest.raises(RecordingConflictError):
-        await anext(live_summary.stream_summary(ctx, str(recording_id), language="sc"))
+        async with AsyncSessionLocal() as db:
+            await anext(live_summary.stream_summary(ctx, db, str(recording_id), language="sc"))
 
 
 async def test_a_version_stored_first_by_another_writer_is_a_conflict(monkeypatch) -> None:
@@ -335,7 +340,7 @@ async def test_a_version_stored_first_by_another_writer_is_a_conflict(monkeypatc
     _model_writes(monkeypatch, write)
     await _stored_lines(recording_id, 0)
 
-    with pytest.raises(RecordingConflictError):
+    with pytest.raises(MeetingGenerationBusyError):
         await _written(ctx, recording_id)
     async with AsyncSessionLocal() as db:
         line = await db.get(MeetingRecordingLine, (recording_id, 0))
@@ -367,7 +372,10 @@ async def test_a_meetings_topics_are_kept_per_user_and_replaced_when_redone(
     async with meeting_context_for(meeting) as fake_ctx:
         ctx = dataclasses.replace(fake_ctx, user_id=owner)
         for _ in range(2):
-            events = [event async for event in topics.stream_topics(ctx, remote_id, language="tc")]
+            async with AsyncSessionLocal() as db:
+                events = [
+                    event async for event in topics.stream_topics(ctx, db, remote_id, language="tc")
+                ]
     finished = events[-1]
     assert isinstance(finished, Finished)
     assert [topic.title for topic in finished.result.items] == ["二"]

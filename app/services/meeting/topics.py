@@ -159,19 +159,19 @@ def _positions(numbers: Sequence[int], line_count: int) -> list[int]:
 
 
 async def stream_topics(
-    ctx: MeetingContext, remote_id: str, *, language: MinutesLanguage
+    ctx: MeetingContext, db: AsyncSession, remote_id: str, *, language: MinutesLanguage
 ) -> AsyncGenerator[GenerationEvent[TopicList], None]:
     """Analyse the meeting's topics in ``language`` and store them in place
     of any earlier analysis. Nothing is shown as it is written — JSON is not
     for reading — but it is streamed all the same, so a long meeting is
     bounded by the model's pauses rather than its whole answer.
 
-    Its own short database sessions: it outlives the request.
+    ``db`` is the request's, for the checks before ``started``; storing
+    the analysis outlives the request and opens a session of its own.
     """
     record = await hosted.read(ctx, remote_id)
     require_transcript(record)
-    async with AsyncSessionLocal() as db:
-        model = (await settings.read(db)).model
+    model = (await settings.read(db)).model
     yield Started()
 
     async with aclosing(

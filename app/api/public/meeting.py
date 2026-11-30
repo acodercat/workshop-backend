@@ -196,11 +196,14 @@ async def analyze_topics(
     body: TopicsRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> EventSourceResponse:
     """Analyse the meeting's topics, replacing any earlier analysis.
     Streamed (:mod:`app.api.generation_stream`) so the connection holds while
     the model works; ``done`` carries :class:`TopicList`."""
-    return await generation_response(topics.stream_topics(ctx, remote_id, language=body.language))
+    return await generation_response(
+        topics.stream_topics(ctx, db, remote_id, language=body.language)
+    )
 
 
 @router.put("/meetings/{meeting_id}/transcript/{index}", status_code=status.HTTP_204_NO_CONTENT)
@@ -360,13 +363,14 @@ async def write_live_summary(
     body: LiveSummaryRequest,
     recording_id: str,
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> EventSourceResponse:
     """The next version of a live recording's running summary, from the
     lines no version has taken in yet — or the latest one, when there are
     none. Streamed as it is written (:mod:`app.api.generation_stream`);
     ``done`` carries :class:`LiveSummary`."""
     return await generation_response(
-        live_summary.stream_summary(ctx, recording_id, language=body.language)
+        live_summary.stream_summary(ctx, db, recording_id, language=body.language)
     )
 
 

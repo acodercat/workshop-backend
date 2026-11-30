@@ -1197,11 +1197,20 @@ class MeetingNoTranscriptError(AppError):
 
 
 class MeetingGenerationFailedError(AppError):
-    """Meeting or the model did not produce a usable answer — cut short,
-    empty, or refused. ``details["reason"]`` says which."""
+    """Meeting did not produce a usable answer — cut short, empty, or
+    refused — or the model's answer could not be read.
+    ``details["reason"]`` says which."""
 
     status_code = status.HTTP_502_BAD_GATEWAY
     error_type = "meeting_generation_failed"
+
+
+class MeetingGenerationBusyError(AppError):
+    """The same thing is already being written — in another tab, say. It
+    is refused rather than written twice."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_generation_busy"
 
 
 class MeetingModelUnavailableError(AppError):

@@ -2,6 +2,7 @@
 
 import json
 from typing import get_args
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -95,4 +96,5 @@ async def test_a_meeting_with_no_transcript_is_refused_before_anything_starts() 
 
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingNoTranscriptError):
-            await anext(topics.stream_topics(ctx, "m1", language="tc"))
+            # Refused before the database is read.
+            await anext(topics.stream_topics(ctx, MagicMock(), "m1", language="tc"))

@@ -22,7 +22,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
-from app.errors import MeetingNoTranscriptError, RecordingConflictError
+from app.errors import (
+    MeetingGenerationBusyError,
+    MeetingNoTranscriptError,
+    RecordingConflictError,
+)
 from app.models.meeting_recording import (
     MeetingLiveSummary,
     MeetingRecordingLine,
@@ -86,21 +90,21 @@ def _clock(ms: int) -> str:
 
 
 async def stream_summary(
-    ctx: MeetingContext, recording_id: str, *, language: MinutesLanguage
+    ctx: MeetingContext, db: AsyncSession, recording_id: str, *, language: MinutesLanguage
 ) -> AsyncGenerator[GenerationEvent[LiveSummary], None]:
     """Write the next version from the lines no version has taken in, in
     ``language``, streamed as it is written. With no such line, the latest
     version is the answer and the model is not asked.
 
-    Its own short database sessions: it outlives the request. The writing
-    lock is taken after ``started`` (a generation holds nothing before it),
-    so a second writer is refused in the stream.
+    ``db`` is the request's, for the checks before ``started``; what runs
+    after it outlives the request and opens short sessions of its own. The
+    writing lock is taken after ``started`` (a generation holds nothing
+    before it), so a second writer is refused in the stream.
     """
-    async with AsyncSessionLocal() as db:
-        row = await recordings.owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
-        if row.status != RecordingStatus.RECORDING:
-            raise RecordingConflictError("The recording is closed.")
-        model = (await settings.read(db)).model
+    row = await recordings.owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
+    if row.status != RecordingStatus.RECORDING:
+        raise RecordingConflictError("The recording is closed.")
+    model = (await settings.read(db)).model
     yield Started()
 
     try:
@@ -140,7 +144,7 @@ async def stream_summary(
                 )
             )
     except LockHeld:
-        raise RecordingConflictError(_ALREADY_WRITING) from None
+        raise MeetingGenerationBusyError(_ALREADY_WRITING) from None
 
 
 async def _new_lines(db: AsyncSession, recording_id: uuid.UUID) -> list[MeetingRecordingLine]:
@@ -159,8 +163,8 @@ async def _new_lines(db: AsyncSession, recording_id: uuid.UUID) -> list[MeetingR
 
 async def _store(summary: MeetingLiveSummary, lines: Sequence[MeetingRecordingLine]) -> LiveSummary:
     """Store ``summary`` with ``lines`` marked as taken in by it, as one
-    transaction — or :class:`RecordingConflictError` when another writer
-    stored its version first, wherever the insert is flushed."""
+    transaction — or :class:`MeetingGenerationBusyError` when another
+    writer stored its version first, wherever the insert is flushed."""
     async with AsyncSessionLocal() as db:
         try:
             db.add(summary)
@@ -174,6 +178,6 @@ async def _store(summary: MeetingLiveSummary, lines: Sequence[MeetingRecordingLi
             )
             await db.commit()
         except IntegrityError:
-            raise RecordingConflictError(_ALREADY_WRITING) from None
+            raise MeetingGenerationBusyError(_ALREADY_WRITING) from None
         await db.refresh(summary)
     return LiveSummary.model_validate(summary, from_attributes=True)
