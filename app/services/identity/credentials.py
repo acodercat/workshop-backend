@@ -2,9 +2,13 @@
 
 The credential is the user's live session at Meeting — whoever
 reads one can act as them there. So it is encrypted before it touches the
-database, under a key only the backend holds
-(``settings.identity_credential_encryption_key``; deliberately not the
-Connector key, which the worker shares).
+database, under ``settings.identity_credential_encryption_key`` — its own
+key, not the Connector one. The worker holds it too when it reads users'
+meetings for the agent: it opens the credential to call Meeting, and seals
+the cookie Meeting rotates it to, compare-and-swap as
+:func:`app.services.identity.sessions.replace_credential` does (the
+worker's ``infra/meeting_credential_repository.py``). The sealed format
+below is therefore a contract with it.
 
 Fernet, as in :mod:`app.services.crypto`: authenticated, so a tampered or
 truncated value fails to open instead of opening as garbage.

@@ -248,10 +248,11 @@ class Settings(BaseSettings):
         default=6, gt=0, description="Close an unfinished live recording idle this long"
     )
     # Fernet key for the provider credential each ``identity_session`` row
-    # holds. Its own key rather than ``mcp_credential_encryption_key``: that
-    # one is shared with the worker, and the worker has no business being
-    # able to read a user's Meeting session. Required — without it nobody
-    # can sign in — so there is no empty default to boot on.
+    # holds. Its own key rather than ``mcp_credential_encryption_key``, and
+    # shared only with a worker that reads users' meetings for the agent (the
+    # worker's meeting tools), which must open the credential and store the
+    # cookie Meeting rotates it to. Required — without it nobody can sign
+    # in — so there is no empty default to boot on.
     identity_credential_encryption_key: str = Field(
         description="Fernet key for encrypting identity-provider credentials at rest",
     )
