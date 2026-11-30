@@ -51,7 +51,9 @@ async def generation_response(
     The first event is awaited here, before the response starts: the
     generation checks everything that can refuse it before ``started``,
     so those refusals raise from this call and are answered as errors —
-    and the request's dependencies are still open while they run.
+    and the request's dependencies are still open while they run. The
+    rest runs only if the response is sent, which is why a generation
+    holds nothing at ``started``.
     """
     first = await anext(events)
     return EventSourceResponse(_encoded(first, events), ping=_PING_SECONDS, headers=_UNBUFFERED)

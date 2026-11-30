@@ -24,8 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
 from app.integrations.meeting.meetings import TranslationTarget
-from app.integrations.meeting.output import OutputEmpty, OutputIncomplete
+from app.integrations.meeting.output import OutputEmpty, OutputError, OutputIncomplete
 from app.integrations.meeting.records import MeetingRecord
+from app.integrations.meeting.transport import MeetingRefused, MeetingUnavailable
 from app.models.meeting_settings import MinutesSource
 from app.schemas.meeting import ChatMessage, GeneratedText, Minutes, MinutesLanguage
 from app.schemas.meeting_library import TemplateDraft
@@ -33,12 +34,11 @@ from app.services.meeting import hosted, settings
 from app.services.meeting.chinese import has_han, to_script, with_script_variants
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.meeting.generation import (
-    MEETING_COULD_NOT,
     Finished,
     GenerationEvent,
     Started,
     TextChunk,
-    stream_by_source,
+    TextRestarted,
     written,
 )
 from app.services.meeting.model import complete, stream_completion
@@ -64,6 +64,9 @@ _GENERATION_LOCK_SECONDS = (
     + 15
 )
 _GENERATION_POLL_SECONDS = 2.0
+# Meeting failing at the task — as opposed to a signed-out session or a
+# throttle, which would fail the fallback's next request just the same.
+_MEETING_COULD_NOT = (MeetingUnavailable, MeetingRefused, OutputError)
 
 
 def _saved(record: MeetingRecord, preferred: MinutesLanguage) -> Minutes | None:
@@ -116,11 +119,38 @@ async def _by_source(
         async with meeting_errors(ctx):
             try:
                 return await meeting()
-            except MEETING_COULD_NOT as exc:
+            except _MEETING_COULD_NOT as exc:
                 if source == MinutesSource.MEETING:
                     raise
                 logger.info("meeting fell back to the model: %s", type(exc).__name__)
     return await model()
+
+
+async def _stream_by_source(
+    ctx: MeetingContext,
+    source: MinutesSource,
+    *,
+    meeting: Callable[[], AsyncIterator[GenerationEvent[T]]],
+    model: Callable[[], AsyncIterator[GenerationEvent[T]]],
+) -> AsyncIterator[GenerationEvent[T]]:
+    """:func:`_by_source` for a streamed task — announcing a restart when
+    Meeting had already written something before it failed."""
+    if source != MinutesSource.SYSTEM:
+        wrote = False
+        async with meeting_errors(ctx):
+            try:
+                async for event in meeting():
+                    wrote = wrote or isinstance(event, TextChunk)
+                    yield event
+                return
+            except _MEETING_COULD_NOT as exc:
+                if source == MinutesSource.MEETING:
+                    raise
+                logger.info("meeting fell back to the model: %s", type(exc).__name__)
+        if wrote:
+            yield TextRestarted()
+    async for event in model():
+        yield event
 
 
 def _stream_with_model(
@@ -194,7 +224,7 @@ async def stream_minutes(
     key = f"meeting_minutes:{ctx.user_id}:{remote_id}:{record.revision}"
     try:
         async with short_lock(ctx.redis, key, ttl_seconds=_GENERATION_LOCK_SECONDS):
-            async for event in stream_by_source(
+            async for event in _stream_by_source(
                 ctx, current.source, meeting=by_meeting, model=by_model
             ):
                 yield event
@@ -292,7 +322,7 @@ async def stream_draft(
     def by_meeting() -> AsyncIterator[GenerationEvent[GeneratedText]]:
         return written(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
 
-    async for event in stream_by_source(
+    async for event in _stream_by_source(
         ctx, current.source, meeting=by_meeting, model=lambda: by_model(default_draft())
     ):
         yield event

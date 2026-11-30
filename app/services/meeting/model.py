@@ -12,11 +12,15 @@ from functools import cache
 from typing import Any
 
 from openai import AsyncOpenAI, OpenAIError
+from openai.types.chat import ChatCompletionMessageParam
 
 from app.errors import MeetingModelUnavailableError
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+
+_TEMPERATURE = 0.2
 
 
 @cache
@@ -31,6 +35,15 @@ def _client() -> AsyncOpenAI:
     )
 
 
+def _messages(instructions: str, material: dict[str, Any]) -> list[ChatCompletionMessageParam]:
+    """The instruction as the system turn; the material as a JSON document
+    in the user turn."""
+    return [
+        {"role": "system", "content": instructions},
+        {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
+    ]
+
+
 async def complete(model: str, *, instructions: str, material: dict[str, Any]) -> str:
     """Run one completion over ``material`` with ``model`` (the deployment's
     choice, :func:`app.services.meeting.settings.read`). Only a finished
@@ -38,12 +51,7 @@ async def complete(model: str, *, instructions: str, material: dict[str, Any]) -
     minutes."""
     try:
         response = await _client().chat.completions.create(
-            model=model,
-            temperature=0.2,
-            messages=[
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-            ],
+            model=model, temperature=_TEMPERATURE, messages=_messages(instructions, material)
         )
     except OpenAIError as exc:
         logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
@@ -61,28 +69,25 @@ async def stream_completion(
     """:func:`complete`, yielding the answer as it is written. Whether it
     was finished is known only at the end, and judged as :func:`complete`
     judges it — after the last piece."""
-    written = False
+    wrote = False
     finish_reason: str | None = None
     try:
         stream = await _client().chat.completions.create(
             model=model,
-            temperature=0.2,
+            temperature=_TEMPERATURE,
+            messages=_messages(instructions, material),
             stream=True,
-            messages=[
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-            ],
         )
         async for chunk in stream:
             choice = chunk.choices[0] if chunk.choices else None
             if choice is None:
                 continue
             if choice.delta.content:
-                written = written or bool(choice.delta.content.strip())
+                wrote = wrote or bool(choice.delta.content.strip())
                 yield choice.delta.content
             finish_reason = choice.finish_reason or finish_reason
     except OpenAIError as exc:
         logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
         raise MeetingModelUnavailableError("The model did not answer.") from exc
-    if finish_reason != "stop" or not written:
+    if finish_reason != "stop" or not wrote:
         raise MeetingModelUnavailableError("The model's answer was incomplete.")
