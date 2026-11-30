@@ -879,7 +879,14 @@ async def create_message(
         agent_type=body.agent_type,
         timezone=body.timezone,
         answers=body.answers,
-        reminders=[render_meeting_reminder(body.meeting_ids)] if body.meeting_ids else None,
+        meetings=body.meetings,
+        # Ids only: the titles are the client's, and stay out of what the
+        # model is told.
+        reminders=(
+            [render_meeting_reminder([meeting.id for meeting in body.meetings])]
+            if body.meetings
+            else None
+        ),
     )
     return MessageQueuedResponse()
 

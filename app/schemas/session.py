@@ -33,6 +33,15 @@ MEETING_REFERENCES_MAX = 5
 _MeetingId = Annotated[str, StringConstraints(pattern=r"^meeting-[A-Za-z0-9_-]{1,128}$")]
 
 
+class MeetingReference(BaseModel):
+    """A meeting of the user's a message points the agent at. The agent is
+    told only the id; the title is kept on the message for the
+    conversation to show."""
+
+    id: _MeetingId
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
+
+
 class SessionCreate(BaseModel):
     title: str | None = None
     # Capability tier; the backend resolves it to a model_id (the model name
@@ -204,13 +213,20 @@ class MessageCreate(MessageInput):
     # from them for the model, so a reply carries no text of its own.
     answers: list[AnsweredQuestion] = Field(default_factory=list, max_length=4)
     # The user's meetings the message is about, picked in the composer. The
-    # agent is told to read them (``meeting.briefing``); nothing is stored.
-    meeting_ids: list[_MeetingId] = Field(default_factory=list, max_length=MEETING_REFERENCES_MAX)
+    # agent is told to read them (``meeting.briefing``), and they are kept
+    # on the message for the conversation to show.
+    meetings: list[MeetingReference] = Field(
+        default_factory=list, max_length=MEETING_REFERENCES_MAX
+    )
 
-    @field_validator("meeting_ids")
+    @field_validator("meetings")
     @classmethod
-    def _distinct_meetings(cls, value: list[str]) -> list[str]:
-        return list(dict.fromkeys(value))
+    def _distinct_meetings(cls, value: list[MeetingReference]) -> list[MeetingReference]:
+        # Each meeting once, where it was first picked.
+        distinct: dict[str, MeetingReference] = {}
+        for meeting in value:
+            distinct.setdefault(meeting.id, meeting)
+        return list(distinct.values())
 
     @model_validator(mode="after")
     def _answers_are_the_text(self) -> "MessageCreate":

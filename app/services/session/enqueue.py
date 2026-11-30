@@ -42,6 +42,7 @@ compacted context in ``session_context``.
 """
 
 import logging
+from typing import Any
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -61,7 +62,7 @@ from app.models.session import AgentType, Session, SessionStatus
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
-from app.schemas.session import AnsweredQuestion, FileRef
+from app.schemas.session import AnsweredQuestion, FileRef, MeetingReference
 from app.services import credits, file_storage
 from app.services.redis import (
     SESSION_STREAM_PREFIX,
@@ -77,6 +78,24 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 
+def user_text_block(
+    content: str,
+    files: list[dict[str, Any]],
+    *,
+    answers: list[AnsweredQuestion] | None = None,
+    meetings: list[MeetingReference] | None = None,
+) -> dict[str, Any]:
+    """The user message's one text block: its text and files, and what the
+    conversation draws besides — the answers it replies with, the meetings
+    it points at — each only when there are some."""
+    block: dict[str, Any] = {"type": "text", "content": content, "files": files}
+    if answers:
+        block["answers"] = [answer.model_dump() for answer in answers]
+    if meetings:
+        block["meetings"] = [meeting.model_dump() for meeting in meetings]
+    return block
+
+
 async def queue_user_message(
     db: AsyncSession,
     redis: aioredis.Redis,
@@ -89,6 +108,7 @@ async def queue_user_message(
     reminders: list[str] | None = None,
     timezone: str | None = None,
     answers: list[AnsweredQuestion] | None = None,
+    meetings: list[MeetingReference] | None = None,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
 
@@ -144,6 +164,8 @@ async def queue_user_message(
     ``answers`` are the questions and answers of a reply to an
     ``ask_user`` card, of which ``content`` is the model's rendering;
     they are kept on the user message for the conversation to draw.
+    ``meetings`` are the user's meetings the message points at, kept on it
+    the same way; what the agent is told of them is a reminder.
 
     Sandbox ownership lives on ``sandbox.session_id``. The worker
     resumes the latest non-TERMINATED sandbox for this session, or
@@ -235,13 +257,10 @@ async def queue_user_message(
     )
     await _enforce_concurrent_task_limit(db, session.user_id)
 
-    text_block = {"type": "text", "content": content, "files": file_dicts}
-    if answers:
-        text_block["answers"] = [answer.model_dump() for answer in answers]
     user_msg = Message(
         session_id=session.id,
         role=MessageRole.USER,
-        blocks=[text_block],
+        blocks=[user_text_block(content, file_dicts, answers=answers, meetings=meetings)],
     )
     session.status = SessionStatus.RUNNING
     db.add(user_msg)
