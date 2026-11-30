@@ -31,7 +31,7 @@ def _context(order: list[str]) -> SimpleNamespace:
 def owned(monkeypatch):
     def arrange(row: SimpleNamespace) -> AsyncMock:
         lookup = AsyncMock(return_value=row)
-        monkeypatch.setattr(recordings, "_owned", lookup)
+        monkeypatch.setattr(recordings, "owned", lookup)
         return lookup
 
     return arrange

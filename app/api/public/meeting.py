@@ -32,6 +32,7 @@ from app.schemas.meeting import (
     LiveSession,
     LiveStart,
     LiveStream,
+    LiveSummaryRequest,
     MediaRegistration,
     MediaUploadUrlRequest,
     MeetingDetail,
@@ -50,7 +51,7 @@ from app.schemas.meeting import (
     TranscriptLineUpdate,
     TranslationRequest,
 )
-from app.services.meeting import hosted, minutes, recordings
+from app.services.meeting import hosted, live_summary, minutes, recordings
 from app.services.meeting.clients import MeetingClients
 from app.services.meeting.context import MeetingContext
 from app.services.meeting.delegation import DelegationUnavailable, meeting_actor
@@ -321,6 +322,21 @@ async def add_recording_line(
 ) -> LineTranslation:
     translation = await recordings.add_line(ctx, db, recording_id, seq=seq, line=body)
     return LineTranslation(translation=translation)
+
+
+@router.post("/meeting-recordings/{recording_id}/summaries")
+async def write_live_summary(
+    body: LiveSummaryRequest,
+    recording_id: str,
+    ctx: MeetingContext = Depends(meeting_context),
+) -> EventSourceResponse:
+    """The next version of a live recording's running summary, from the
+    lines no version has taken in yet — or the latest one, when there are
+    none. Streamed as it is written (:mod:`app.api.generation_stream`);
+    ``done`` carries :class:`LiveSummary`."""
+    return await generation_response(
+        live_summary.stream_summary(ctx, recording_id, language=body.language)
+    )
 
 
 @router.post("/meeting-recordings/{recording_id}/finish", status_code=status.HTTP_202_ACCEPTED)

@@ -217,3 +217,26 @@ class MeetingRecordingLine(Base):
     start_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     translation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The running summary version that first took this line in; NULL until
+    # one has. Marked per line, not as a high-water ``seq``: lines arrive out
+    # of order and ``seq`` has gaps, so a line stored late is still summarized.
+    summarized_in: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class MeetingLiveSummary(Base):
+    """One version of a live recording's running summary, written while the
+    meeting runs from its captions (:mod:`app.services.meeting.live_summary`).
+    Every version is kept."""
+
+    __tablename__ = "meeting_live_summary"
+
+    recording_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("meeting_recording.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # The minutes language it is written in: ``tc``, ``sc`` or ``en``.
+    language: Mapped[str] = mapped_column(String(2), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
+    )

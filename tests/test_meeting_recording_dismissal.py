@@ -24,7 +24,7 @@ def _row(status: RecordingStatus, media_key: str | None = None) -> SimpleNamespa
 @pytest.fixture
 def owned(monkeypatch):
     def arrange(row: SimpleNamespace) -> None:
-        monkeypatch.setattr(recordings, "_owned", AsyncMock(return_value=row))
+        monkeypatch.setattr(recordings, "owned", AsyncMock(return_value=row))
 
     return arrange
 

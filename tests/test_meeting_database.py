@@ -8,6 +8,8 @@ every test creates its own rows under fresh identities and leaves them.
 import asyncio
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import jwt
@@ -15,21 +17,29 @@ import pytest
 from sqlalchemy import select, update
 
 from app.database import AsyncSessionLocal
+from app.errors import RecordingConflictError
 from app.integrations.meeting.transport import MeetingSession
 from app.models.meeting_recording import (
     ArchiveState,
+    MeetingLiveSummary,
     MeetingRecording,
+    MeetingRecordingLine,
     MeetingRecordingWindow,
     RecordingKind,
     RecordingStatus,
 )
+from app.models.meeting_settings import MinutesSource
+from app.schemas.meeting import LiveSummary
+from app.services.generation import Finished
 from app.services.identity import signin
 from app.services.identity.provider import ExternalIdentity, ProviderGrant
-from app.services.meeting import recordings
+from app.services.meeting import live_summary, recordings
 from app.services.meeting.delegation import meeting_actor
+from app.services.meeting.settings import CurrentSettings
 from app.workers import meeting_archiver
 from config import settings
 from tests.conftest import requires_database
+from tests.meeting_fakes import FakeRedis
 
 pytestmark = requires_database
 
@@ -221,3 +231,110 @@ async def test_a_dismissed_recording_takes_its_audio_with_it() -> None:
             )
         ).all()
     assert windows == []
+
+
+async def _stored_lines(recording_id: uuid.UUID, *seqs: int) -> None:
+    async with AsyncSessionLocal() as db:
+        for seq in seqs:
+            db.add(
+                MeetingRecordingLine(
+                    recording_id=recording_id, seq=seq, start_ms=seq * 1000, text=f"line {seq}"
+                )
+            )
+        await db.commit()
+
+
+def _model_writes(monkeypatch: pytest.MonkeyPatch, write: Any) -> None:
+    """The deployment's model, as ``write`` answers."""
+    monkeypatch.setattr(live_summary, "stream_completion", write)
+    monkeypatch.setattr(
+        live_summary.settings,
+        "read",
+        AsyncMock(return_value=CurrentSettings(source=MinutesSource.AUTO, model="m", revision=0)),
+    )
+
+
+async def _written(ctx: Any, recording_id: uuid.UUID) -> LiveSummary:
+    events = [
+        event async for event in live_summary.stream_summary(ctx, str(recording_id), language="sc")
+    ]
+    finished = events[-1]
+    assert isinstance(finished, Finished)
+    return finished.result
+
+
+async def test_a_running_summary_takes_each_line_in_once_late_ones_too(monkeypatch) -> None:
+    user_id = (await _sign_in(_provider(f"summary-{uuid.uuid4()}"))).user.id
+    recording_id = await _recording(user_id, RecordingStatus.RECORDING)
+    ctx = SimpleNamespace(user_id=user_id, redis=FakeRedis())
+    asked: list[dict[str, Any]] = []
+
+    async def write(model: str, *, instructions: str, material: dict[str, Any]):
+        asked.append(material)
+        yield f"summary {len(asked)}"
+
+    _model_writes(monkeypatch, write)
+
+    # Lines 0 and 2 arrive; 1 is still on its way.
+    await _stored_lines(recording_id, 0, 2)
+    first = await _written(ctx, recording_id)
+    assert (first.version, first.content) == (1, "summary 1")
+    assert [c["text"] for c in asked[0]["new_captions"]] == ["line 0", "line 2"]
+
+    # Line 1 arrives late: the next version takes it in, on top of the first.
+    await _stored_lines(recording_id, 1)
+    second = await _written(ctx, recording_id)
+    assert second.version == 2
+    assert asked[1]["previous_summary"] == "summary 1"
+    assert [c["text"] for c in asked[1]["new_captions"]] == ["line 1"]
+
+    # Nothing new: the latest version, and the model is not asked.
+    again = await _written(ctx, recording_id)
+    assert again.version == 2 and len(asked) == 2
+
+    async with AsyncSessionLocal() as db:
+        kept = (
+            await db.execute(
+                select(MeetingLiveSummary.version)
+                .where(MeetingLiveSummary.recording_id == recording_id)
+                .order_by(MeetingLiveSummary.version)
+            )
+        ).scalars()
+        recording = await recordings.detail(db, user_id, str(recording_id))
+    # Every version is kept; the recording shows the latest.
+    assert list(kept) == [1, 2]
+    assert recording.live_summary == second
+
+
+async def test_a_closed_recordings_summary_is_not_written() -> None:
+    user_id = (await _sign_in(_provider(f"summary-closed-{uuid.uuid4()}"))).user.id
+    recording_id = await _recording(user_id, RecordingStatus.ARCHIVING)
+    ctx = SimpleNamespace(user_id=user_id, redis=FakeRedis())
+
+    with pytest.raises(RecordingConflictError):
+        await anext(live_summary.stream_summary(ctx, str(recording_id), language="sc"))
+
+
+async def test_a_version_stored_first_by_another_writer_is_a_conflict(monkeypatch) -> None:
+    # The lock outlived: while this version is written, another writer
+    # stores the same version number first.
+    user_id = (await _sign_in(_provider(f"summary-race-{uuid.uuid4()}"))).user.id
+    recording_id = await _recording(user_id, RecordingStatus.RECORDING)
+    ctx = SimpleNamespace(user_id=user_id, redis=FakeRedis())
+
+    async def write(model: str, *, instructions: str, material: dict[str, Any]):
+        async with AsyncSessionLocal() as db:
+            db.add(
+                MeetingLiveSummary(recording_id=recording_id, version=1, language="sc", content="x")
+            )
+            await db.commit()
+        yield "mine"
+
+    _model_writes(monkeypatch, write)
+    await _stored_lines(recording_id, 0)
+
+    with pytest.raises(RecordingConflictError):
+        await _written(ctx, recording_id)
+    async with AsyncSessionLocal() as db:
+        line = await db.get(MeetingRecordingLine, (recording_id, 0))
+    assert line is not None and line.summarized_in is None

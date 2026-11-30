@@ -31,6 +31,7 @@ from app.integrations.meeting.transport import (
     MeetingUnavailable,
 )
 from app.models.meeting_recording import (
+    MeetingLiveSummary,
     MeetingRecording,
     MeetingRecordingLine,
     MeetingRecordingWindow,
@@ -44,6 +45,7 @@ from app.schemas.meeting import (
     LiveSession,
     LiveStart,
     LiveStream,
+    LiveSummary,
     MediaRegistration,
     MediaUploadUrlRequest,
     RecordingDetail,
@@ -79,7 +81,7 @@ def _parse_id(recording_id: str) -> uuid.UUID:
         raise RecordingNotFoundError("No such recording.") from None
 
 
-async def _owned(
+async def owned(
     db: AsyncSession,
     user_id: int,
     recording_id: str,
@@ -87,6 +89,8 @@ async def _owned(
     kind: RecordingKind | None = None,
     for_update: bool = False,
 ) -> MeetingRecording:
+    """The user's recording (of ``kind``, when given), or
+    :class:`RecordingNotFoundError` — for any other user's too."""
     query = select(MeetingRecording).where(
         MeetingRecording.id == _parse_id(recording_id), MeetingRecording.user_id == user_id
     )
@@ -134,7 +138,7 @@ def _summary(row: MeetingRecording) -> RecordingSummary:
 
 
 async def detail(db: AsyncSession, user_id: int, recording_id: str) -> RecordingDetail:
-    row = await _owned(db, user_id, recording_id)
+    row = await owned(db, user_id, recording_id)
     lines = (
         await db.execute(
             select(MeetingRecordingLine)
@@ -156,10 +160,25 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
             )
             for line in lines
         ],
+        live_summary=await latest_live_summary(db, row.id),
         archived_meeting_id=(
             HOSTED_PREFIX + row.archived_meeting_id if row.archived_meeting_id else None
         ),
     )
+
+
+async def latest_live_summary(db: AsyncSession, recording_id: uuid.UUID) -> LiveSummary | None:
+    """The latest version of a live recording's running summary
+    (:mod:`app.services.meeting.live_summary`), if one was written."""
+    row = (
+        await db.execute(
+            select(MeetingLiveSummary)
+            .where(MeetingLiveSummary.recording_id == recording_id)
+            .order_by(MeetingLiveSummary.version.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return LiveSummary.model_validate(row, from_attributes=True) if row else None
 
 
 async def _open_stream(
@@ -207,7 +226,7 @@ async def reopen_stream(ctx: MeetingContext, db: AsyncSession, recording_id: str
     """A fresh caption stream for a live recording still being made — the
     browser's way back to captions after its stream was lost. The audio is
     unaffected: it never went through the stream."""
-    row = await _owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
+    row = await owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
     if row.status != RecordingStatus.RECORDING:
         raise RecordingConflictError("The recording is closed.")
     # Read before the Meeting call, which must not hold the connection's
@@ -226,7 +245,7 @@ async def append_audio(
     lost response — is accepted if it is the same bytes, and refused if
     it is not, because then two different recordings claim one position.
     """
-    row = await _owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
+    row = await owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
     if seq < row.units:
         stored = (
             await db.execute(
@@ -262,7 +281,7 @@ async def add_line(
     is what matters during a meeting — except a lost session, which would
     fail every later request too.
     """
-    row = await _owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
+    row = await owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
     if row.status != RecordingStatus.RECORDING or row.target is None:
         raise RecordingConflictError("The recording is closed.")
     target = row.target
@@ -304,7 +323,7 @@ async def finish(db: AsyncSession, user_id: int, recording_id: str, *, units: in
     """Close a live recording and queue it for archiving. ``units`` must be
     exactly the windows that arrived, so nothing the browser recorded is
     silently missing from what Meeting receives."""
-    row = await _owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
+    row = await owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
     if row.status != RecordingStatus.RECORDING or row.units != units:
         raise RecordingConflictError("The recording is closed, or audio is missing.")
     row.status = RecordingStatus.ARCHIVING
@@ -317,7 +336,7 @@ async def retry(
 ) -> None:
     """Queue a failed recording again, acting as the session that asks —
     the one it had may be what failed."""
-    row = await _owned(db, user_id, recording_id, for_update=True)
+    row = await owned(db, user_id, recording_id, for_update=True)
     if not _retryable(row):
         raise RecordingConflictError("This recording cannot be retried.")
     row.status = RecordingStatus.ARCHIVING
@@ -334,7 +353,7 @@ async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
     not — and let its upload go. Its windows and lines go with it (``ON
     DELETE CASCADE``); the uploaded object is released after the commit
     (:func:`release_upload`)."""
-    row = await _owned(db, user_id, recording_id, for_update=True)
+    row = await owned(db, user_id, recording_id, for_update=True)
     if row.status != RecordingStatus.FAILED:
         raise RecordingConflictError("Only a failed recording can be dismissed.")
     media_key = row.media_key

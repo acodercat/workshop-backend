@@ -176,6 +176,15 @@ class RecordingSummary(BaseModel):
     retryable: bool
 
 
+class LiveSummary(BaseModel):
+    """One version of a live recording's running summary, as Markdown."""
+
+    version: int
+    language: MinutesLanguage
+    content: str
+    created_at: datetime
+
+
 class RecordingDetail(RecordingSummary):
     """One recording, read whole."""
 
@@ -185,6 +194,8 @@ class RecordingDetail(RecordingSummary):
     target: CaptionTarget | None
     # Live: the caption lines and their translations.
     transcript: list[TranscriptLine]
+    # Live: the latest version of its running summary, if one was written.
+    live_summary: LiveSummary | None
     # The meeting it became (``meeting-<id>``), once archived — when Meeting
     # said which. It does not on uploads, so an archived recording may have
     # none: the meeting is then in the list.
@@ -218,6 +229,10 @@ class LiveSession(BaseModel):
 class CaptionLine(BaseModel):
     start_ms: int = Field(ge=0)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10_000)]
+
+
+class LiveSummaryRequest(BaseModel):
+    language: MinutesLanguage
 
 
 class LineTranslation(BaseModel):
