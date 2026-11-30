@@ -27,7 +27,7 @@ def test_a_json_string_list_is_a_transcript() -> None:
         ]
     )
 
-    segments = parse_transcript(raw, strict=True)
+    segments = parse_transcript(raw)
 
     assert [(segment.speaker, segment.text, segment.start_ms) for segment in segments] == [
         ("Ann", "hello", 1500),
@@ -38,7 +38,7 @@ def test_a_json_string_list_is_a_transcript() -> None:
 def test_nested_children_are_flattened_in_order() -> None:
     raw = {"paragraphs": [{"sentences": [{"text": "a"}, {"text": "b"}]}, {"text": "c"}]}
 
-    assert [segment.text for segment in parse_transcript(raw, strict=True)] == ["a", "b", "c"]
+    assert [segment.text for segment in parse_transcript(raw)] == ["a", "b", "c"]
 
 
 def test_an_anonymous_speaker_is_named_by_index() -> None:
@@ -55,13 +55,13 @@ def test_an_anonymous_speaker_is_named_by_index() -> None:
         '[{"content": "broken"',  # unmistakably JSON, unparseable
     ],
 )
-def test_strict_reading_refuses_what_it_would_have_to_skip(raw) -> None:
+def test_reading_refuses_what_it_would_have_to_skip(raw) -> None:
     with pytest.raises(RecordInvalid):
-        parse_transcript(raw, strict=True)
+        parse_transcript(raw)
 
 
 def test_a_literal_bracket_is_speech_not_json() -> None:
-    [segment] = parse_transcript("[laughs] okay", strict=True)
+    [segment] = parse_transcript("[laughs] okay")
 
     assert segment.text == "[laughs] okay"
 

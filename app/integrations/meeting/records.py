@@ -192,12 +192,11 @@ def _clock_ms(value: str) -> float:
     return _finite(value)
 
 
-def parse_transcript(value: Any, *, strict: bool = False, depth: int = 0) -> list[Segment]:
-    """Flatten a transcript, in order, into segments.
-
-    ``strict`` refuses anything that cannot be read as segments instead of
-    skipping it — used wherever the result is shown or edited, because a
-    skipped segment would silently renumber everything after it.
+def parse_transcript(value: Any, *, depth: int = 0) -> list[Segment]:
+    """Flatten a transcript, in order, into segments — refusing anything
+    that cannot be read as one rather than skipping it: the transcript is
+    shown and edited by position, and a skipped segment would silently
+    renumber everything after it.
     """
     if depth > _MAX_DEPTH:
         raise RecordInvalid("transcript-depth")
@@ -209,17 +208,17 @@ def parse_transcript(value: Any, *, strict: bool = False, depth: int = 0) -> lis
         except ValueError:
             # A literal bracket may simply begin what was said — unless it
             # unmistakably opens a JSON list that failed to parse.
-            if strict and re.match(r'^\[\s*[\[{"]', value.strip()):
+            if re.match(r'^\[\s*[\[{"]', value.strip()):
                 raise RecordInvalid("transcript-json") from None
         else:
             if isinstance(parsed, list):
-                return parse_transcript(parsed, strict=strict, depth=depth + 1)
+                return parse_transcript(parsed, depth=depth + 1)
     if isinstance(value, list):
         segments: list[Segment] = []
         for item in value:
-            if strict and (item is None or isinstance(item, (bool, int, float))):
+            if item is None or isinstance(item, (bool, int, float)):
                 raise RecordInvalid("transcript-item")
-            segments.extend(parse_transcript(item, strict=strict, depth=depth + 1))
+            segments.extend(parse_transcript(item, depth=depth + 1))
         return segments
 
     row = {"content": value} if isinstance(value, str) else row_of(value)
@@ -228,12 +227,10 @@ def parse_transcript(value: Any, *, strict: bool = False, depth: int = 0) -> lis
     if not content and not translation:
         for key in _CHILD_KEYS:
             if key in row:
-                return parse_transcript(row[key], strict=strict, depth=depth + 1)
-        if strict:
-            # A segment with no text in it — an object without a text
-            # field, a blank string, a bare number — is one we cannot read.
-            raise RecordInvalid("transcript-segment")
-        return []
+                return parse_transcript(row[key], depth=depth + 1)
+        # A segment with no text in it — an object without a text field, a
+        # blank string, a bare number — is one we cannot read.
+        raise RecordInvalid("transcript-segment")
 
     speaker = row_of(row.get("speaker"))
     time_range = row_of(coalesce(row.get("timeRange"), row.get("time_range")))
@@ -281,7 +278,7 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
     Refuses rather than repairs: an envelope reporting failure, more than
     one recognition (which one would the minutes be about?), a record for
     a different meeting, or a transcript :func:`parse_transcript` cannot
-    read strictly.
+    read.
     """
     envelope = row_of(value)
     if not envelope:
@@ -328,7 +325,7 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
         and not first_text(merged, *_SUMMARY_KEYS)
     ):
         raise RecordInvalid("detail-unrecognized")
-    parse_transcript(_transcript_value(parts.recognition), strict=True)
+    parse_transcript(_transcript_value(parts.recognition))
     return parts
 
 
@@ -400,9 +397,7 @@ def edit_transcript(value: Any, *, index: int, content: str, speaker_name: str) 
 
     result = visit(value, 0)
     try:
-        same_length = len(parse_transcript(value, strict=True)) == len(
-            parse_transcript(result, strict=True)
-        )
+        same_length = len(parse_transcript(value)) == len(parse_transcript(result))
     except RecordInvalid as exc:
         raise TranscriptEditUnsafe from exc
     if not changed or not same_length:
@@ -640,7 +635,7 @@ def read_record(data: Any, meeting_id: str) -> MeetingRecord:
     )
     return MeetingRecord(
         **listing,
-        transcript=parse_transcript(raw, strict=True),
+        transcript=parse_transcript(raw),
         overviews=overviews,
         recognition_id=recognition_id,
         revision=hashlib.sha256(fingerprint.encode()).hexdigest(),

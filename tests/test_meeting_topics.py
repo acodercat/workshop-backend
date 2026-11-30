@@ -54,6 +54,15 @@ def test_only_an_action_has_an_owner_and_a_due_date() -> None:
     assert (view.owner, view.due) == (None, None)
 
 
+def test_no_more_is_kept_than_the_instructions_allow() -> None:
+    topic = {"title": "t", "status": "open", "summary": "s", "points": [_point([1])] * 9}
+    answer = json.dumps({"topics": [topic] * 12})
+
+    read = topics.read_answer(answer, line_count=1)
+
+    assert (len(read), len(read[0].points)) == (8, 6)
+
+
 def test_text_around_the_json_is_ignored() -> None:
     fenced = f"```json\n{_answer(_point([1]))}\n```"
 

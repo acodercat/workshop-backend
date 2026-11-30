@@ -125,8 +125,8 @@ def read_answer(text: str, line_count: int) -> list[Topic]:
 
 def _cited(topics: Sequence[_AnswerTopic], line_count: int) -> list[Topic]:
     """``topics`` with lines as positions, keeping only what cites a line the
-    transcript has: a point citing none is dropped, and so is a topic left
-    with no point."""
+    transcript has — a point citing none is dropped, and so is a topic left
+    with no point — and no more than the instructions allow."""
     kept: list[Topic] = []
     for topic in topics:
         points: list[TopicPoint] = []
@@ -146,9 +146,14 @@ def _cited(topics: Sequence[_AnswerTopic], line_count: int) -> list[Topic]:
             )
         if points:
             kept.append(
-                Topic(title=topic.title, status=topic.status, summary=topic.summary, points=points)
+                Topic(
+                    title=topic.title,
+                    status=topic.status,
+                    summary=topic.summary,
+                    points=points[:_MAX_POINTS],
+                )
             )
-    return kept
+    return kept[:_MAX_TOPICS]
 
 
 def _positions(numbers: Sequence[int], line_count: int) -> list[int]:
