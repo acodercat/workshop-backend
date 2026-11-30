@@ -16,6 +16,7 @@ import redis.asyncio as aioredis
 
 from app.errors import (
     MeetingGenerationFailedError,
+    MeetingNotFoundError,
     MeetingRateLimitedError,
     MeetingRecordUnreadableError,
     MeetingRefusedError,
@@ -31,6 +32,7 @@ from app.integrations.meeting.output import (
 )
 from app.integrations.meeting.records import RecordInvalid, TranscriptEditUnsafe
 from app.integrations.meeting.transport import (
+    NOT_FOUND_CODE,
     MeetingActor,
     MeetingDenied,
     MeetingRateLimited,
@@ -75,6 +77,8 @@ async def meeting_errors(ctx: MeetingContext) -> AsyncIterator[None]:
     except MeetingRateLimited as exc:
         raise MeetingRateLimitedError("Meeting is throttling requests.") from exc
     except MeetingRefused as exc:
+        if exc.code == NOT_FOUND_CODE:
+            raise MeetingNotFoundError("No such meeting.") from exc
         logger.info("meeting refused a request with code %s", exc.code)
         raise MeetingRefusedError(
             "Meeting declined the request.", details={"code": exc.code}

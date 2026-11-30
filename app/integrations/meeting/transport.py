@@ -38,6 +38,9 @@ OK_CODES = frozenset({"0", "200"})
 # Meeting answers it for a request this account may not make, and ending
 # the session over it would sign the user out for asking.
 DENIED_CODES = frozenset({"401", "2001"})
+# The envelope code for a meeting there is none of — deleted, or never this
+# account's — answered to reading or deleting one.
+NOT_FOUND_CODE = "802"
 
 # Methods whose parameters Meeting reads from the query string rather than
 # a JSON body — its own web client's SDK sends them that way.

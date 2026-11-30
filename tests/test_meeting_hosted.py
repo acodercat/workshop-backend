@@ -12,6 +12,7 @@ import pytest
 
 from app.errors import (
     MeetingChangedError,
+    MeetingNotFoundError,
     MeetingRecordUnreadableError,
     MeetingRefusedError,
     MeetingSaveUnconfirmedError,
@@ -127,6 +128,20 @@ async def test_meeting_forbidding_a_request_leaves_the_session(monkeypatch) -> N
             await hosted.meeting_detail(ctx, "m1")
 
     assert caught.value.details == {"code": "403"}
+
+
+async def test_a_meeting_meeting_has_none_of_is_not_found() -> None:
+    # Meeting answers 802 for a meeting deleted, or never this account's;
+    # the client shows "not found" — and drops the link — only for a 404.
+    class Gone(FakeMeeting):
+        def __call__(self, request):
+            if request.url.path == "/meeting/api/v1/info":
+                return httpx.Response(200, json={"code": 802, "msg": "not found"})
+            return super().__call__(request)
+
+    async with meeting_context_for(Gone()) as ctx:
+        with pytest.raises(MeetingNotFoundError):
+            await hosted.meeting_detail(ctx, "m1")
 
 
 async def test_a_page_past_the_end_answers_with_the_last_page() -> None:
