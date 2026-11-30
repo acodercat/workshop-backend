@@ -99,9 +99,13 @@ class _Assembler:
             payload.get("finish_reason"),
             value.get("finish_reason"),
         ):
+            # Meeting sends ``""`` on every chunk until the last: not a
+            # reason, just not finished yet.
+            if not reason:
+                continue
             if reason in ("length", "max-tokens"):
                 raise OutputFailed("truncated")
-            if reason is not None and reason != "stop":
+            if reason != "stop":
                 raise OutputIncomplete
         delta = row_of(choice.get("delta"))
         message_event = row_of(delta.get("message_event"))
