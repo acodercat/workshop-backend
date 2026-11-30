@@ -14,16 +14,16 @@ Locale = Literal["zh-CN", "en-US"]
 
 
 _ACCOUNT_ACTIVATED_SUBJECT = {
-    "zh-CN": "【HKGAI Agent】您的账号已激活",
-    "en-US": "[HKGAI Agent] Your account is now active",
+    "zh-CN": "【HKGAI Office】您的账号已激活",
+    "en-US": "[HKGAI Office] Your account is now active",
 }
 
 
 _ACCOUNT_ACTIVATED_BODY_ZH = """<div style="max-width:480px;margin:0 auto;padding:48px 32px;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0a0a0a;background:#ffffff;line-height:1.6;">
-  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Agent</div>
+  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Office</div>
   <div style="font-size:20px;font-weight:600;color:#0a0a0a;margin-bottom:24px;line-height:1.4;">账号已激活</div>
   <p style="font-size:15px;color:#374151;margin:0 0 16px;">您好 {name}，</p>
-  <p style="font-size:15px;color:#374151;margin:0 0 32px;">您的 HKGAI Agent 账号已通过审核并激活，现在可以使用注册时填写的邮箱登录并开始使用。</p>
+  <p style="font-size:15px;color:#374151;margin:0 0 32px;">您的 HKGAI Office 账号已通过审核并激活，现在可以使用注册时填写的邮箱登录并开始使用。</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:32px;">
     <p style="font-size:13px;color:#6b7280;margin:0;">如有任何疑问，请直接回复管理员或联系您的对接人。</p>
   </div>
@@ -32,10 +32,10 @@ _ACCOUNT_ACTIVATED_BODY_ZH = """<div style="max-width:480px;margin:0 auto;paddin
 
 
 _ACCOUNT_ACTIVATED_BODY_EN = """<div style="max-width:480px;margin:0 auto;padding:48px 32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0a0a0a;background:#ffffff;line-height:1.6;">
-  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Agent</div>
+  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Office</div>
   <div style="font-size:20px;font-weight:600;color:#0a0a0a;margin-bottom:24px;line-height:1.4;">Your account is now active</div>
   <p style="font-size:15px;color:#374151;margin:0 0 16px;">Hi {name},</p>
-  <p style="font-size:15px;color:#374151;margin:0 0 32px;">Your HKGAI Agent account has been approved and activated. You can now sign in with the email you registered with and start using it.</p>
+  <p style="font-size:15px;color:#374151;margin:0 0 32px;">Your HKGAI Office account has been approved and activated. You can now sign in with the email you registered with and start using it.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:32px;">
     <p style="font-size:13px;color:#6b7280;margin:0;">Questions? Just reply to this email or reach out to your contact.</p>
   </div>
@@ -71,16 +71,16 @@ def render_account_activated(*, name: str, locale: str) -> tuple[str, str]:
 # so the copy carries the amount added and the resulting balance. Same
 # visual shell/branding.
 _CREDITS_TOPPED_UP_SUBJECT = {
-    "zh-CN": "【HKGAI Agent】已为您的账号充值 {credits} credits",
-    "en-US": "[HKGAI Agent] {credits} credits added to your account",
+    "zh-CN": "【HKGAI Office】已为您的账号充值 {credits} credits",
+    "en-US": "[HKGAI Office] {credits} credits added to your account",
 }
 
 
 _CREDITS_TOPPED_UP_BODY_ZH = """<div style="max-width:480px;margin:0 auto;padding:48px 32px;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0a0a0a;background:#ffffff;line-height:1.6;">
-  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Agent</div>
+  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Office</div>
   <div style="font-size:20px;font-weight:600;color:#0a0a0a;margin-bottom:24px;line-height:1.4;">账号充值成功</div>
   <p style="font-size:15px;color:#374151;margin:0 0 16px;">您好 {name}，</p>
-  <p style="font-size:15px;color:#374151;margin:0 0 32px;">您的 HKGAI Agent 账号已成功充值 {credits} credits，当前余额 {balance} credits。</p>
+  <p style="font-size:15px;color:#374151;margin:0 0 32px;">您的 HKGAI Office 账号已成功充值 {credits} credits，当前余额 {balance} credits。</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:32px;">
     <p style="font-size:13px;color:#6b7280;margin:0;">如有任何疑问，请直接回复管理员或联系您的对接人。</p>
   </div>
@@ -89,10 +89,10 @@ _CREDITS_TOPPED_UP_BODY_ZH = """<div style="max-width:480px;margin:0 auto;paddin
 
 
 _CREDITS_TOPPED_UP_BODY_EN = """<div style="max-width:480px;margin:0 auto;padding:48px 32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0a0a0a;background:#ffffff;line-height:1.6;">
-  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Agent</div>
+  <div style="font-size:13px;font-weight:500;color:#0a0a0a;letter-spacing:0.5px;margin-bottom:48px;">HKGAI Office</div>
   <div style="font-size:20px;font-weight:600;color:#0a0a0a;margin-bottom:24px;line-height:1.4;">Credits added</div>
   <p style="font-size:15px;color:#374151;margin:0 0 16px;">Hi {name},</p>
-  <p style="font-size:15px;color:#374151;margin:0 0 32px;">Your HKGAI Agent account has been credited with {credits} credits. Your current balance is {balance} credits.</p>
+  <p style="font-size:15px;color:#374151;margin:0 0 32px;">Your HKGAI Office account has been credited with {credits} credits. Your current balance is {balance} credits.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:32px;">
     <p style="font-size:13px;color:#6b7280;margin:0;">Questions? Just reply to this email or reach out to your contact.</p>
   </div>

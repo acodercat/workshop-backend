@@ -13,13 +13,13 @@ buckets that must NOT be synced from metaseq:
    `aiosmtplib`, NOT metaseq's Aliyun DirectMail (`alibabacloud_dm20151123`). The `config.py`
    email knobs are `smtp_host/port/use_ssl/username/password/from_address` (not `aliyun_dm_*`),
    and the dep is `aiosmtplib` (not `alibabacloud-dm*`). Templates carry the HKGAI brand
-   ("HKGAI Agent", 香港生成式人工智能研发中心).
+   ("HKGAI Office", 香港生成式人工智能研发中心).
 2. **Model / tier config** (`config.py`) — `supported_session_model_ids` includes `glm-5.1`
    and `fable` (metaseq omits both) and leaves out metaseq's `kimi-k2-code` (not in this
    deployment's worker registry); `session_tier_models` maps **FAST=deepseek-v4-flash,
    STANDARD=glm-5.2, ADVANCED=deepseek-v4-pro** (metaseq uses FAST=glm-5.2, etc.). Pricing in
    `credit_rates` must have an entry for every whitelisted model (incl. `glm-5.1`).
-3. **Brand + deploy** — "HKGAI Agent" / 香港生成式人工智能研发中心 wherever they appear;
+3. **Brand + deploy** — "HKGAI Office" / 香港生成式人工智能研发中心 wherever they appear;
    `scripts/deploy.sh` (hkgai uvicorn worker count).
    OSS buckets / domains are `.env`-driven (Huawei OBS `agent-workshop-*` / `.hkgai.net`), so
    `config.py`'s metaseq-flavored defaults are harmless — env overrides at runtime.
@@ -71,7 +71,7 @@ deliberately not taken (`e47c14a`, metaseq's brand).
 | No Aliyun DirectMail in app | `grep -rniE "alibabacloud_dm\|DmClient\|aliyun_dm" app/` | empty |
 | Email client = SMTP | `grep -c aiosmtplib app/services/email/client.py` | ≥1 |
 | Email dep in lockfile | `grep -c 'name = "alibabacloud-dm' uv.lock` and `grep -c 'name = "aiosmtplib"' uv.lock` | 0 DirectMail, ≥1 aiosmtplib |
-| Email brand | `grep "HKGAI Agent\|香港生成式人工智能研发中心" app/services/email/templates.py` | present |
+| Email brand | `grep "HKGAI Office\|香港生成式人工智能研发中心" app/services/email/templates.py` | present |
 | No metaseq brand | `grep -rn "MetaSeq\|水杉\|Metasequoia" app/ pyproject.toml` | empty |
 | Model whitelist excludes kimi-k2-code | `grep -A16 "supported_session_model_ids" config.py \| grep -c '"kimi-k2-code"'` | 0 |
 | BEARER catalog entries | `grep -n "CREDENTIAL_AUTH_TYPES = " app/services/connector/catalog.py` and `grep -c ConnectorCatalogCredentialError app/errors.py` | one line, ≥1 |

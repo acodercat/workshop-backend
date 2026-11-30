@@ -256,7 +256,7 @@ async def _probe_redis(app: FastAPI) -> str | None:
 
 
 app = create_app(
-    title="HKGAI Agent API",
+    title="HKGAI Office API",
     root_path="/api/v1",
     cors_origins=settings.cors_origins,
     lifespan=lifespan,
@@ -269,4 +269,4 @@ app.include_router(public_router)
 @app.get("/")
 @limiter.exempt
 async def root():
-    return {"message": "Welcome to HKGAI Agent API"}
+    return {"message": "Welcome to HKGAI Office API"}
