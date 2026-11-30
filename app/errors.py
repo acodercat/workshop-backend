@@ -1190,7 +1190,7 @@ class MeetingSaveUnconfirmedError(AppError):
 
 
 class MeetingNoTranscriptError(AppError):
-    """Nothing to write minutes from or answer questions about yet."""
+    """Nothing to write minutes from, or no minutes to translate, yet."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "meeting_no_transcript"
