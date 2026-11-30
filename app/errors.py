@@ -1249,19 +1249,6 @@ class TemplateImportUnreadableError(AppError):
     error_type = "template_import_unreadable"
 
 
-class VocabularyInvalidError(AppError):
-    """A vocabulary change that cannot be made as asked — a duplicate name,
-    one spelling corrected two ways, too many categories."""
-
-    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
-    error_type = "vocabulary_invalid"
-
-
-class VocabularyCategoryNotFoundError(AppError):
-    status_code = status.HTTP_404_NOT_FOUND
-    error_type = "vocabulary_category_not_found"
-
-
 class RecordingMediaUnsupportedError(AppError):
     """Only audio and video files can be uploaded as meeting recordings."""
 
@@ -1280,7 +1267,7 @@ class RecordingWindowInvalidError(AppError):
 
 
 class LibraryChangedError(AppError):
-    """A template or vocabulary changed since the editor read it — another
+    """A template changed since the editor read it — another
     tab, another device. Reload, then edit again."""
 
     status_code = status.HTTP_409_CONFLICT

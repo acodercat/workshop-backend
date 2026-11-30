@@ -1,5 +1,5 @@
 """The meeting library: reading templates out of documents, and the rules
-templates and vocabulary terms are held to."""
+templates are held to."""
 
 import io
 import json
@@ -9,17 +9,14 @@ import pytest
 from pydantic import ValidationError
 
 from app.errors import (
-    LibraryChangedError,
     TemplateImportTooLargeError,
     TemplateImportUnreadableError,
     TemplateImportUnsupportedError,
-    VocabularyInvalidError,
 )
-from app.schemas.meeting_library import TemplateDraft, VocabularyTerm
+from app.schemas.meeting_library import TemplateDraft
 from app.services.meeting import template_import
 from app.services.meeting.template_import import import_template
 from app.services.meeting.templates import builtin_draft, builtin_templates
-from app.services.meeting.vocabulary import merge_terms
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
@@ -161,35 +158,3 @@ def test_guidance_must_cover_every_section() -> None:
 def test_unknown_template_options_are_refused() -> None:
     with pytest.raises(ValidationError):
         TemplateDraft(title="t", sections=["a"], options={"colour": "red"})
-
-
-@pytest.mark.parametrize("text", ["不", "x", "第3季", "No"])
-def test_a_replacement_must_be_a_specific_misrecognition(text) -> None:
-    with pytest.raises(ValidationError):
-        VocabularyTerm(kind="replacement", text=text, replacement="fixed")
-
-
-def _term(text: str, **kwargs) -> VocabularyTerm:
-    return VocabularyTerm(kind=kwargs.pop("kind", "hotword"), text=text, **kwargs)
-
-
-def test_the_same_spelling_twice_is_merged() -> None:
-    merged = merge_terms([_term("HKGAI"), _term("HKGAI"), _term("Meeting")], categories=set())
-
-    assert [key for key in merged] == [("hotword", "HKGAI"), ("hotword", "Meeting")]
-
-
-def test_one_spelling_corrected_two_ways_is_refused() -> None:
-    with pytest.raises(VocabularyInvalidError):
-        merge_terms(
-            [
-                _term("港大", kind="replacement", replacement="HKU"),
-                _term("港大", kind="replacement", replacement="CUHK"),
-            ],
-            categories=set(),
-        )
-
-
-def test_a_term_in_a_vanished_category_means_a_stale_editor() -> None:
-    with pytest.raises(LibraryChangedError):
-        merge_terms([_term("x", category="gone")], categories={"kept"})

@@ -1,4 +1,4 @@
-"""The meeting library: summary templates and vocabularies.
+"""The meeting library: summary templates.
 
 Under their own prefixes rather than ``/meetings/...``: those paths are
 meeting ids, and ``/meetings/templates`` would be read as one.
@@ -14,19 +14,14 @@ from app.api.uploads import read_capped_body
 from app.auth import authenticate_and_get_user
 from app.models.user import User
 from app.schemas.meeting_library import (
-    CategoryName,
     DefaultTemplate,
     SummaryTemplate,
     TemplateDraft,
     TemplateList,
     TemplatePreview,
     TemplateUpdate,
-    Vocabulary,
-    VocabularyList,
-    VocabularyListEntryUpdate,
-    VocabularySave,
 )
-from app.services.meeting import templates, vocabulary
+from app.services.meeting import templates
 from app.services.meeting.template_import import MAX_UPLOAD_BYTES, import_template, too_large
 
 router = APIRouter()
@@ -98,98 +93,3 @@ async def delete_template(
     user: User = Depends(authenticate_and_get_user),
 ) -> None:
     await templates.remove(db, user.id, template_id)
-
-
-# Vocabularies: ``scope`` is ``personal`` or a project id.
-
-
-@router.get("/meeting-library/vocabularies")
-async def list_vocabularies(
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> VocabularyList:
-    return await vocabulary.list_vocabularies(db, user.id)
-
-
-@router.patch("/meeting-library/vocabularies/{scope}")
-async def update_vocabulary_entry(
-    scope: str,
-    body: VocabularyListEntryUpdate,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> VocabularyList:
-    return await vocabulary.update_list_entry(
-        db,
-        user.id,
-        scope,
-        expected_list_version=body.expected_list_version,
-        name=body.name,
-        hidden=body.hidden,
-    )
-
-
-@router.get("/meeting-library/vocabularies/{scope}")
-async def get_vocabulary(
-    scope: str,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> Vocabulary:
-    return await vocabulary.read(db, user.id, scope)
-
-
-@router.put("/meeting-library/vocabularies/{scope}/terms")
-async def save_vocabulary_terms(
-    scope: str,
-    body: VocabularySave,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> Vocabulary:
-    return await vocabulary.save_terms(
-        db, user.id, scope, expected_version=body.expected_version, terms=body.terms
-    )
-
-
-@router.post(
-    "/meeting-library/vocabularies/{scope}/categories", status_code=status.HTTP_201_CREATED
-)
-async def create_vocabulary_category(
-    scope: str,
-    body: CategoryName,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> Vocabulary:
-    return await vocabulary.create_category(
-        db, user.id, scope, expected_version=body.expected_version, name=body.name
-    )
-
-
-@router.patch("/meeting-library/vocabularies/{scope}/categories/{category_id}")
-async def rename_vocabulary_category(
-    scope: str,
-    category_id: str,
-    body: CategoryName,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> Vocabulary:
-    return await vocabulary.rename_category(
-        db, user.id, scope, category_id, expected_version=body.expected_version, name=body.name
-    )
-
-
-@router.delete("/meeting-library/vocabularies/{scope}/categories/{category_id}")
-async def delete_vocabulary_category(
-    scope: str,
-    category_id: str,
-    expected_version: int = Query(ge=0),
-    delete_terms: bool = False,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(authenticate_and_get_user),
-) -> Vocabulary:
-    return await vocabulary.delete_category(
-        db,
-        user.id,
-        scope,
-        category_id,
-        expected_version=expected_version,
-        delete_terms=delete_terms,
-    )
