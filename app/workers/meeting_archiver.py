@@ -61,7 +61,12 @@ from app.services import file_storage
 from app.services.identity.sessions import end_refused_session
 from app.services.meeting.clients import MeetingClients, open_meeting_clients
 from app.services.meeting.delegation import DelegationUnavailable, meeting_actor
-from app.services.meeting.recordings import BYTES_PER_SAMPLE, SAMPLE_RATE, media_extension
+from app.services.meeting.recordings import (
+    BYTES_PER_SAMPLE,
+    SAMPLE_RATE,
+    media_extension,
+    release_upload,
+)
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -356,14 +361,7 @@ async def _settle(
         )
         await db.commit()
     if settled_for_good and owned.media_key:
-        try:
-            await asyncio.to_thread(
-                file_storage.delete, file_storage.MEETING_MEDIA_POLICY, owned.media_key
-            )
-        except Exception:
-            # The row no longer points at it; the bucket keeps an orphan,
-            # which costs storage, not correctness.
-            logger.warning("could not delete released upload %s", owned.media_key)
+        await release_upload(owned.media_key)
 
 
 async def _sweep() -> None:

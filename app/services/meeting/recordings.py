@@ -117,19 +117,19 @@ async def list_unsettled(db: AsyncSession, user_id: int) -> RecordingList:
             .limit(MAX_LISTED_RECORDINGS)
         )
     ).scalars()
-    return RecordingList(
-        items=[
-            RecordingSummary(
-                id=str(row.id),
-                kind=row.kind,
-                status=row.status,
-                title=row.title,
-                time=row.meeting_time,
-                error=row.error,
-                retryable=_retryable(row),
-            )
-            for row in rows
-        ]
+    return RecordingList(items=[_summary(row) for row in rows])
+
+
+def _summary(row: MeetingRecording) -> RecordingSummary:
+    """What the list and the detail both show of ``row``."""
+    return RecordingSummary(
+        id=str(row.id),
+        kind=row.kind,
+        status=row.status,
+        title=row.title,
+        time=row.meeting_time,
+        error=row.error,
+        retryable=_retryable(row),
     )
 
 
@@ -143,13 +143,8 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
         )
     ).scalars()
     return RecordingDetail(
-        id=str(row.id),
-        kind=row.kind,
-        status=row.status,
-        title=row.title,
-        time=row.meeting_time,
+        **_summary(row).model_dump(),
         notes=row.notes,
-        error=row.error,
         units=row.units,
         target=row.target,
         transcript=[
@@ -164,7 +159,6 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
         archived_meeting_id=(
             HOSTED_PREFIX + row.archived_meeting_id if row.archived_meeting_id else None
         ),
-        retryable=_retryable(row),
     )
 
 
@@ -338,8 +332,8 @@ async def retry(
 async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
     """Delete a failed recording — the user giving up on it, retryable or
     not — and let its upload go. Its windows and lines go with it (``ON
-    DELETE CASCADE``); the uploaded object is deleted after the commit, as
-    the archiver does with one it has finished with."""
+    DELETE CASCADE``); the uploaded object is released after the commit
+    (:func:`release_upload`)."""
     row = await _owned(db, user_id, recording_id, for_update=True)
     if row.status != RecordingStatus.FAILED:
         raise RecordingConflictError("Only a failed recording can be dismissed.")
@@ -347,14 +341,18 @@ async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
     await db.delete(row)
     await db.commit()
     if media_key:
-        try:
-            await asyncio.to_thread(
-                file_storage.delete, file_storage.MEETING_MEDIA_POLICY, media_key
-            )
-        except Exception:
-            # The row is gone; the bucket keeps an orphan, which costs
-            # storage, not correctness.
-            logger.warning("could not delete dismissed upload %s", media_key)
+        await release_upload(media_key)
+
+
+async def release_upload(media_key: str) -> None:
+    """Delete an uploaded recording no row points at any more — dismissed,
+    or handed to Meeting for good. Called after the commit that let it go:
+    best-effort, since a failure leaves an orphan in the bucket, which costs
+    storage, not correctness."""
+    try:
+        await asyncio.to_thread(file_storage.delete, file_storage.MEETING_MEDIA_POLICY, media_key)
+    except Exception:
+        logger.warning("could not delete released upload %s", media_key)
 
 
 def media_extension(filename: str) -> str:

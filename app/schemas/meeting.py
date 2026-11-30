@@ -171,14 +171,25 @@ _Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 _Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50_000)]
 
 
-class RecordingDetail(BaseModel):
+class RecordingSummary(BaseModel):
+    """A recording as the list of those still on their way to becoming a
+    meeting — recording, archiving, or failed and not yet dismissed — shows
+    it."""
+
     id: str
     kind: RecordingKind
     status: RecordingStatus
     title: str
     time: datetime
-    notes: str
     error: RecordingError | None
+    # Whether retrying can help: a lost session can, no speech cannot.
+    retryable: bool
+
+
+class RecordingDetail(RecordingSummary):
+    """One recording, read whole."""
+
+    notes: str
     # Live: audio windows accepted so far; the next must be numbered this.
     units: int
     target: CaptionTarget | None
@@ -186,21 +197,6 @@ class RecordingDetail(BaseModel):
     transcript: list[TranscriptLine]
     # The meeting it became (``meeting-<id>``), once archived.
     archived_meeting_id: str | None
-    # Whether retrying can help: a lost session can, no speech cannot.
-    retryable: bool
-
-
-class RecordingSummary(BaseModel):
-    """A recording still on its way to becoming a meeting — recording,
-    archiving, or failed and not yet dismissed — as the list shows it."""
-
-    id: str
-    kind: RecordingKind
-    status: RecordingStatus
-    title: str
-    time: datetime
-    error: RecordingError | None
-    retryable: bool
 
 
 class RecordingList(BaseModel):
