@@ -96,7 +96,11 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 own_pids() {
   local pid
   while read -r pid; do
-    [[ -n "$pid" && "$(readlink "/proc/$pid/cwd")" == "$APP_DIR" ]] && echo "$pid"
+    # An if, not &&: a last pid that is not ours must not fail the
+    # function, which `set -e` would take for the script failing.
+    if [[ -n "$pid" && "$(readlink "/proc/$pid/cwd")" == "$APP_DIR" ]]; then
+      echo "$pid"
+    fi
   done
 }
 
