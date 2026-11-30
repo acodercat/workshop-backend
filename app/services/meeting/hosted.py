@@ -22,7 +22,6 @@ from app.errors import (
 from app.integrations.meeting.meetings import PAGE_SIZE, ListFilter
 from app.integrations.meeting.records import MeetingListing, MeetingRecord, Overviews
 from app.schemas.meeting import (
-    HOSTED_PREFIX,
     HostedRecord,
     MeetingDetail,
     MeetingPage,
@@ -30,6 +29,8 @@ from app.schemas.meeting import (
     MeetingView,
     MinutesVariants,
     TranscriptLine,
+    to_hosted_id,
+    to_remote_id,
 )
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.redis import LockHeld, short_lock
@@ -52,7 +53,7 @@ def _variants(overviews: Overviews) -> MinutesVariants:
 
 def _summary(listing: MeetingListing) -> MeetingSummary:
     return MeetingSummary(
-        id=HOSTED_PREFIX + listing.meeting_id,
+        id=to_hosted_id(listing.meeting_id),
         title=listing.title,
         time=listing.time,
         summary=listing.summary,
@@ -136,7 +137,7 @@ async def delete_from_recycle_bin(ctx: MeetingContext, *, ids: list[str], page: 
         raise MeetingChangedError("The recycle bin changed; reload and select again.")
     async with meeting_errors(ctx):
         for meeting_id in ids:
-            await ctx.meetings.delete(ctx.actor, meeting_id.removeprefix(HOSTED_PREFIX))
+            await ctx.meetings.delete(ctx.actor, to_remote_id(meeting_id))
     return len(ids)
 
 

@@ -23,7 +23,19 @@ from app.models.meeting_recording import (
 )
 from app.schemas.meeting_library import TemplateDraft
 
+# A meeting Meeting hosts is ``meeting-<Meeting's id>`` here.
 HOSTED_PREFIX = "meeting-"
+
+
+def to_hosted_id(remote_id: str) -> str:
+    """This deployment's id for the meeting Meeting knows as ``remote_id``."""
+    return HOSTED_PREFIX + remote_id
+
+
+def to_remote_id(meeting_id: str) -> str:
+    """Meeting's own id for ``meeting_id``."""
+    return meeting_id.removeprefix(HOSTED_PREFIX)
+
 
 MeetingView = Literal["meetings", "favorites", "recycleBin"]
 # The three languages minutes are kept in: Traditional, Simplified, English.
@@ -128,7 +140,10 @@ class TranscriptLineUpdate(_Revisioned):
     speaker_name: Annotated[_Text, StringConstraints(max_length=200)]
 
 
-class MinutesRequest(BaseModel):
+class GenerationRequest(BaseModel):
+    """The language a generation — minutes, topics, a live summary — is
+    written in."""
+
     language: MinutesLanguage
 
 
@@ -265,14 +280,6 @@ class TopicList(BaseModel):
     language: MinutesLanguage
     created_at: datetime
     items: list[Topic]
-
-
-class TopicsRequest(BaseModel):
-    language: MinutesLanguage
-
-
-class LiveSummaryRequest(BaseModel):
-    language: MinutesLanguage
 
 
 class LineTranslation(BaseModel):

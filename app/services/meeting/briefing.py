@@ -10,14 +10,12 @@ Pure: no I/O. The ids are the meeting workspace's (``meeting-<id>``), held to
 a plain charset by the request schema; the tools take Meeting's own id.
 """
 
-from app.schemas.meeting import HOSTED_PREFIX
+from app.schemas.meeting import to_remote_id
 
 
 def render_meeting_reminder(meeting_ids: list[str]) -> str:
     """The reminder for a message about ``meeting_ids``."""
-    listed = ", ".join(
-        f"meeting_id={meeting_id.removeprefix(HOSTED_PREFIX)}" for meeting_id in meeting_ids
-    )
+    listed = ", ".join(f"meeting_id={to_remote_id(meeting_id)}" for meeting_id in meeting_ids)
     return (
         f"The user's message is about these meetings of theirs: {listed}. "
         "Read what you need of each — read_meeting_minutes for the record of it, "

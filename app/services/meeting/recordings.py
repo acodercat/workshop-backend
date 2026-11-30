@@ -40,7 +40,6 @@ from app.models.meeting_recording import (
 )
 from app.schemas.file import UploadUrlResponse
 from app.schemas.meeting import (
-    HOSTED_PREFIX,
     CaptionLine,
     LiveSession,
     LiveStart,
@@ -52,6 +51,7 @@ from app.schemas.meeting import (
     RecordingList,
     RecordingSummary,
     TranscriptLine,
+    to_hosted_id,
 )
 from app.services import file_storage
 from app.services.meeting.context import MeetingContext, meeting_errors
@@ -162,7 +162,7 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
         ],
         live_summary=await latest_live_summary(db, row.id),
         archived_meeting_id=(
-            HOSTED_PREFIX + row.archived_meeting_id if row.archived_meeting_id else None
+            to_hosted_id(row.archived_meeting_id) if row.archived_meeting_id else None
         ),
     )
 

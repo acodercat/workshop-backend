@@ -28,11 +28,11 @@ from app.schemas.meeting import (
     CaptionLine,
     FlagUpdate,
     GeneratedText,
+    GenerationRequest,
     LineTranslation,
     LiveSession,
     LiveStart,
     LiveStream,
-    LiveSummaryRequest,
     MediaRegistration,
     MediaUploadUrlRequest,
     MeetingDetail,
@@ -40,7 +40,6 @@ from app.schemas.meeting import (
     MeetingRename,
     MeetingView,
     MinutesDraftRequest,
-    MinutesRequest,
     MinutesUpdate,
     RecordingCreated,
     RecordingDetail,
@@ -49,9 +48,9 @@ from app.schemas.meeting import (
     RecycleBinDeletion,
     RecycleBinDeletionResult,
     TopicList,
-    TopicsRequest,
     TranscriptLineUpdate,
     TranslationRequest,
+    to_remote_id,
 )
 from app.services.meeting import hosted, live_summary, minutes, recordings, topics
 from app.services.meeting.clients import MeetingClients
@@ -86,7 +85,7 @@ def remote_meeting_id(meeting_id: str = Path(min_length=1, max_length=520)) -> s
     """Meeting's own id for ``meeting-<id>``."""
     if not meeting_id.startswith(HOSTED_PREFIX) or meeting_id == HOSTED_PREFIX:
         raise MeetingNotFoundError("No such meeting.")
-    return meeting_id.removeprefix(HOSTED_PREFIX)
+    return to_remote_id(meeting_id)
 
 
 @router.get("/meetings")
@@ -107,9 +106,7 @@ async def delete_from_recycle_bin(
     """Permanently delete meetings from the recycle bin, and what this
     deployment kept about them."""
     deleted = await hosted.delete_from_recycle_bin(ctx, ids=body.ids, page=body.page)
-    await topics.forget(
-        db, ctx.user_id, [meeting_id.removeprefix(HOSTED_PREFIX) for meeting_id in body.ids]
-    )
+    await topics.forget(db, ctx.user_id, [to_remote_id(meeting_id) for meeting_id in body.ids])
     return RecycleBinDeletionResult(deleted=deleted)
 
 
@@ -167,7 +164,7 @@ async def save_minutes(
 
 @router.post("/meetings/{meeting_id}/minutes")
 async def get_minutes(
-    body: MinutesRequest,
+    body: GenerationRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -193,7 +190,7 @@ async def get_topics(
 
 @router.post("/meetings/{meeting_id}/topics")
 async def analyze_topics(
-    body: TopicsRequest,
+    body: GenerationRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -360,7 +357,7 @@ async def add_recording_line(
 
 @router.post("/meeting-recordings/{recording_id}/summaries")
 async def write_live_summary(
-    body: LiveSummaryRequest,
+    body: GenerationRequest,
     recording_id: str,
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db, scope="function"),
