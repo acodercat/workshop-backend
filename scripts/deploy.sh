@@ -90,9 +90,9 @@ mkdir -p "$LOG_DIR"
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
-# Of `pids` (one per line), those of this checkout — run from $APP_DIR.
-# Another deployment on the host runs the same module and may hold the
-# port asked for; neither is this one's to report or stop.
+# Pass through the pids on stdin (one per line) that were run from this
+# checkout ($APP_DIR). Another deployment on the host runs the same module
+# and may hold the port asked for; neither is this one's to report or stop.
 own_pids() {
   local pid
   while read -r pid; do
