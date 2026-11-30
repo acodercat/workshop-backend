@@ -98,6 +98,7 @@ from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
 )
+from app.services.meeting.briefing import render_meeting_reminder
 from app.services.project import ownership as project_ownership
 from app.services.redis import SESSION_STREAM_PREFIX, cancel_channel, stream_key
 from app.services.session import (
@@ -878,6 +879,7 @@ async def create_message(
         agent_type=body.agent_type,
         timezone=body.timezone,
         answers=body.answers,
+        reminders=[render_meeting_reminder(body.meeting_ids)] if body.meeting_ids else None,
     )
     return MessageQueuedResponse()
 

@@ -134,9 +134,11 @@ async def queue_user_message(
     query — no separate binding needed (skill rows are already
     user-scoped, the worker re-checks ownership at lookup time).
     ``reminders`` are model-facing context strings a server-side caller
-    rendered (a scheduled run's briefing); they are stored on the turn as
-    given and the worker appends them to the run's system reminders. Never
-    pass client-supplied text here. ``timezone`` is the zone the user's
+    rendered (a scheduled run's briefing, the meetings a message points at);
+    they are stored on the turn as given and the worker appends them to the
+    run's system reminders. Never pass client-supplied text here — a
+    client-picked id only once the schema has validated it and the backend
+    has rendered the text around it. ``timezone`` is the zone the user's
     client reported with the message, stored on the turn for the worker's
     ``create_schedule`` tool; a server-side caller has none to give.
     ``answers`` are the questions and answers of a reply to an

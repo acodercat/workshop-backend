@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.common.filenames import validate_input_filename
 from app.common.timezones import is_known_timezone
@@ -24,6 +24,13 @@ SKILLS_MAX = 20
 # typed ahead of one running turn, so the bound only has to stop a runaway
 # client; each waiting message still costs nothing until it goes out.
 QUEUED_MESSAGES_MAX = 20
+# How many of the user's meetings a message may point the agent at. Each is
+# a full read the agent is asked to make before it answers.
+MEETING_REFERENCES_MAX = 5
+
+# A meeting as the meeting workspace names it (``meeting-<id>``). Held to a
+# plain charset: the id is written into what the model is told.
+_MeetingReference = Annotated[str, StringConstraints(pattern=r"^meeting-[A-Za-z0-9_-]{1,128}$")]
 
 
 class SessionCreate(BaseModel):
@@ -196,6 +203,16 @@ class MessageCreate(MessageInput):
     # at most four). The answers are the message: ``content`` is derived
     # from them for the model, so a reply carries no text of its own.
     answers: list[AnsweredQuestion] = Field(default_factory=list, max_length=4)
+    # The user's meetings the message is about, picked in the composer. The
+    # agent is told to read them (``meeting.briefing``); nothing is stored.
+    meeting_ids: list[_MeetingReference] = Field(
+        default_factory=list, max_length=MEETING_REFERENCES_MAX
+    )
+
+    @field_validator("meeting_ids")
+    @classmethod
+    def _distinct_meetings(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
 
     @model_validator(mode="after")
     def _answers_are_the_text(self) -> "MessageCreate":
