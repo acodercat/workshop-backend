@@ -41,7 +41,6 @@ from app.schemas.meeting import (
     MinutesDraftRequest,
     MinutesRequest,
     MinutesUpdate,
-    QuestionRequest,
     RecordingCreated,
     RecordingDetail,
     RecordingFinish,
@@ -220,19 +219,6 @@ async def draft_minutes(
     return await generation_response(
         minutes.stream_draft(ctx, db, remote_id, template=body.template)
     )
-
-
-@router.post("/meetings/{meeting_id}/answers")
-async def answer_question(
-    body: QuestionRequest,
-    remote_id: str = Depends(remote_meeting_id),
-    ctx: MeetingContext = Depends(meeting_context),
-    db: AsyncSession = Depends(get_db),
-) -> GeneratedText:
-    content = await minutes.answer(
-        ctx, db, remote_id, messages=body.messages, language=body.language
-    )
-    return GeneratedText(content=content)
 
 
 @router.post("/meeting-recordings/live", status_code=status.HTTP_201_CREATED)

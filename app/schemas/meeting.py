@@ -157,16 +157,6 @@ class MinutesDraftRequest(BaseModel):
     template: TemplateDraft | None = None
 
 
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: Annotated[_Text, StringConstraints(max_length=20_000)]
-
-
-class QuestionRequest(BaseModel):
-    messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=60)]
-    language: MinutesLanguage
-
-
 _Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 _Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50_000)]
 
