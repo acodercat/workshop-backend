@@ -25,7 +25,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 
@@ -126,19 +126,10 @@ def envelope(response: httpx.Response, *, signed_in: bool = True) -> Any:
     """
     if not signed_in and response.status_code == 401:
         raise MeetingRefused("401")
-    raise_for_http(response)
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise MeetingUnavailable("response is not JSON") from exc
-    if not isinstance(payload, dict) or "code" not in payload:
+    value = _json(response)
+    if not _is_envelope(value):
         raise MeetingUnavailable("response is not an envelope")
-    code = str(payload["code"])
-    if code in DENIED_CODES and signed_in:
-        raise MeetingDenied
-    if code not in OK_CODES:
-        raise MeetingRefused(code)
-    return payload.get("data")
+    return _unwrap(value, signed_in=signed_in)
 
 
 def payload(response: httpx.Response) -> Any:
@@ -146,19 +137,39 @@ def payload(response: httpx.Response) -> Any:
 
     Most of Meeting answers ``{"code": ..., "data": ...}``; its streaming
     service answers with the object itself (``201`` and the new meeting).
-    An envelope is read as :func:`envelope` reads it, since the bare-object
-    endpoints still refuse with one; anything else must be an object.
+    An envelope is unwrapped as :func:`envelope` unwraps it, since the
+    bare-object endpoints still refuse with one; anything else must be an
+    object.
     """
-    raise_for_http(response)
-    try:
-        value = response.json()
-    except ValueError as exc:
-        raise MeetingUnavailable("response is not JSON") from exc
-    if isinstance(value, dict) and "code" in value:
-        return envelope(response)
+    value = _json(response)
+    if _is_envelope(value):
+        return _unwrap(value, signed_in=True)
     if not isinstance(value, dict):
         raise MeetingUnavailable("response is not an object")
     return value
+
+
+def _json(response: httpx.Response) -> Any:
+    """The body of a response HTTP did not refuse, read as JSON."""
+    raise_for_http(response)
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise MeetingUnavailable("response is not JSON") from exc
+
+
+def _is_envelope(value: Any) -> TypeGuard[dict[str, Any]]:
+    return isinstance(value, dict) and "code" in value
+
+
+def _unwrap(value: dict[str, Any], *, signed_in: bool) -> Any:
+    """The envelope's ``data``, or the refusal its code is."""
+    code = str(value["code"])
+    if code in DENIED_CODES and signed_in:
+        raise MeetingDenied
+    if code not in OK_CODES:
+        raise MeetingRefused(code)
+    return value.get("data")
 
 
 def raise_for_http(response: httpx.Response) -> None:

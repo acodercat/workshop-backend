@@ -130,7 +130,7 @@ async def test_meeting_forbidding_a_request_leaves_the_session(monkeypatch) -> N
     assert caught.value.details == {"code": "403"}
 
 
-async def test_a_meeting_meeting_has_none_of_is_not_found() -> None:
+async def test_a_deleted_meeting_is_not_found() -> None:
     # Meeting answers 802 for a meeting deleted, or never this account's;
     # the client shows "not found" — and drops the link — only for a 404.
     class Gone(FakeMeeting):

@@ -93,6 +93,14 @@ class _Claim:
     token: uuid.UUID
 
 
+@dataclass(frozen=True)
+class _Archived:
+    """Meeting filed the recording. ``meeting_id`` is the meeting it became,
+    when Meeting said which — it does not for uploads."""
+
+    meeting_id: str | None
+
+
 async def run_forever() -> None:
     async with open_meeting_clients() as clients:
         while True:
@@ -140,13 +148,13 @@ async def _archive(clients: MeetingClients, claim: _Claim) -> None:
         logger.warning("lost the claim on recording %s; leaving it", claim.recording_id)
         return
     except _Failed as failure:
-        await _settle(claim, error=failure.error)
+        await _settle(claim, failure.error)
         return
     except Exception:
         logger.exception("archiving recording %s failed unexpectedly", claim.recording_id)
-        await _settle(claim, error=RecordingError.SERVICE_UNAVAILABLE)
+        await _settle(claim, RecordingError.SERVICE_UNAVAILABLE)
         return
-    await _settle(claim, archived=True, meeting_id=meeting_id)
+    await _settle(claim, _Archived(meeting_id))
 
 
 async def _file(clients: MeetingClients, claim: _Claim) -> str | None:
@@ -301,17 +309,8 @@ async def _unmark_requested(claim: _Claim) -> None:
         await db.commit()
 
 
-async def _settle(
-    claim: _Claim,
-    *,
-    error: RecordingError | None = None,
-    archived: bool = False,
-    meeting_id: str | None = None,
-) -> None:
+async def _settle(claim: _Claim, outcome: _Archived | RecordingError) -> None:
     """Record the outcome and release the claim — if it is still ours.
-
-    Archived is Meeting having filed it; ``meeting_id`` is the meeting it
-    became, when Meeting said which.
 
     A failure after Meeting was asked to file the meeting (``REQUESTED`` is
     still standing) is recorded as ``meeting_archive_unknown`` whatever
@@ -339,18 +338,22 @@ async def _settle(
             "lease_token": None,
             "updated_at": datetime.now(UTC),
         }
-        if archived:
+        if isinstance(outcome, _Archived):
             values |= {
                 "status": RecordingStatus.ARCHIVED,
                 "archive_state": ArchiveState.DONE,
-                "archived_meeting_id": meeting_id,
+                "archived_meeting_id": outcome.meeting_id,
                 "error": None,
             }
+            settled_for_good = True
         else:
-            if owned.archive_state == ArchiveState.REQUESTED:
-                error = RecordingError.ARCHIVE_UNKNOWN
+            error = (
+                RecordingError.ARCHIVE_UNKNOWN
+                if owned.archive_state == ArchiveState.REQUESTED
+                else outcome
+            )
             values |= {"status": RecordingStatus.FAILED, "error": error}
-        settled_for_good = archived or (error is not None and error.final)
+            settled_for_good = error.final
         if settled_for_good:
             # Meeting has the audio, or never will: this copy has served its purpose.
             values["media_key"] = None

@@ -1,15 +1,13 @@
-"""Putting a recording into Meeting's bucket, and filing it as a meeting."""
+"""Putting a recording into Meeting's bucket."""
 
 import os
 from typing import Any
 
-import httpx
 import pytest
 
 from app.integrations.meeting import storage
 from app.integrations.meeting.storage import UploadTicket, put_object
 from app.integrations.meeting.transport import MeetingUnavailable
-from tests.meeting_fakes import FakeMeeting, meeting_context_for
 
 _TICKET = UploadTicket(
     server="https://obs.example.com",
@@ -72,29 +70,3 @@ async def test_a_refused_upload_is_meeting_unavailable(monkeypatch) -> None:
     with pytest.raises(MeetingUnavailable):
         await put_object(_TICKET, b"audio", extension=".wav")
     assert seen["closed"]
-
-
-class _FilingMeeting(FakeMeeting):
-    """Meeting filing an uploaded recording, answering as it does."""
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/meeting/api/v1/meeting" and request.method == "POST":
-            return httpx.Response(200, json={"code": 200, "msg": "SUCCESS", "data": None})
-        return super().__call__(request)
-
-
-async def test_a_filed_meeting_whose_id_meeting_does_not_say_is_still_filed() -> None:
-    # Meeting answers `data: null`. Reading that as unreadable left a filed
-    # meeting marked "may not have been filed", inviting a duplicate.
-    async with meeting_context_for(_FilingMeeting()) as ctx:
-        meeting_id = await ctx.meetings.create_meeting(
-            ctx.actor,
-            name="週會",
-            remark="",
-            time_sec=0,
-            file_key="aimeeting/audio/42/x.wav",
-            file_name="x.wav",
-            duration_seconds=90,
-        )
-
-    assert meeting_id is None

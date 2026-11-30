@@ -5,6 +5,8 @@ the three outcomes it reads as — an answer, an incomplete answer (the
 caller then reads what Meeting saved), or a refusal.
 """
 
+import json
+
 import httpx
 import pytest
 
@@ -105,17 +107,16 @@ async def test_meetings_own_stream_is_read_whole() -> None:
     # As Meeting's reload_overview answers: every chunk carries an empty
     # finish_reason, FINISH has no data, and an envelope trails the stream.
     # Reading "" as a reason failed every minutes Meeting wrote.
-    def chunk(content: str) -> str:
-        return (
-            'event:APPEND\ndata:{"object":"chat.completion.chunk","choices":[{"index":0,'
-            f'"delta":{{"role":"assistant","content":"{content}"}},"finish_reason":""}}]}}'
-        )
+    def append(content: str) -> str:
+        delta = {"role": "assistant", "content": content}
+        chunk = {"choices": [{"index": 0, "delta": delta, "finish_reason": ""}]}
+        return f"event:APPEND\ndata:{json.dumps(chunk, ensure_ascii=False)}"
 
-    response = _sse(chunk("**基本資訊**"), chunk("\\n- 主題"), "event:FINISH\ndata:")
-    response = httpx.Response(
-        200,
-        headers={"content-type": "text/event-stream"},
-        content=response.content + b'{"code":200,"msg":"SUCCESS","data":null}\n',
+    response = _sse(
+        append("**基本資訊**"),
+        append("\n- 主題"),
+        "event:FINISH\ndata:",
+        '{"code":200,"msg":"SUCCESS","data":null}',
     )
 
     assert await read_output(response) == "**基本資訊**\n- 主題"

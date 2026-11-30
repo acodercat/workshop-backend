@@ -1,9 +1,13 @@
-"""Opening a live-interpretation stream at Meeting.
+"""Creating meetings at Meeting: opening a live-interpretation stream, and
+filing an uploaded recording. Each answers in its own way, unlike the rest
+of Meeting — the shapes below are what it answered when this was written,
+with tokens replaced.
 
-Its streaming service answers ``201`` with the new meeting itself, not
-the ``{code, data}`` envelope the rest of Meeting uses — the shape below
-is what it answered when this was written, with the token replaced.
-Reading it as an envelope failed every live interpretation.
+- The streaming service answers ``201`` with the new meeting itself, not
+  the ``{code, data}`` envelope. Read as an envelope, it failed every live
+  interpretation.
+- Filing answers ``data: null``, no id. Read as unreadable, it left a filed
+  meeting looking possibly unfiled.
 """
 
 import httpx
@@ -12,7 +16,8 @@ import pytest
 from app.integrations.meeting.transport import MeetingDenied, MeetingRefused
 from tests.meeting_fakes import FakeMeeting, meeting_context_for
 
-_PATH = "/meeting/api/v1/streaming/create_meeting"
+_STREAMING = "/meeting/api/v1/streaming/create_meeting"
+_FILING = "/meeting/api/v1/meeting"
 _CREATED = {
     "meeting_id": "2127246036302270464",
     "name": "週會",
@@ -31,7 +36,7 @@ class _StreamingMeeting(FakeMeeting):
         self.answer = answer
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == _PATH:
+        if request.url.path == _STREAMING:
             return self.answer
         return super().__call__(request)
 
@@ -67,3 +72,25 @@ async def test_a_refusal_is_still_a_refusal() -> None:
 async def test_a_signed_out_session_is_still_a_denial() -> None:
     with pytest.raises(MeetingDenied):
         await _open(httpx.Response(200, json={"code": 401}))
+
+
+class _FilingMeeting(FakeMeeting):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == _FILING and request.method == "POST":
+            return httpx.Response(200, json={"code": 200, "msg": "SUCCESS", "data": None})
+        return super().__call__(request)
+
+
+async def test_an_uploaded_recording_is_filed_though_meeting_names_no_id() -> None:
+    async with meeting_context_for(_FilingMeeting()) as ctx:
+        meeting_id = await ctx.meetings.create_meeting(
+            ctx.actor,
+            name="週會",
+            remark="",
+            time_sec=0,
+            file_key="aimeeting/audio/42/x.wav",
+            file_name="x.wav",
+            duration_seconds=90,
+        )
+
+    assert meeting_id is None
