@@ -44,6 +44,7 @@ from app.services.meeting.chinese import has_han, to_script, with_script_variant
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.meeting.model import complete, stream_completion
 from app.services.meeting.templates import default_draft, writing_prompt
+from app.services.meeting.transcript import numbered_transcript, require_transcript
 from app.services.redis import LockHeld, lock_held, short_lock
 from config import settings as app_settings
 
@@ -93,19 +94,6 @@ def _unsaved_minutes(content: str, revision: str) -> Minutes:
         content=content,
         revision=revision,
         variants=with_script_variants({"tc": content}),
-    )
-
-
-def _require_transcript(record: MeetingRecord) -> None:
-    if not record.transcript:
-        raise MeetingNoTranscriptError("The meeting has no transcript yet.")
-
-
-def _numbered_transcript(record: MeetingRecord) -> str:
-    """Numbered lines, which the writing prompt has the model cite as ``[Ln]``."""
-    return "\n".join(
-        f"[L{index}] {line.speaker} {line.text}"
-        for index, line in enumerate(record.transcript, start=1)
     )
 
 
@@ -170,7 +158,7 @@ def _stream_with_model(
         instructions=writing_prompt(),
         material={
             "template": template.model_dump(exclude_none=True),
-            "extracted_notes": _numbered_transcript(record),
+            "extracted_notes": numbered_transcript(record),
         },
     )
 
@@ -197,7 +185,7 @@ async def stream_minutes(
         yield Started()
         yield Finished(saved)
         return
-    _require_transcript(record)
+    require_transcript(record)
     current = await settings.read(db)
     yield Started()
 
@@ -321,7 +309,7 @@ async def stream_draft(
     name does — Meeting stores what it writes, the model does not.
     """
     record = await hosted.read(ctx, remote_id)
-    _require_transcript(record)
+    require_transcript(record)
     current = await settings.read(db)
     yield Started()
 

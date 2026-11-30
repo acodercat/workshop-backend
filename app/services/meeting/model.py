@@ -15,12 +15,24 @@ from openai import AsyncOpenAI, OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
 
 from app.errors import MeetingModelUnavailableError
+from app.schemas.meeting import MinutesLanguage
 from config import settings
 
 logger = logging.getLogger(__name__)
 
 
 _TEMPERATURE = 0.2
+
+_LANGUAGE_NAMES: dict[MinutesLanguage, str] = {
+    "tc": "Traditional Chinese",
+    "sc": "Simplified Chinese",
+    "en": "English",
+}
+
+
+def language_name(language: MinutesLanguage) -> str:
+    """``language`` as a prompt names it."""
+    return _LANGUAGE_NAMES[language]
 
 
 @cache

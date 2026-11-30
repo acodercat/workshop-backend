@@ -231,6 +231,46 @@ class CaptionLine(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10_000)]
 
 
+TopicStatus = Literal["decided", "open"]
+# A view or proposal, an objection, what was agreed, a task taken on, a
+# question left unanswered.
+PointKind = Literal["point", "disagreement", "decision", "action", "question"]
+
+
+class TopicPoint(BaseModel):
+    """A point made on a topic, and the transcript lines it rests on —
+    positions from 0, the first being its speaker's own words."""
+
+    kind: PointKind
+    text: str
+    lines: list[int]
+    # Actions only: who takes it on and by when, as the meeting said.
+    owner: str | None = None
+    due: str | None = None
+
+
+class Topic(BaseModel):
+    """One matter a meeting discussed: decided there, or left open."""
+
+    title: str
+    status: TopicStatus
+    summary: str
+    points: list[TopicPoint]
+
+
+class TopicList(BaseModel):
+    """A meeting's topics in the order discussed, and when and in which
+    language they were written."""
+
+    language: MinutesLanguage
+    created_at: datetime
+    items: list[Topic]
+
+
+class TopicsRequest(BaseModel):
+    language: MinutesLanguage
+
+
 class LiveSummaryRequest(BaseModel):
     language: MinutesLanguage
 

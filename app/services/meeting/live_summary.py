@@ -33,7 +33,7 @@ from app.schemas.meeting import LiveSummary, MinutesLanguage
 from app.services.generation import Finished, GenerationEvent, Started, TextChunk
 from app.services.meeting import recordings, settings
 from app.services.meeting.context import MeetingContext
-from app.services.meeting.model import stream_completion
+from app.services.meeting.model import language_name, stream_completion
 from app.services.redis import LockHeld, short_lock
 from config import settings as app_settings
 
@@ -43,11 +43,6 @@ from config import settings as app_settings
 _LOCK_SECONDS = math.ceil(app_settings.meeting_llm_timeout_seconds) + 30
 _ALREADY_WRITING = "A summary is already being written."
 
-_LANGUAGE_NAMES: dict[MinutesLanguage, str] = {
-    "tc": "Traditional Chinese",
-    "sc": "Simplified Chinese",
-    "en": "English",
-}
 # The three section headings, and what a section with nothing in it says.
 _SECTIONS: dict[MinutesLanguage, tuple[str, str, str, str]] = {
     "tc": ("要點", "目前的結論", "待辦", "暫無"),
@@ -63,7 +58,7 @@ def summary_instructions(language: MinutesLanguage) -> str:
     return (
         "You keep the running summary of a meeting that is still going on, read "
         "from its live captions. Update previous_summary with new_captions and write "
-        f"the whole summary again in {_LANGUAGE_NAMES[language]} as Markdown with "
+        f"the whole summary again in {language_name(language)} as Markdown with "
         f"exactly three sections — '## {points}', '## {decisions}', '## {actions}' — "
         "each a short bulleted list. Keep what still holds, change what the new "
         "captions change. Under the action items, name the owner when the captions "

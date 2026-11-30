@@ -48,10 +48,12 @@ from app.schemas.meeting import (
     RecordingList,
     RecycleBinDeletion,
     RecycleBinDeletionResult,
+    TopicList,
+    TopicsRequest,
     TranscriptLineUpdate,
     TranslationRequest,
 )
-from app.services.meeting import hosted, live_summary, minutes, recordings
+from app.services.meeting import hosted, live_summary, minutes, recordings, topics
 from app.services.meeting.clients import MeetingClients
 from app.services.meeting.context import MeetingContext
 from app.services.meeting.delegation import DelegationUnavailable, meeting_actor
@@ -100,8 +102,14 @@ async def list_meetings(
 async def delete_from_recycle_bin(
     body: RecycleBinDeletion,
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> RecycleBinDeletionResult:
+    """Permanently delete meetings from the recycle bin, and what this
+    deployment kept about them."""
     deleted = await hosted.delete_from_recycle_bin(ctx, ids=body.ids, page=body.page)
+    await topics.forget(
+        db, ctx.user_id, [meeting_id.removeprefix(HOSTED_PREFIX) for meeting_id in body.ids]
+    )
     return RecycleBinDeletionResult(deleted=deleted)
 
 
@@ -170,6 +178,29 @@ async def get_minutes(
     return await generation_response(
         minutes.stream_minutes(ctx, db, remote_id, language=body.language)
     )
+
+
+@router.get("/meetings/{meeting_id}/topics")
+async def get_topics(
+    remote_id: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> TopicList | None:
+    """The user's analysis of the meeting's topics, or ``null`` before
+    there is one. Read from this deployment: Meeting is not asked."""
+    return await topics.read_topics(db, principal.user.id, remote_id)
+
+
+@router.post("/meetings/{meeting_id}/topics")
+async def analyze_topics(
+    body: TopicsRequest,
+    remote_id: str = Depends(remote_meeting_id),
+    ctx: MeetingContext = Depends(meeting_context),
+) -> EventSourceResponse:
+    """Analyse the meeting's topics, replacing any earlier analysis.
+    Streamed (:mod:`app.api.generation_stream`) so the connection holds while
+    the model works; ``done`` carries :class:`TopicList`."""
+    return await generation_response(topics.stream_topics(ctx, remote_id, language=body.language))
 
 
 @router.put("/meetings/{meeting_id}/transcript/{index}", status_code=status.HTTP_204_NO_CONTENT)
