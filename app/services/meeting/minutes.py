@@ -16,7 +16,8 @@ yield :mod:`app.services.generation` events as the text is written.
 import asyncio
 import logging
 import math
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import asdict
 from typing import TypeVar
 
@@ -138,30 +139,32 @@ async def _stream_by_source(
     ctx: MeetingContext,
     source: MinutesSource,
     *,
-    meeting: Callable[[], AsyncIterator[GenerationEvent[T]]],
-    model: Callable[[], AsyncIterator[GenerationEvent[T]]],
-) -> AsyncIterator[GenerationEvent[T]]:
+    meeting: Callable[[], AsyncGenerator[GenerationEvent[T], None]],
+    model: Callable[[], AsyncGenerator[GenerationEvent[T], None]],
+) -> AsyncGenerator[GenerationEvent[T], None]:
     """:func:`_by_source` for a streamed task — announcing a restart when
     Meeting had already written something before it failed."""
     if source != MinutesSource.SYSTEM:
         wrote = False
         async with meeting_errors(ctx):
             try:
-                async for event in meeting():
-                    wrote = wrote or isinstance(event, TextChunk)
-                    yield event
+                async with aclosing(meeting()) as events:
+                    async for event in events:
+                        wrote = wrote or isinstance(event, TextChunk)
+                        yield event
                 return
             except _MEETING_COULD_NOT as exc:
                 _fall_back_from_meeting(source, exc)
         if wrote:
             yield TextRestarted()
-    async for event in model():
-        yield event
+    async with aclosing(model()) as events:
+        async for event in events:
+            yield event
 
 
 def _stream_with_model(
     model: str, record: MeetingRecord, template: TemplateDraft
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     return stream_completion(
         model,
         instructions=writing_prompt(),
@@ -198,12 +201,13 @@ async def stream_minutes(
     current = await settings.read(db)
     yield Started()
 
-    async def by_meeting() -> AsyncIterator[GenerationEvent[Minutes]]:
+    async def by_meeting() -> AsyncGenerator[GenerationEvent[Minutes], None]:
         parts: list[str] = []
         try:
-            async for piece in ctx.meetings.stream_overview(ctx.actor, remote_id):
-                parts.append(piece)
-                yield TextChunk(piece)
+            async with aclosing(ctx.meetings.stream_overview(ctx.actor, remote_id)) as pieces:
+                async for piece in pieces:
+                    parts.append(piece)
+                    yield TextChunk(piece)
         except (OutputIncomplete, OutputEmpty):
             # Meeting sometimes stores complete minutes even when its stream
             # ends early; what it stored is a better answer than the error.
@@ -215,7 +219,7 @@ async def stream_minutes(
         stored = _saved(await ctx.meetings.info(ctx.actor, remote_id), "tc")
         yield Finished(stored or _unsaved_minutes("".join(parts).strip(), record.revision))
 
-    def by_model() -> AsyncIterator[GenerationEvent[Minutes]]:
+    def by_model() -> AsyncGenerator[GenerationEvent[Minutes], None]:
         return text_events(
             _stream_with_model(current.model, record, default_draft()),
             lambda content: _unsaved_minutes(content, record.revision),
@@ -224,15 +228,19 @@ async def stream_minutes(
     if current.source == MinutesSource.SYSTEM:
         # Only Meeting stores what it writes, so only then is there anything
         # for a concurrent request to wait for and read.
-        async for event in by_model():
-            yield event
+        async with aclosing(by_model()) as events:
+            async for event in events:
+                yield event
         return
     key = f"meeting_minutes:{ctx.user_id}:{remote_id}:{record.revision}"
     try:
-        async with short_lock(ctx.redis, key, ttl_seconds=_GENERATION_LOCK_SECONDS):
-            async for event in _stream_by_source(
-                ctx, current.source, meeting=by_meeting, model=by_model
-            ):
+        async with (
+            short_lock(ctx.redis, key, ttl_seconds=_GENERATION_LOCK_SECONDS),
+            aclosing(
+                _stream_by_source(ctx, current.source, meeting=by_meeting, model=by_model)
+            ) as events,
+        ):
+            async for event in events:
                 yield event
     except LockHeld:
         yield Finished(await _await_other_writer(ctx, remote_id, key, language))
@@ -317,21 +325,25 @@ async def stream_draft(
     current = await settings.read(db)
     yield Started()
 
-    def by_model(draft: TemplateDraft) -> AsyncIterator[GenerationEvent[GeneratedText]]:
+    def by_model(draft: TemplateDraft) -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
         return text_events(_stream_with_model(current.model, record, draft), _as_draft)
 
     if template is not None:
-        async for event in by_model(template):
-            yield event
+        async with aclosing(by_model(template)) as events:
+            async for event in events:
+                yield event
         return
 
-    def by_meeting() -> AsyncIterator[GenerationEvent[GeneratedText]]:
+    def by_meeting() -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
         return text_events(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
 
-    async for event in _stream_by_source(
-        ctx, current.source, meeting=by_meeting, model=lambda: by_model(default_draft())
-    ):
-        yield event
+    async with aclosing(
+        _stream_by_source(
+            ctx, current.source, meeting=by_meeting, model=lambda: by_model(default_draft())
+        )
+    ) as events:
+        async for event in events:
+            yield event
 
 
 def _as_draft(content: str) -> GeneratedText:

@@ -14,7 +14,8 @@ connection — since a client may leave before the rest is ever asked for,
 and then nothing would release it.
 """
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -45,13 +46,14 @@ GenerationEvent = Started | TextChunk | TextRestarted | Finished[T]
 
 
 async def text_events(
-    pieces: AsyncIterator[str], finish: Callable[[str], T]
-) -> AsyncIterator[GenerationEvent[T]]:
+    pieces: AsyncGenerator[str, None], finish: Callable[[str], T]
+) -> AsyncGenerator[GenerationEvent[T], None]:
     """The events of text written in ``pieces``: each piece as a
     :class:`TextChunk`, then :class:`Finished` with ``finish`` of the whole
     text, trimmed."""
     parts: list[str] = []
-    async for piece in pieces:
-        parts.append(piece)
-        yield TextChunk(piece)
+    async with aclosing(pieces):
+        async for piece in pieces:
+            parts.append(piece)
+            yield TextChunk(piece)
     yield Finished(finish("".join(parts).strip()))

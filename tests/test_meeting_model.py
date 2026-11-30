@@ -16,16 +16,34 @@ def _chunk(content: str | None, finish_reason: str | None = None) -> Any:
     return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)])
 
 
-def _answering(monkeypatch, *chunks: Any) -> None:
-    async def stream() -> AsyncIterator[Any]:
-        for chunk in chunks:
+class _Stream:
+    """The model's answer as the OpenAI client streams it: iterated, and
+    closed as a context manager."""
+
+    def __init__(self, chunks: tuple[Any, ...]) -> None:
+        self.chunks = chunks
+        self.closed = False
+
+    async def __aenter__(self) -> "_Stream":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        self.closed = True
+
+    async def __aiter__(self) -> AsyncIterator[Any]:
+        for chunk in self.chunks:
             yield chunk
 
-    async def create(**_: Any) -> AsyncIterator[Any]:
-        return stream()
+
+def _answering(monkeypatch, *chunks: Any) -> _Stream:
+    stream = _Stream(chunks)
+
+    async def create(**_: Any) -> _Stream:
+        return stream
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     monkeypatch.setattr(model, "_client", lambda: client)
+    return stream
 
 
 async def _streamed() -> list[str]:
@@ -52,3 +70,14 @@ async def test_an_empty_answer_is_refused(monkeypatch) -> None:
 
     with pytest.raises(MeetingModelUnavailableError):
         await _streamed()
+
+
+async def test_a_reader_stopping_early_closes_the_models_stream(monkeypatch) -> None:
+    # Stopping a draft must stop the model writing, not leave it to the GC.
+    stream = _answering(monkeypatch, _chunk("會"), _chunk("議"), _chunk(None, "stop"))
+    pieces = model.stream_completion("m", instructions="write", material={})
+
+    assert await anext(pieces) == "會"
+    await pieces.aclose()
+
+    assert stream.closed

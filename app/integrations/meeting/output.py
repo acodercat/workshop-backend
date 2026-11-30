@@ -19,7 +19,8 @@ called out where they appear.
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -159,7 +160,7 @@ class _Assembler:
             self.consume(value, final=final)
 
 
-async def stream_output(response: httpx.Response) -> AsyncIterator[str]:
+async def stream_output(response: httpx.Response) -> AsyncGenerator[str, None]:
     """Read a generation response, yielding its text as it arrives.
 
     Each yield is what the latest event added. The end is judged as
@@ -178,18 +179,19 @@ async def stream_output(response: httpx.Response) -> AsyncIterator[str]:
         if assembler.text:
             yield assembler.text
     else:
-        async for block in _sse_blocks(response):
-            if added := assembler.feed(block):
-                yield added
-            if assembler.completed:
-                break
+        async with aclosing(_sse_blocks(response)) as blocks:
+            async for block in blocks:
+                if added := assembler.feed(block):
+                    yield added
+                if assembler.completed:
+                    break
         if not assembler.completed:
             raise OutputIncomplete
     if not assembler.text.strip():
         raise OutputEmpty
 
 
-async def _sse_blocks(response: httpx.Response) -> AsyncIterator[str]:
+async def _sse_blocks(response: httpx.Response) -> AsyncGenerator[str, None]:
     """The response's server-sent event blocks, as they arrive: split at
     blank lines, with the last one yielded even if no blank line ends it."""
     pending = ""

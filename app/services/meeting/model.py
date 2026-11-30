@@ -7,7 +7,7 @@ mistaken for instructions, which every prompt also says.
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from functools import cache
 from typing import Any
 
@@ -65,7 +65,7 @@ async def complete(model: str, *, instructions: str, material: dict[str, Any]) -
 
 async def stream_completion(
     model: str, *, instructions: str, material: dict[str, Any]
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """:func:`complete`, yielding the answer as it is written. Whether it
     was finished is known only at the end, and judged as :func:`complete`
     judges it — after the last piece."""
@@ -78,14 +78,17 @@ async def stream_completion(
             messages=_messages(instructions, material),
             stream=True,
         )
-        async for chunk in stream:
-            choice = chunk.choices[0] if chunk.choices else None
-            if choice is None:
-                continue
-            if choice.delta.content:
-                wrote = wrote or bool(choice.delta.content.strip())
-                yield choice.delta.content
-            finish_reason = choice.finish_reason or finish_reason
+        # Closed when the reader stops early too, so the model stops writing
+        # and the connection goes back to the pool.
+        async with stream:
+            async for chunk in stream:
+                choice = chunk.choices[0] if chunk.choices else None
+                if choice is None:
+                    continue
+                if choice.delta.content:
+                    wrote = wrote or bool(choice.delta.content.strip())
+                    yield choice.delta.content
+                finish_reason = choice.finish_reason or finish_reason
     except OpenAIError as exc:
         logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
         raise MeetingModelUnavailableError("The model did not answer.") from exc

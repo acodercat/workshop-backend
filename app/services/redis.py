@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager, suppress
 from typing import Any, cast
 from uuid import UUID
 
+import anyio
 import redis.asyncio as aioredis
 from redis.exceptions import LockNotOwnedError
 
@@ -181,6 +182,11 @@ async def short_lock(redis: aioredis.Redis, key: str, *, ttl_seconds: int) -> As
     correctness under partition: the TTL bounds how long a crashed holder
     blocks others, so the guarded work must fit in it. A holder whose lock
     expired mid-way has nothing left to release.
+
+    Released however the block ends — cancelled too, as a streamed
+    response is when its client leaves: a cancelled scope cancels every
+    await in it, so the release is shielded from that, or the lock would
+    stand until its TTL.
     """
     lock = redis.lock(key, timeout=ttl_seconds, blocking=False)
     if not await lock.acquire():
@@ -188,7 +194,7 @@ async def short_lock(redis: aioredis.Redis, key: str, *, ttl_seconds: int) -> As
     try:
         yield
     finally:
-        with suppress(LockNotOwnedError):
+        with anyio.CancelScope(shield=True), suppress(LockNotOwnedError):
             await lock.release()
 
 

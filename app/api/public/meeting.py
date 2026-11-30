@@ -161,7 +161,7 @@ async def get_minutes(
     body: MinutesRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> EventSourceResponse:
     """The minutes, written first if there are none — which is why this is
     a POST: it can write to the record. Streamed as they are written
@@ -211,7 +211,7 @@ async def draft_minutes(
     body: MinutesDraftRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> EventSourceResponse:
     """A draft of the minutes, streamed as it is written
     (:mod:`app.api.generation_stream`); ``done`` carries
