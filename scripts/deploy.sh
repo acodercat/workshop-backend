@@ -32,8 +32,10 @@
 #   web         ``lsof -t -i:$PORT``  — survives bootstrap transitions where
 #               uvicorn was once started manually with ``nohup``.
 #   background  ``pgrep -f 'app.workers.run'`` — no port; the module path
-#               is specific enough that no other process will share it on
-#               the cmdline.
+#               names it on the cmdline.
+# Both are narrowed to processes run from this checkout (``own_pids``): a
+# second deployment on the host runs the same module, and is never
+# reported or stopped as this one.
 #
 # Multi-node note: every host should run both web and the background process.
 # The settle sweeper coordinates across hosts via Postgres advisory lock (see
@@ -55,7 +57,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(dirname "$HERE")"
 cd "$APP_DIR"
 
-PORT=8005
+# The port uvicorn binds. Override per-host via the PORT env var, for a
+# second deployment beside this one: `PORT=8015 bash scripts/deploy.sh start`.
+PORT="${PORT:-8005}"
 # uvicorn worker processes. Default tuned for an 8-core box: ~cores minus
 # headroom for the background sibling + OS + bursts (async workers ≈ cores).
 # Override per-host via the WORKERS env var, e.g. `WORKERS=12 bash scripts/deploy.sh restart`.
@@ -65,9 +69,10 @@ UVICORN_LOG="$LOG_DIR/uvicorn.log"
 BACKGROUND_LOG="$LOG_DIR/background.log"
 
 # Cmdline pattern used by ``pgrep -f`` to find the background process. The
-# python module path is distinctive enough that no other process should
-# share it; we anchor with a backslash-dot so partial substring matches
-# in other ``python -m`` invocations don't trip us.
+# python module path is distinctive enough that no other kind of process
+# shares it (another deployment's does — ``own_pids`` sets those aside); we
+# anchor with a backslash-dot so partial substring matches in other
+# ``python -m`` invocations don't trip us.
 BACKGROUND_PATTERN='app\.workers\.run'
 
 # Health-check budget: total seconds we wait for the new uvicorn to
@@ -85,9 +90,19 @@ mkdir -p "$LOG_DIR"
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
+# Of `pids` (one per line), those of this checkout — run from $APP_DIR.
+# Another deployment on the host runs the same module and may hold the
+# port asked for; neither is this one's to report or stop.
+own_pids() {
+  local pid
+  while read -r pid; do
+    [[ -n "$pid" && "$(readlink "/proc/$pid/cwd")" == "$APP_DIR" ]] && echo "$pid"
+  done
+}
+
 # ── Web detection ───────────────────────────────────────────────────────
 bound_pids() {
-  lsof -t -i:"$PORT" 2>/dev/null || true
+  { lsof -t -i:"$PORT" 2>/dev/null || true; } | own_pids
 }
 
 is_running() {
@@ -96,7 +111,7 @@ is_running() {
 
 # ── Background-process detection ───────────────────────────────────────
 background_pids() {
-  pgrep -f "$BACKGROUND_PATTERN" 2>/dev/null || true
+  { pgrep -f "$BACKGROUND_PATTERN" 2>/dev/null || true; } | own_pids
 }
 
 background_is_running() {

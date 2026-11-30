@@ -38,8 +38,10 @@ bash scripts/deploy.sh restart      # code-only restart of both (no deps / no mi
 bash scripts/deploy.sh status       # report state of BOTH web (:8005) and background
 bash scripts/deploy.sh logs         # tail -f logs/uvicorn.log
 bash scripts/deploy.sh background start|stop|restart|status|logs   # the background process alone
-# Web truth source is ``lsof -t -i:8005``; background's is ``pgrep -f 'app.workers.run'``
-# (no port). Neither uses a PID file, so both tolerate instances started
+# Web truth source is ``lsof -t -i:$PORT`` (8005 unless PORT is set); background's is
+# ``pgrep -f 'app.workers.run'`` (no port) — each narrowed to processes run from this
+# checkout, so a second deployment on the host (its own PORT) is left alone.
+# Neither uses a PID file, so both tolerate instances started
 # outside the script. uvicorn stdout → logs/uvicorn.log, background stdout →
 # logs/background.log; loguru/stdlib app logs go elsewhere under logs/ per
 # app/logging_config.py. Multi-node: run both processes on every host —
