@@ -6,9 +6,10 @@ generation endpoints the assembled text. Meeting replaces records whole, so
 the writes take the record as read and send back what they do not change.
 """
 
+from collections.abc import AsyncIterator
 from typing import Any, Literal
 
-from app.integrations.meeting.output import read_output
+from app.integrations.meeting.output import read_output, stream_output
 from app.integrations.meeting.records import (
     LiveStream,
     MeetingListPage,
@@ -185,15 +186,17 @@ class MeetingMeetings:
         )
         await self.update_recognition(actor, record, transcript=edited)
 
-    async def generate_overview(self, actor: MeetingActor, meeting_id: str) -> str:
-        """Have Meeting write minutes from the transcript. Slow: minutes."""
+    async def stream_overview(self, actor: MeetingActor, meeting_id: str) -> AsyncIterator[str]:
+        """Have Meeting write minutes from the transcript, yielding them as
+        they are written. Slow: minutes."""
         async with self._transport.stream(
             "/meeting/api/v1/reload_overview",
             actor,
             body={"meeting_id": meeting_id, "reply_language": _OVERVIEW_REPLY_LANGUAGE},
             timeout=self._overview_timeout,
         ) as response:
-            return await read_output(response)
+            async for piece in stream_output(response):
+                yield piece
 
     async def translate_overview(
         self, actor: MeetingActor, *, meeting_id: str, text: str, target: TranslationTarget

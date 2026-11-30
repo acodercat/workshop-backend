@@ -9,8 +9,10 @@ never disagree about who the user is.
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from sse_starlette.sse import EventSourceResponse
 
 from app.api.dependencies import get_db, get_meeting_clients, get_redis
+from app.api.generation_stream import generation_response
 from app.api.uploads import read_capped_body
 from app.auth import Principal, authenticate_session
 from app.errors import (
@@ -36,7 +38,6 @@ from app.schemas.meeting import (
     MeetingPage,
     MeetingRename,
     MeetingView,
-    Minutes,
     MinutesDraftRequest,
     MinutesRequest,
     MinutesUpdate,
@@ -162,10 +163,13 @@ async def get_minutes(
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db),
-) -> Minutes:
+) -> EventSourceResponse:
     """The minutes, written first if there are none — which is why this is
-    a POST: it can write to the record."""
-    return await minutes.minutes(ctx, db, remote_id, language=body.language)
+    a POST: it can write to the record. Streamed as they are written
+    (:mod:`app.api.generation_stream`); ``done`` carries :class:`Minutes`."""
+    return await generation_response(
+        minutes.stream_minutes(ctx, db, remote_id, language=body.language)
+    )
 
 
 @router.put("/meetings/{meeting_id}/transcript/{index}", status_code=status.HTTP_204_NO_CONTENT)
@@ -209,9 +213,13 @@ async def draft_minutes(
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db),
-) -> GeneratedText:
-    content = await minutes.draft(ctx, db, remote_id, template=body.template)
-    return GeneratedText(content=content)
+) -> EventSourceResponse:
+    """A draft of the minutes, streamed as it is written
+    (:mod:`app.api.generation_stream`); ``done`` carries
+    :class:`GeneratedText`."""
+    return await generation_response(
+        minutes.stream_draft(ctx, db, remote_id, template=body.template)
+    )
 
 
 @router.post("/meetings/{meeting_id}/answers")

@@ -19,6 +19,7 @@ called out where they appear.
 """
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -117,6 +118,12 @@ class _Assembler:
         if isinstance(chunk, str) and chunk and (not final or not self.text):
             self.text += chunk
 
+    def feed(self, block: str) -> str:
+        """Consume one SSE block; return the text it added."""
+        shown = len(self.text)
+        self.consume_block(block)
+        return self.text[shown:]
+
     def consume_block(self, block: str) -> None:
         lines = block.splitlines()
         event = next((line[6:].strip() for line in lines if line.startswith("event:")), "")
@@ -148,8 +155,13 @@ class _Assembler:
             self.consume(value, final=final)
 
 
-async def read_output(response: httpx.Response) -> str:
-    """Read a generation response to the end; return its text, trimmed."""
+async def stream_output(response: httpx.Response) -> AsyncIterator[str]:
+    """Read a generation response, yielding its text as it arrives.
+
+    Each yield is what the latest event added. The end is judged as
+    :func:`read_output` judges it — after the last piece, so a caller that
+    showed the pieces learns only then whether they made a whole answer.
+    """
     raise_for_http(response)
     assembler = _Assembler()
     if "application/json" in response.headers.get("content-type", ""):
@@ -159,23 +171,29 @@ async def read_output(response: httpx.Response) -> str:
         except ValueError as exc:
             raise OutputFailed("format") from exc
         assembler.consume(value)
+        if assembler.text:
+            yield assembler.text
     else:
         pending = ""
         async for piece in response.aiter_text():
             pending += piece.replace("\r\n", "\n")
             *blocks, pending = pending.split("\n\n")
             for block in blocks:
-                assembler.consume_block(block)
+                if added := assembler.feed(block):
+                    yield added
                 if assembler.completed:
                     break
             if assembler.completed:
                 break
         else:
-            if pending.strip():
-                assembler.consume_block(pending)
+            if pending.strip() and (added := assembler.feed(pending)):
+                yield added
         if not assembler.completed:
             raise OutputIncomplete
-    text = assembler.text.strip()
-    if not text:
+    if not assembler.text.strip():
         raise OutputEmpty
-    return text
+
+
+async def read_output(response: httpx.Response) -> str:
+    """Read a generation response to the end; return its text, trimmed."""
+    return "".join([piece async for piece in stream_output(response)]).strip()

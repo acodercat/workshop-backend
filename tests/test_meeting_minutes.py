@@ -1,13 +1,23 @@
 """Who writes and translates minutes, and what happens when they cannot."""
 
-from unittest.mock import AsyncMock
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
 from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
 from app.models.meeting_settings import MinutesSource
+from app.schemas.meeting import GeneratedText
 from app.services.meeting import minutes
+from app.services.meeting.generation import (
+    Finished,
+    GenerationEvent,
+    Started,
+    TextChunk,
+    TextRestarted,
+)
 from app.services.meeting.settings import CurrentSettings
 from tests.meeting_fakes import FakeMeeting, meeting_context_for
 
@@ -29,6 +39,53 @@ class _TranslatingMeeting(FakeMeeting):
 _BROKEN = httpx.Response(
     200, headers={"content-type": "text/event-stream"}, content="event: ERROR\ndata: {}\n\n"
 )
+
+
+class _WritingMeeting(FakeMeeting):
+    """Meeting writing minutes: it answers ``reload_overview`` with
+    ``written`` and, as Meeting does, stores ``stored`` on the record."""
+
+    def __init__(self, written: httpx.Response, *, stored: str = "") -> None:
+        super().__init__()
+        self.written = written
+        self.stored = stored
+        self.record["list"][0]["overview_tc"] = ""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/meeting/api/v1/reload_overview":
+            self.record["list"][0]["overview_tc"] = self.stored
+            return self.written
+        return super().__call__(request)
+
+
+def _sse(*blocks: str) -> httpx.Response:
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content="\n\n".join(blocks) + "\n\n"
+    )
+
+
+_WRITTEN = _sse(
+    'event: APPEND\ndata: {"answer": "新"}',
+    'event: APPEND\ndata: {"answer": "紀要"}',
+    'event: FINISH\ndata: {"answer": "新紀要"}',
+)
+_CUT_SHORT = _sse('event: APPEND\ndata: {"answer": "新"}')
+
+
+def _model_writes(monkeypatch, *pieces: str) -> MagicMock:
+    """The model writing minutes in ``pieces``."""
+
+    async def stream(*_: Any, **__: Any) -> AsyncIterator[str]:
+        for piece in pieces:
+            yield piece
+
+    writer = MagicMock(side_effect=stream)
+    monkeypatch.setattr(minutes, "stream_completion", writer)
+    return writer
+
+
+async def _events(stream: AsyncIterator[GenerationEvent[Any]]) -> list[GenerationEvent[Any]]:
+    return [event async for event in stream]
 
 
 def _source(monkeypatch, source: MinutesSource) -> AsyncMock:
@@ -97,33 +154,90 @@ async def test_system_only_never_asks_meeting(monkeypatch) -> None:
 
 async def test_minutes_already_stored_are_not_regenerated() -> None:
     async with meeting_context_for(FakeMeeting()) as ctx:
-        result = await minutes.minutes(ctx, AsyncMock(), "m1", language="sc")
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="sc"))
 
+    assert isinstance(events[0], Started)
+    result = events[-1]
+    assert isinstance(result, Finished)
     # No Simplified copy is stored; the Traditional one is returned with a
     # derived Simplified variant.
-    assert result.language == "tc"
-    assert result.variants["sc"] == "旧纪要"
+    assert result.result.language == "tc"
+    assert result.result.variants["sc"] == "旧纪要"
 
 
-async def test_no_transcript_means_nothing_to_draft_from(monkeypatch) -> None:
+async def test_no_transcript_is_refused_before_writing_starts() -> None:
     fake = FakeMeeting()
     fake.record["list"][0]["recognition_message"] = []
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingNoTranscriptError):
-            await minutes.draft(ctx, AsyncMock(), "m1", template=None)
+            await anext(minutes.stream_draft(ctx, AsyncMock(), "m1", template=None))
+
+
+async def test_meeting_writes_minutes_and_the_result_is_what_it_stored(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.MEETING)
+    fake = _WritingMeeting(_WRITTEN, stored="新紀要（已存）")
+    async with meeting_context_for(fake) as ctx:
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+
+    assert [event.text for event in events if isinstance(event, TextChunk)] == ["新", "紀要"]
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert result.result.content == "新紀要（已存）"
+
+
+async def test_a_stream_cut_short_still_answers_with_what_meeting_stored(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.MEETING)
+    fake = _WritingMeeting(_CUT_SHORT, stored="完整的紀要")
+    async with meeting_context_for(fake) as ctx:
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert result.result.content == "完整的紀要"
+
+
+async def test_auto_restarts_with_the_model_when_meeting_fails_mid_way(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.AUTO)
+    _model_writes(monkeypatch, "from ", "the model")
+    fake = _WritingMeeting(_sse('event: APPEND\ndata: {"answer": "新"}', "event: ERROR\ndata: {}"))
+    async with meeting_context_for(fake) as ctx:
+        events = await _events(minutes.stream_draft(ctx, AsyncMock(), "m1", template=None))
+
+    assert events[1:] == [
+        TextChunk("新"),
+        TextRestarted(),
+        TextChunk("from "),
+        TextChunk("the model"),
+        Finished(GeneratedText(content="from the model")),
+    ]
 
 
 async def test_system_source_writes_minutes_with_the_model(monkeypatch) -> None:
-    model = _source(monkeypatch, MinutesSource.SYSTEM)
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    writer = _model_writes(monkeypatch, "from ", "the model ")
     fake = _TranslatingMeeting(httpx.Response(500))
     fake.record["list"][0]["overview_tc"] = ""
     async with meeting_context_for(fake) as ctx:
-        result = await minutes.minutes(ctx, AsyncMock(), "m1", language="tc")
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
 
-    assert result.content == "from the model"
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert result.result.content == "from the model"
     # Not stored at Meeting, so the record's revision is unchanged.
     assert fake.writes == []
-    model.assert_awaited_once()
+    writer.assert_called_once()
+
+
+async def test_a_client_leaving_mid_way_releases_the_lock(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.MEETING)
+    async with meeting_context_for(_WritingMeeting(_WRITTEN)) as ctx:
+        stream = minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc")
+        assert isinstance(await anext(stream), Started)
+        assert isinstance(await anext(stream), TextChunk)
+        assert ctx.redis.values  # type: ignore[attr-defined]
+        await stream.aclose()
+
+        assert not ctx.redis.values  # type: ignore[attr-defined]
 
 
 async def test_a_concurrent_writer_is_waited_for_not_duplicated(monkeypatch) -> None:
@@ -140,6 +254,9 @@ async def test_a_concurrent_writer_is_waited_for_not_duplicated(monkeypatch) -> 
             del ctx.redis.values[key]  # type: ignore[attr-defined]
 
         monkeypatch.setattr(minutes.asyncio, "sleep", other_writer_finishes)
-        result = await minutes.minutes(ctx, AsyncMock(), "m1", language="tc")
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
 
-    assert result.content == "由另一個請求寫成"
+    assert isinstance(events[0], Started)
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert result.result.content == "由另一個請求寫成"

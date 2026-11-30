@@ -13,6 +13,7 @@ from app.integrations.meeting.output import (
     OutputFailed,
     OutputIncomplete,
     read_output,
+    stream_output,
 )
 from app.integrations.meeting.transport import MeetingDenied
 
@@ -79,3 +80,22 @@ async def test_a_single_json_answer_is_read_as_one() -> None:
     response = httpx.Response(200, json={"code": 0, "data": {"answer": "done"}})
 
     assert await read_output(response) == "done"
+
+
+async def test_text_is_yielded_as_each_event_adds_it() -> None:
+    response = _sse(
+        'event: APPEND\ndata: {"answer": "Hel"}',
+        'event: APPEND\ndata: {"answer": "lo"}',
+        'event: FINISH\ndata: {"answer": "Hello"}',
+    )
+
+    assert [piece async for piece in stream_output(response)] == ["Hel", "lo"]
+
+
+async def test_a_stream_cut_short_is_judged_after_its_pieces() -> None:
+    pieces: list[str] = []
+    with pytest.raises(OutputIncomplete):
+        async for piece in stream_output(_sse('event: APPEND\ndata: {"answer": "partial"}')):
+            pieces.append(piece)
+
+    assert pieces == ["partial"]

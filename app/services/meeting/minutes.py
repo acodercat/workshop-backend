@@ -8,12 +8,15 @@ no equivalent: writing to a template, and answering questions.
 
 Minutes Meeting writes are stored at Meeting. Minutes the model writes are
 not — they are returned for the user to review and save.
+
+Writing minutes and drafting them are slow, so both are streamed: they
+yield :mod:`.generation` events as the text is written.
 """
 
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from typing import Any, TypeVar
 
@@ -21,16 +24,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
 from app.integrations.meeting.meetings import TranslationTarget
-from app.integrations.meeting.output import OutputEmpty, OutputError, OutputIncomplete
+from app.integrations.meeting.output import OutputEmpty, OutputIncomplete
 from app.integrations.meeting.records import MeetingRecord
-from app.integrations.meeting.transport import MeetingRefused, MeetingUnavailable
 from app.models.meeting_settings import MinutesSource
-from app.schemas.meeting import ChatMessage, Minutes, MinutesLanguage
+from app.schemas.meeting import ChatMessage, GeneratedText, Minutes, MinutesLanguage
 from app.schemas.meeting_library import TemplateDraft
 from app.services.meeting import hosted, settings
 from app.services.meeting.chinese import has_han, to_script, with_script_variants
 from app.services.meeting.context import MeetingContext, meeting_errors
-from app.services.meeting.model import complete
+from app.services.meeting.generation import (
+    MEETING_COULD_NOT,
+    Finished,
+    GenerationEvent,
+    Started,
+    TextChunk,
+    stream_by_source,
+    written,
+)
+from app.services.meeting.model import complete, stream_completion
 from app.services.meeting.templates import default_draft, writing_prompt
 from app.services.redis import LockHeld, lock_held, short_lock
 from config import settings as app_settings
@@ -53,9 +64,6 @@ _GENERATION_LOCK_SECONDS = (
     + 15
 )
 _GENERATION_POLL_SECONDS = 2.0
-# Meeting failing at the task — as opposed to a signed-out session or a
-# throttle, which would fail the fallback's next request just the same.
-_MEETING_COULD_NOT = (MeetingUnavailable, MeetingRefused, OutputError)
 
 
 def _saved(record: MeetingRecord, preferred: MinutesLanguage) -> Minutes | None:
@@ -108,15 +116,17 @@ async def _by_source(
         async with meeting_errors(ctx):
             try:
                 return await meeting()
-            except _MEETING_COULD_NOT as exc:
+            except MEETING_COULD_NOT as exc:
                 if source == MinutesSource.MEETING:
                     raise
                 logger.info("meeting fell back to the model: %s", type(exc).__name__)
     return await model()
 
 
-async def _write_with_model(model: str, record: MeetingRecord, template: TemplateDraft) -> str:
-    return await complete(
+def _stream_with_model(
+    model: str, record: MeetingRecord, template: TemplateDraft
+) -> AsyncIterator[str]:
+    return stream_completion(
         model,
         instructions=writing_prompt(),
         material={
@@ -126,55 +136,70 @@ async def _write_with_model(model: str, record: MeetingRecord, template: Templat
     )
 
 
-async def minutes(
+async def stream_minutes(
     ctx: MeetingContext, db: AsyncSession, remote_id: str, *, language: MinutesLanguage
-) -> Minutes:
+) -> AsyncGenerator[GenerationEvent[Minutes], None]:
     """The meeting's minutes, written first if it has none.
 
     Writing takes minutes and is not cheap, so it is done once per record
     revision however many requests ask: the first takes a lock and writes;
-    the others wait for it and then read what it stored.
+    the others wait for it and then read what it stored. The lock is held
+    by this generator, so a client that leaves releases it.
 
-    When Meeting wrote them, the answer's ``revision`` is the record's
+    When Meeting wrote them, the result's ``revision`` is the record's
     *after* writing — Meeting stores what it wrote, which changes the
     record, and a client holding the old revision would have every later
-    edit refused.
+    edit refused. For the same reason the result is what Meeting stored,
+    not the text streamed on the way.
     """
     record = await hosted.read(ctx, remote_id)
     saved = _saved(record, language)
     if saved is not None:
-        return saved
+        yield Started()
+        yield Finished(saved)
+        return
     _require_transcript(record)
     current = await settings.read(db)
+    yield Started()
 
-    async def by_meeting() -> Minutes:
+    async def by_meeting() -> AsyncIterator[GenerationEvent[Minutes]]:
+        parts: list[str] = []
         try:
-            content = await ctx.meetings.generate_overview(ctx.actor, remote_id)
+            async for piece in ctx.meetings.stream_overview(ctx.actor, remote_id):
+                parts.append(piece)
+                yield TextChunk(piece)
         except (OutputIncomplete, OutputEmpty):
             # Meeting sometimes stores complete minutes even when its stream
             # ends early; what it stored is a better answer than the error.
             stored = _saved(await ctx.meetings.info(ctx.actor, remote_id), "tc")
             if stored is None:
                 raise
-            return stored
-        return _saved(await ctx.meetings.info(ctx.actor, remote_id), "tc") or _written(
-            content, record.revision
-        )
+            yield Finished(stored)
+            return
+        stored = _saved(await ctx.meetings.info(ctx.actor, remote_id), "tc")
+        yield Finished(stored or _written("".join(parts).strip(), record.revision))
 
-    async def by_model() -> Minutes:
-        content = await _write_with_model(current.model, record, default_draft())
-        return _written(content, record.revision)
+    def by_model() -> AsyncIterator[GenerationEvent[Minutes]]:
+        return written(
+            _stream_with_model(current.model, record, default_draft()),
+            lambda content: _written(content, record.revision),
+        )
 
     if current.source == MinutesSource.SYSTEM:
         # Only Meeting stores what it writes, so only then is there anything
         # for a concurrent request to wait for and read.
-        return await by_model()
+        async for event in by_model():
+            yield event
+        return
     key = f"meeting_minutes:{ctx.user_id}:{remote_id}:{record.revision}"
     try:
         async with short_lock(ctx.redis, key, ttl_seconds=_GENERATION_LOCK_SECONDS):
-            return await _by_source(ctx, current.source, meeting=by_meeting, model=by_model)
+            async for event in stream_by_source(
+                ctx, current.source, meeting=by_meeting, model=by_model
+            ):
+                yield event
     except LockHeld:
-        return await _await_other_writer(ctx, remote_id, key, language)
+        yield Finished(await _await_other_writer(ctx, remote_id, key, language))
 
 
 async def _await_other_writer(
@@ -239,13 +264,13 @@ async def translate(
     return await _by_source(ctx, current.source, meeting=by_meeting, model=by_model)
 
 
-async def draft(
+async def stream_draft(
     ctx: MeetingContext,
     db: AsyncSession,
     remote_id: str,
     *,
     template: TemplateDraft | None,
-) -> str:
+) -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
     """Draft minutes for the user to review and, if they want, save.
 
     To a template, the model writes them. Without one, whoever the settings
@@ -254,16 +279,27 @@ async def draft(
     record = await hosted.read(ctx, remote_id)
     _require_transcript(record)
     current = await settings.read(db)
+    yield Started()
+
+    def by_model(draft: TemplateDraft) -> AsyncIterator[GenerationEvent[GeneratedText]]:
+        return written(_stream_with_model(current.model, record, draft), _as_draft)
+
     if template is not None:
-        return await _write_with_model(current.model, record, template)
+        async for event in by_model(template):
+            yield event
+        return
 
-    async def by_meeting() -> str:
-        return await ctx.meetings.generate_overview(ctx.actor, remote_id)
+    def by_meeting() -> AsyncIterator[GenerationEvent[GeneratedText]]:
+        return written(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
 
-    async def by_model() -> str:
-        return await _write_with_model(current.model, record, default_draft())
+    async for event in stream_by_source(
+        ctx, current.source, meeting=by_meeting, model=lambda: by_model(default_draft())
+    ):
+        yield event
 
-    return await _by_source(ctx, current.source, meeting=by_meeting, model=by_model)
+
+def _as_draft(content: str) -> GeneratedText:
+    return GeneratedText(content=content)
 
 
 async def answer(

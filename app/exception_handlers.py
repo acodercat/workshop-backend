@@ -63,6 +63,17 @@ def _error_envelope(
     return {"error": error}
 
 
+def app_error_envelope(exc: AppError) -> dict[str, Any]:
+    """The envelope :func:`app_error_handler` answers ``exc`` with — and
+    what a response already streaming reports it as, its status sent."""
+    return _error_envelope(type_=exc.error_type, message=exc.message, details=exc.details)
+
+
+def unexpected_error_envelope() -> dict[str, Any]:
+    """The envelope for an error no handler knows; says nothing of it."""
+    return _error_envelope(type_="internal_server_error", message="An unexpected error occurred.")
+
+
 def _phrase_to_type(code: int) -> str:
     """Map an HTTP status code to a ``snake_case`` reason string via
     :class:`HTTPStatus`'s standard reason phrase. ``404`` →
@@ -85,11 +96,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     )
     return JSONResponse(
         status_code=exc.status_code,
-        content=_error_envelope(
-            type_=exc.error_type,
-            message=exc.message,
-            details=exc.details,
-        ),
+        content=app_error_envelope(exc),
         headers=headers,
     )
 
@@ -215,10 +222,7 @@ async def general_exception_handler(
     sentry_sdk.capture_exception(exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content=_error_envelope(
-            type_="internal_server_error",
-            message="An unexpected error occurred.",
-        ),
+        content=unexpected_error_envelope(),
     )
 
 

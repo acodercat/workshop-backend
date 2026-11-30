@@ -7,6 +7,7 @@ mistaken for instructions, which every prompt also says.
 
 import json
 import logging
+from collections.abc import AsyncIterator
 from functools import cache
 from typing import Any
 
@@ -52,3 +53,36 @@ async def complete(model: str, *, instructions: str, material: dict[str, Any]) -
     if choice is None or choice.finish_reason != "stop" or not content:
         raise MeetingModelUnavailableError("The model's answer was incomplete.")
     return content
+
+
+async def stream_completion(
+    model: str, *, instructions: str, material: dict[str, Any]
+) -> AsyncIterator[str]:
+    """:func:`complete`, yielding the answer as it is written. Whether it
+    was finished is known only at the end, and judged as :func:`complete`
+    judges it — after the last piece."""
+    written = False
+    finish_reason: str | None = None
+    try:
+        stream = await _client().chat.completions.create(
+            model=model,
+            temperature=0.2,
+            stream=True,
+            messages=[
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
+            ],
+        )
+        async for chunk in stream:
+            choice = chunk.choices[0] if chunk.choices else None
+            if choice is None:
+                continue
+            if choice.delta.content:
+                written = written or bool(choice.delta.content.strip())
+                yield choice.delta.content
+            finish_reason = choice.finish_reason or finish_reason
+    except OpenAIError as exc:
+        logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
+        raise MeetingModelUnavailableError("The model did not answer.") from exc
+    if finish_reason != "stop" or not written:
+        raise MeetingModelUnavailableError("The model's answer was incomplete.")
