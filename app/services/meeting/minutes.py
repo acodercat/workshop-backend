@@ -10,7 +10,7 @@ Minutes Meeting writes are stored at Meeting. Minutes the model writes are
 not — they are returned for the user to review and save.
 
 Writing minutes and drafting them are slow, so both are streamed: they
-yield :mod:`.generation` events as the text is written.
+yield :mod:`app.services.generation` events as the text is written.
 """
 
 import asyncio
@@ -30,17 +30,17 @@ from app.integrations.meeting.transport import MeetingRefused, MeetingUnavailabl
 from app.models.meeting_settings import MinutesSource
 from app.schemas.meeting import ChatMessage, GeneratedText, Minutes, MinutesLanguage
 from app.schemas.meeting_library import TemplateDraft
-from app.services.meeting import hosted, settings
-from app.services.meeting.chinese import has_han, to_script, with_script_variants
-from app.services.meeting.context import MeetingContext, meeting_errors
-from app.services.meeting.generation import (
+from app.services.generation import (
     Finished,
     GenerationEvent,
     Started,
     TextChunk,
     TextRestarted,
-    written,
+    text_events,
 )
+from app.services.meeting import hosted, settings
+from app.services.meeting.chinese import has_han, to_script, with_script_variants
+from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.meeting.model import complete, stream_completion
 from app.services.meeting.templates import default_draft, writing_prompt
 from app.services.redis import LockHeld, lock_held, short_lock
@@ -84,7 +84,9 @@ def _saved(record: MeetingRecord, preferred: MinutesLanguage) -> Minutes | None:
     return None
 
 
-def _written(content: str, revision: str) -> Minutes:
+def _unsaved_minutes(content: str, revision: str) -> Minutes:
+    """Minutes the model wrote: not stored at Meeting, so the record's
+    revision is unchanged."""
     return Minutes(
         language="tc",
         content=content,
@@ -106,6 +108,14 @@ def _numbered_transcript(record: MeetingRecord) -> str:
     )
 
 
+def _fall_back_from_meeting(source: MinutesSource, exc: Exception) -> None:
+    """Meeting could not do the task: re-raise ``exc`` if the settings allow
+    only Meeting, else let the caller turn to the model."""
+    if source == MinutesSource.MEETING:
+        raise exc
+    logger.info("meeting fell back to the model: %s", type(exc).__name__)
+
+
 async def _by_source(
     ctx: MeetingContext,
     source: MinutesSource,
@@ -120,9 +130,7 @@ async def _by_source(
             try:
                 return await meeting()
             except _MEETING_COULD_NOT as exc:
-                if source == MinutesSource.MEETING:
-                    raise
-                logger.info("meeting fell back to the model: %s", type(exc).__name__)
+                _fall_back_from_meeting(source, exc)
     return await model()
 
 
@@ -144,9 +152,7 @@ async def _stream_by_source(
                     yield event
                 return
             except _MEETING_COULD_NOT as exc:
-                if source == MinutesSource.MEETING:
-                    raise
-                logger.info("meeting fell back to the model: %s", type(exc).__name__)
+                _fall_back_from_meeting(source, exc)
         if wrote:
             yield TextRestarted()
     async for event in model():
@@ -207,12 +213,12 @@ async def stream_minutes(
             yield Finished(stored)
             return
         stored = _saved(await ctx.meetings.info(ctx.actor, remote_id), "tc")
-        yield Finished(stored or _written("".join(parts).strip(), record.revision))
+        yield Finished(stored or _unsaved_minutes("".join(parts).strip(), record.revision))
 
     def by_model() -> AsyncIterator[GenerationEvent[Minutes]]:
-        return written(
+        return text_events(
             _stream_with_model(current.model, record, default_draft()),
-            lambda content: _written(content, record.revision),
+            lambda content: _unsaved_minutes(content, record.revision),
         )
 
     if current.source == MinutesSource.SYSTEM:
@@ -312,7 +318,7 @@ async def stream_draft(
     yield Started()
 
     def by_model(draft: TemplateDraft) -> AsyncIterator[GenerationEvent[GeneratedText]]:
-        return written(_stream_with_model(current.model, record, draft), _as_draft)
+        return text_events(_stream_with_model(current.model, record, draft), _as_draft)
 
     if template is not None:
         async for event in by_model(template):
@@ -320,7 +326,7 @@ async def stream_draft(
         return
 
     def by_meeting() -> AsyncIterator[GenerationEvent[GeneratedText]]:
-        return written(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
+        return text_events(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
 
     async for event in _stream_by_source(
         ctx, current.source, meeting=by_meeting, model=lambda: by_model(default_draft())

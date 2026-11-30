@@ -44,11 +44,12 @@ class Finished(Generic[T]):
 GenerationEvent = Started | TextChunk | TextRestarted | Finished[T]
 
 
-async def written(
+async def text_events(
     pieces: AsyncIterator[str], finish: Callable[[str], T]
 ) -> AsyncIterator[GenerationEvent[T]]:
-    """``pieces`` as chunks, then :class:`Finished` with ``finish`` of the
-    whole text, trimmed."""
+    """The events of text written in ``pieces``: each piece as a
+    :class:`TextChunk`, then :class:`Finished` with ``finish`` of the whole
+    text, trimmed."""
     parts: list[str] = []
     async for piece in pieces:
         parts.append(piece)

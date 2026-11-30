@@ -10,14 +10,14 @@ import pytest
 from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
 from app.models.meeting_settings import MinutesSource
 from app.schemas.meeting import GeneratedText
-from app.services.meeting import minutes
-from app.services.meeting.generation import (
+from app.services.generation import (
     Finished,
     GenerationEvent,
     Started,
     TextChunk,
     TextRestarted,
 )
+from app.services.meeting import minutes
 from app.services.meeting.settings import CurrentSettings
 from tests.meeting_fakes import FakeMeeting, meeting_context_for
 

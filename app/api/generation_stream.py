@@ -1,6 +1,6 @@
 """A streamed generation as server-sent events.
 
-The events of :mod:`app.services.meeting.generation`, one SSE event each:
+The events of :mod:`app.services.generation`, one SSE event each:
 
 - ``started`` — the request was accepted;
 - ``text`` ``{"text": ...}`` — text just written;
@@ -25,7 +25,7 @@ from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
 from app.errors import AppError
 from app.exception_handlers import app_error_envelope, unexpected_error_envelope
-from app.services.meeting.generation import (
+from app.services.generation import (
     Finished,
     GenerationEvent,
     Started,

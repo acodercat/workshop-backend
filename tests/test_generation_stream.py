@@ -10,7 +10,7 @@ import pytest
 from app.api.generation_stream import generation_response
 from app.errors import MeetingNoTranscriptError, MeetingServiceUnavailableError
 from app.schemas.meeting import GeneratedText
-from app.services.meeting.generation import (
+from app.services.generation import (
     Finished,
     GenerationEvent,
     Started,

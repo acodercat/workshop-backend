@@ -125,10 +125,10 @@ class _Assembler:
     def feed(self, block: str) -> str:
         """Consume one SSE block; return the text it added."""
         shown = len(self.text)
-        self.consume_block(block)
+        self._consume_block(block)
         return self.text[shown:]
 
-    def consume_block(self, block: str) -> None:
+    def _consume_block(self, block: str) -> None:
         lines = block.splitlines()
         event = next((line[6:].strip() for line in lines if line.startswith("event:")), "")
         raw = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
@@ -178,24 +178,28 @@ async def stream_output(response: httpx.Response) -> AsyncIterator[str]:
         if assembler.text:
             yield assembler.text
     else:
-        pending = ""
-        async for piece in response.aiter_text():
-            pending += piece.replace("\r\n", "\n")
-            *blocks, pending = pending.split("\n\n")
-            for block in blocks:
-                if added := assembler.feed(block):
-                    yield added
-                if assembler.completed:
-                    break
+        async for block in _sse_blocks(response):
+            if added := assembler.feed(block):
+                yield added
             if assembler.completed:
                 break
-        else:
-            if pending.strip() and (added := assembler.feed(pending)):
-                yield added
         if not assembler.completed:
             raise OutputIncomplete
     if not assembler.text.strip():
         raise OutputEmpty
+
+
+async def _sse_blocks(response: httpx.Response) -> AsyncIterator[str]:
+    """The response's server-sent event blocks, as they arrive: split at
+    blank lines, with the last one yielded even if no blank line ends it."""
+    pending = ""
+    async for piece in response.aiter_text():
+        pending += piece.replace("\r\n", "\n")
+        *blocks, pending = pending.split("\n\n")
+        for block in blocks:
+            yield block
+    if pending.strip():
+        yield pending
 
 
 async def read_output(response: httpx.Response) -> str:
