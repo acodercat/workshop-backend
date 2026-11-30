@@ -289,9 +289,10 @@ class MeetingMeetings:
         file_key: str,
         file_name: str,
         duration_seconds: int,
-    ) -> str:
-        """File an uploaded recording as a meeting; its id. ``scene`` 3 is a
-        recording made elsewhere and uploaded."""
+    ) -> str | None:
+        """File an uploaded recording as a meeting; its id, if Meeting says
+        it (:func:`~.records.read_created_id`). ``scene`` 3 is a recording
+        made elsewhere and uploaded."""
         data = await self._transport.data(
             "POST",
             "/meeting/api/v1/meeting",

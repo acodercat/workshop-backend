@@ -698,14 +698,15 @@ def read_live_stream(data: Any, origin: str) -> LiveStream:
     return LiveStream(meeting_id=stream_id, websocket_url=url)
 
 
-def read_created_id(data: Any) -> str:
-    """The id of a meeting just created."""
+def read_created_id(data: Any) -> str | None:
+    """The id of a meeting just created, when Meeting says it. It does not:
+    it answers ``data: null``. The meeting is filed all the same — the
+    envelope said so — so an absent id is ``None``, not an unreadable
+    answer, which would leave a filed meeting looking possibly unfiled."""
     if isinstance(data, dict):
         meeting_id = first_text(data, "meeting_id", "meetingId", "id")
     elif isinstance(data, (str, int)) and not isinstance(data, bool):
         meeting_id = str(data).strip()
     else:
         meeting_id = ""
-    if not meeting_id:
-        raise RecordInvalid("created-id")
-    return meeting_id
+    return meeting_id or None

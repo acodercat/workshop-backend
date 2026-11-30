@@ -143,13 +143,13 @@ async def test_an_archiver_whose_lease_lapsed_cannot_file_or_settle() -> None:
     # The first can neither mark the intent to file nor record an outcome.
     with pytest.raises(meeting_archiver._LostClaim):
         await meeting_archiver._mark_requested(stale)
-    await meeting_archiver._settle(stale, archived_meeting_id="duplicate")
+    await meeting_archiver._settle(stale, archived=True, meeting_id="duplicate")
 
     # The second still can, exactly once.
     await meeting_archiver._mark_requested(current)
     with pytest.raises(meeting_archiver._LostClaim):
         await meeting_archiver._mark_requested(current)
-    await meeting_archiver._settle(current, archived_meeting_id="the-one")
+    await meeting_archiver._settle(current, archived=True, meeting_id="the-one")
 
     async with AsyncSessionLocal() as db:
         row = (

@@ -3,7 +3,7 @@
 A recording is made here — live, with Meeting's interpretation running
 alongside, or by uploading a file — and *archived* to Meeting, which then
 transcribes it and writes the minutes. From that point the meeting is a
-hosted one (``archived_meeting_id``) and this row is only the record of how
+hosted one (``archived_meeting_id``, when Meeting said which) and this row is only the record of how
 it got there. Nothing about the finished meeting is stored here.
 
 Lifecycle (``status``):

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+import certifi
 from obs import ObsClient
 
 from app.integrations.meeting.records import first_text, row_of
@@ -64,7 +65,10 @@ def _put(ticket: UploadTicket, key: str, content: bytes) -> None:
         server=ticket.server,
         # The SDK's defaults are the unsafe ones: certificate checks off and
         # redirects followed. Temporary credentials go in every request.
-        ssl_verify=True,
+        # A CA bundle, not ``True``: given ``True`` the SDK requires a
+        # certificate but loads no roots to check it against, so every
+        # upload fails verification.
+        ssl_verify=certifi.where(),
         max_redirect_count=0,
         max_retry_count=2,
         timeout=_TIMEOUT_SECONDS,

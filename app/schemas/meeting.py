@@ -195,7 +195,9 @@ class RecordingDetail(RecordingSummary):
     target: CaptionTarget | None
     # Live: the caption lines and their translations.
     transcript: list[TranscriptLine]
-    # The meeting it became (``meeting-<id>``), once archived.
+    # The meeting it became (``meeting-<id>``), once archived — when Meeting
+    # said which. It does not on uploads, so an archived recording may have
+    # none: the meeting is then in the list.
     archived_meeting_id: str | None
 
 
