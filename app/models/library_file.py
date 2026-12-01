@@ -1,0 +1,110 @@
+"""The files a user keeps in their library.
+
+A library file is one the user chose to keep — uploaded on the library's
+page, or saved from a session — as against the files that pile up in
+sessions on their own. Rows reference an OSS object by ``file_key`` rather
+than copying it, as ``session_files`` and ``project_file`` do: the object
+is stored once and may be bound many times, and nothing deletes it, so a
+file saved from a session outlives that session.
+
+**One live row per name.** ``uq_library_file_user_id_filename_live`` is the
+rule and its only enforcement: saving a name the library already has
+replaces it — the row before is soft-deleted in the same transaction — and
+a rename to a taken name is refused by the index, not by a read before the
+write. There are no versions: what the library holds under a name is the
+file last saved under it.
+
+``user_id`` is the owner. The upload quota and ``assert_files_owned_by``
+both read this table by owner and by key
+(``app/services/session/files.py``).
+"""
+
+import uuid
+from datetime import datetime
+from enum import StrEnum
+
+from sqlalchemy import (
+    TIMESTAMP,
+    BigInteger,
+    CheckConstraint,
+    Enum as SAEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Uuid,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import func
+
+from app.database import Base
+
+
+class LibraryFileOrigin(StrEnum):
+    """Where a library file came from.
+
+    - ``UPLOAD`` — uploaded on the library's page.
+    - ``SESSION_FILE`` — saved from one of the owner's session files.
+    """
+
+    UPLOAD = "UPLOAD"
+    SESSION_FILE = "SESSION_FILE"
+
+
+class LibraryFile(Base):
+    __tablename__ = "library_file"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("user.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_key: Mapped[str] = mapped_column(String, nullable=False)
+    mime_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # What OSS reported when the file was saved, never a client's claim: the
+    # upload quota sums this column.
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    origin: Mapped[LibraryFileOrigin] = mapped_column(
+        SAEnum(
+            LibraryFileOrigin,
+            name="library_file_origin",
+            values_callable=lambda cls: [member.value for member in cls],
+        ),
+        nullable=False,
+    )
+    # The session a ``SESSION_FILE`` came from. Provenance, not a foreign
+    # key, as ``project_file.origin_session_id`` is: it must survive the
+    # session, and ``SET NULL`` would break
+    # ``ck_library_file_origin_session_consistent``.
+    origin_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Soft-delete tombstone. NULL = live.
+    deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index(
+            "uq_library_file_user_id_filename_live",
+            "user_id",
+            "filename",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "(origin = 'UPLOAD') = (origin_session_id IS NULL)",
+            name="ck_library_file_origin_session_consistent",
+        ),
+        # The list, newest first; leading with ``user_id``, it also serves
+        # the quota's read by owner and the reference check that deleting a
+        # ``user`` row runs.
+        Index("ix_library_file_user_id_created_at", "user_id", text("created_at DESC")),
+        # ``assert_files_owned_by`` looks keys up with no owner filter.
+        Index("ix_library_file_file_key", "file_key"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<LibraryFile(id={self.id}, user_id={self.user_id}, filename={self.filename!r})>"

@@ -1,0 +1,194 @@
+"""A user's library files (``app/services/library/files.py``).
+
+No DB: the rules worth pinning are in the statements' predicates and in the
+order ``add`` takes its steps, so the queries are compiled and the steps
+around them are stubbed.
+"""
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
+
+from app.errors import (
+    FileRetentionFailedError,
+    LibraryFileNameConflictError,
+    LibraryFileNotFoundError,
+)
+from app.models.library_file import LibraryFile, LibraryFileOrigin
+from app.schemas.library import LibraryFileCreate
+from app.services import file_storage
+from app.services.library import files as library_files
+
+SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+
+
+def _sql(statement) -> str:
+    return str(
+        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+
+
+def _refusal(constraint: str) -> IntegrityError:
+    """What the driver raises when ``constraint`` refuses a write."""
+    orig = Exception("constraint violated")
+    orig.diag = SimpleNamespace(constraint_name=constraint)  # type: ignore[attr-defined]
+    return IntegrityError("INSERT", {}, orig)
+
+
+class _Db:
+    """Answers ``scalar`` from a queue, records every statement, and fails
+    the flush with ``refusal`` when one is given."""
+
+    def __init__(self, *answers, refusal: IntegrityError | None = None) -> None:
+        self.answers = list(answers)
+        self.refusal = refusal
+        self.statements: list[str] = []
+        self.added: list[LibraryFile] = []
+        self.steps: list[str] = []
+
+    async def scalar(self, statement):
+        self.statements.append(_sql(statement))
+        return self.answers.pop(0)
+
+    async def execute(self, statement):
+        self.statements.append(_sql(statement))
+
+    def add(self, row: LibraryFile) -> None:
+        self.added.append(row)
+
+    async def flush(self) -> None:
+        self.steps.append("flushed")
+        if self.refusal is not None:
+            raise self.refusal
+
+
+def _upload(filename: str = "report.pdf") -> LibraryFileCreate:
+    return LibraryFileCreate(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+
+
+class TestLive:
+    def test_the_users_live_files_newest_first(self) -> None:
+        sql = _sql(library_files.live(7))
+        assert "library_file.user_id = 7" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+        assert "ORDER BY library_file.created_at DESC, library_file.id DESC" in sql
+        assert "ILIKE" not in sql
+
+    def test_a_search_matches_names_literally(self) -> None:
+        sql = _sql(library_files.live(7, search="q3_report"))
+        # The underscore is the user's, not a wildcard: it is escaped, and
+        # the clause says with what.
+        assert "library_file.filename ILIKE" in sql
+        assert "q3\\\\_report" in sql
+        assert "ESCAPE" in sql
+
+
+class TestGet:
+    async def test_only_a_live_file_of_the_users(self) -> None:
+        db = _Db(LibraryFile(id=5))
+        await library_files.get(db, 7, 5)
+        (sql,) = db.statements
+        assert "library_file.id = 5" in sql
+        assert "library_file.user_id = 7" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+
+    async def test_anything_else_is_not_found(self) -> None:
+        with pytest.raises(LibraryFileNotFoundError):
+            await library_files.get(_Db(None), 7, 5)
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """Everything ``add`` calls around its own logic, recording the order
+    into the database double's ``steps``."""
+    state = SimpleNamespace(refuse_clear=False, db=_Db())
+
+    async def owned(_db, *, user_id, file_keys):
+        state.db.steps.append("owned")
+
+    async def sizes(_policy, keys):
+        state.db.steps.append("sized")
+        return [123 for _ in keys]
+
+    async def clear(_policy, keys):
+        state.db.steps.append("cleared")
+        if state.refuse_clear:
+            raise FileRetentionFailedError("storage refused")
+
+    monkeypatch.setattr(library_files, "assert_files_owned_by", owned)
+    monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
+    monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
+    return state
+
+
+class TestAdd:
+    async def test_an_upload_is_checked_sized_and_written_then_kept(self, steps) -> None:
+        file = await library_files.add(steps.db, 7, _upload())
+
+        assert steps.db.steps == ["owned", "sized", "flushed", "cleared"]
+        assert steps.db.added == [file]
+        assert file.origin is LibraryFileOrigin.UPLOAD
+        assert file.origin_session_id is None
+        # OSS's size, never the client's.
+        assert (file.user_id, file.size_bytes) == (7, 123)
+
+    async def test_it_takes_the_place_of_the_file_that_had_its_name(self, steps) -> None:
+        await library_files.add(steps.db, 7, _upload("a.md"))
+        (sql,) = steps.db.statements
+        assert "UPDATE library_file SET deleted_at=now()" in sql
+        assert "library_file.user_id = 7" in sql
+        assert "library_file.filename = 'a.md'" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+
+    async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:
+        async def bound(_db, *, user_id, session_id, file_key):
+            return SimpleNamespace(
+                session_id=session_id,
+                file_key=file_key,
+                filename=None,
+                mime_type="image/png",
+            )
+
+        monkeypatch.setattr(library_files, "owned_session_file", bound)
+        body = LibraryFileCreate(
+            session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
+        )
+        file = await library_files.add(steps.db, 7, body)
+
+        assert file.origin is LibraryFileOrigin.SESSION_FILE
+        assert file.origin_session_id == SESSION_ID
+        # An older row without a filename is named from its key.
+        assert file.filename == "chart.png"
+        assert file.mime_type == "image/png"
+
+    async def test_a_save_of_the_name_that_landed_first_is_a_conflict(self, steps) -> None:
+        # Clearing the tag cannot be taken back, so the index refuses first.
+        steps.db.refusal = _refusal("uq_library_file_user_id_filename_live")
+        with pytest.raises(LibraryFileNameConflictError):
+            await library_files.add(steps.db, 7, _upload())
+        assert "cleared" not in steps.db.steps
+
+    async def test_storage_refusing_to_keep_it_fails_the_save(self, steps) -> None:
+        steps.refuse_clear = True
+        with pytest.raises(FileRetentionFailedError):
+            await library_files.add(steps.db, 7, _upload())
+
+
+class TestRename:
+    async def test_the_file_takes_the_name(self) -> None:
+        file = LibraryFile(id=5, filename="a.md")
+        await library_files.rename(_Db(), file, "b.md")
+        assert file.filename == "b.md"
+
+    async def test_a_name_another_file_has_is_a_conflict(self) -> None:
+        db = _Db(refusal=_refusal("uq_library_file_user_id_filename_live"))
+        with pytest.raises(LibraryFileNameConflictError):
+            await library_files.rename(db, LibraryFile(id=5, filename="a.md"), "b.md")
+
+    async def test_another_constraints_refusal_is_not_read_as_one(self) -> None:
+        db = _Db(refusal=_refusal("ck_library_file_origin_session_consistent"))
+        with pytest.raises(IntegrityError):
+            await library_files.rename(db, LibraryFile(id=5, filename="a.md"), "b.md")

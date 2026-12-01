@@ -198,6 +198,21 @@ dropping one is a migration and there was nowhere to put it. Metaseq keeps
 the field, so `user.py` is a merge conflict every time and taking metaseq's
 side there reintroduces a column this database does not have.
 
+## The library (`office`)
+
+A user's library of kept files exists only on this branch: `app/api/public/library.py`,
+`app/services/library/`, `app/models/library_file.py`, `app/schemas/library.py`,
+`tests/test_library_files.py`, and migration `4d9c816e0a12` (rooted at this branch's head
+`08eaedf50589`). It touches shared code in two places, both in files metaseq also edits:
+
+- `app/services/session/files.py`: `owned_session_file` (moved here from
+  `app/services/project/files.py`'s private `_session_file`, which now calls it), and a
+  `library_file` branch in `assert_files_owned_by` and in `assert_upload_quota`. A merge that
+  takes metaseq's side of either function drops the library from the ownership check or the
+  quota — `tests/test_session_file_binding.py` and `tests/test_session_file_quota.py` count the
+  three tables and fail if it does.
+- `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`: the registrations.
+
 ## Excluding local sign-in (`office`)
 
 Customers sign in through Meeting (`app/services/identity/`); metaseq still

@@ -23,19 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.common.filenames import filename_from_key
-from app.errors import (
-    FileNotInSessionError,
-    ProjectFileLimitError,
-    ProjectFileNotFoundError,
-    SessionNotFoundError,
-)
+from app.errors import ProjectFileLimitError, ProjectFileNotFoundError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
-from app.models.session import Session
-from app.models.session_files import SessionFile
-from app.schemas.project import ProjectFileCreate, SessionFileRef
+from app.schemas.project import ProjectFileCreate
 from app.services import file_storage
-from app.services.session.files import assert_files_owned_by
+from app.services.session.files import assert_files_owned_by, owned_session_file
 
 # Per-project cap on live file *names*. A new version of a name the project
 # has is never refused: replacing a file must not need a delete first. Also
@@ -139,7 +132,12 @@ async def _from_source(db: AsyncSession, body: ProjectFileCreate, *, user_id: in
             origin=ProjectFileOrigin.UPLOAD,
         )
     assert body.session_file is not None  # ProjectFileCreate admits exactly one source
-    bound = await _session_file(db, body.session_file, user_id=user_id)
+    bound = await owned_session_file(
+        db,
+        user_id=user_id,
+        session_id=body.session_file.session_id,
+        file_key=body.session_file.file_key,
+    )
     return ProjectFile(
         file_key=bound.file_key,
         filename=bound.filename or filename_from_key(bound.file_key),
@@ -147,36 +145,6 @@ async def _from_source(db: AsyncSession, body: ProjectFileCreate, *, user_id: in
         origin=ProjectFileOrigin.SESSION_FILE,
         origin_session_id=bound.session_id,
     )
-
-
-async def _session_file(db: AsyncSession, ref: SessionFileRef, *, user_id: int) -> SessionFile:
-    """The binding of ``ref.file_key`` to one of the caller's live sessions.
-
-    Two refusals, in the order the download endpoint gives them: a session
-    the caller cannot see is a 404, and a key not bound to it a 403 — so a
-    probe cannot use somebody else's key against a session it owns.
-    """
-    session_is_theirs = await db.scalar(
-        select(
-            exists().where(
-                Session.id == ref.session_id,
-                Session.user_id == user_id,
-                Session.deleted_at.is_(None),
-            )
-        )
-    )
-    if not session_is_theirs:
-        raise SessionNotFoundError("Session not found.")
-    bound = await db.scalar(
-        select(SessionFile)
-        .where(SessionFile.session_id == ref.session_id, SessionFile.file_key == ref.file_key)
-        .limit(1)
-    )
-    if bound is None:
-        raise FileNotInSessionError(
-            f"file_key {ref.file_key!r} is not bound to session {ref.session_id}"
-        )
-    return bound
 
 
 async def _assert_headroom(db: AsyncSession, project_id: uuid.UUID, filename: str) -> None:

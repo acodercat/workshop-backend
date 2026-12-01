@@ -170,15 +170,15 @@ class TestAdd:
         assert db.added == []
 
     async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:
-        async def bound(_db, ref, *, user_id):
+        async def bound(_db, *, user_id, session_id, file_key):
             return SimpleNamespace(
-                session_id=ref.session_id,
-                file_key="outputs/s/t/0_chart.png",
+                session_id=session_id,
+                file_key=file_key,
                 filename=None,
                 mime_type="image/png",
             )
 
-        monkeypatch.setattr(project_files, "_session_file", bound)
+        monkeypatch.setattr(project_files, "owned_session_file", bound)
         body = ProjectFileCreate(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )

@@ -233,29 +233,30 @@ class TestOwnership:
         return db.sql
 
     async def test_checks_every_table_that_can_hold_a_key(self):
-        # A project file uploaded on the project's page may never reach
-        # ``session_files`` at all. Reading that table alone would leave it
-        # unheld, and a stranger with the key could bind it first.
+        # A file uploaded on a project's page or the library's may never
+        # reach ``session_files`` at all. Reading that table alone would
+        # leave it unheld, and a stranger with the key could bind it first.
         sql = await self._compiled(7, ["k"])
         assert "FROM session_files" in sql
         assert "FROM project_file" in sql
-        assert "UNION ALL" in sql
+        assert "FROM library_file" in sql
+        assert sql.count("UNION ALL") == 2
 
     async def test_a_null_owner_fails_closed_for_a_logged_in_caller(self):
         # The one thing ``IS DISTINCT FROM`` buys over ``!=``: a row whose
         # owner is NULL is *unknown* to ``!=`` and silently dropped.
         sql = await self._compiled(7, ["k"])
-        assert sql.count("user_id IS DISTINCT FROM 7") == 2
+        assert sql.count("user_id IS DISTINCT FROM 7") == 3
         assert "!= 7" not in sql
 
-    async def test_a_deleted_project_file_still_holds_its_key(self):
-        # The object is still its owner's after the file or its project is
-        # deleted, as a soft-deleted session's uploads are.
+    async def test_a_deleted_project_or_library_file_still_holds_its_key(self):
+        # The object is still its owner's after the file, or the project it
+        # was in, is deleted, as a soft-deleted session's uploads are.
         assert "deleted_at" not in await self._compiled(7, ["k"])
 
     async def test_only_the_requested_keys_are_consulted(self):
         sql = await self._compiled(7, ["a", "b"])
-        assert sql.count("file_key IN ('a', 'b')") == 2
+        assert sql.count("file_key IN ('a', 'b')") == 3
 
     async def test_any_foreign_row_makes_the_key_foreign(self):
         class _Foreign:

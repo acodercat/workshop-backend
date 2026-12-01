@@ -1,11 +1,13 @@
 """Who may use an uploaded ``file_key``, and how much a user may upload.
 
-Three questions, all answered from the tables that record a binding:
+Four questions, all answered from the tables that record a binding:
 whether a key is bound to a given session (the download and preview
-endpoints ask), whether anyone other than the caller holds a key they
-are about to store (every write path asks — a message attachment and a
-project file alike), and whether one more upload fits the user's quota
-(minting an upload URL asks).
+endpoints ask), which of the caller's session files a reference names
+(adding one to a project or to the library asks), whether anyone other
+than the caller holds a key they are about to store (every write path
+asks — a message attachment, a project file and a library file alike),
+and whether one more upload fits the user's quota (minting an upload URL
+asks).
 
 Pure DB queries — no FastAPI / HTTP concerns. Each refusal is a typed
 application error the shared handler renders, so the module works the same
@@ -15,7 +17,7 @@ from a worker or a test with no HTTP envelope.
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
@@ -23,7 +25,9 @@ from app.errors import (
     FileNotInSessionError,
     FileNotOwnedError,
     FileSizeQuotaExceededError,
+    SessionNotFoundError,
 )
+from app.models.library_file import LibraryFile
 from app.models.project import Project
 from app.models.project_file import ProjectFile
 from app.models.session import Session
@@ -52,6 +56,40 @@ async def assert_file_belongs_to_session(
         raise FileNotInSessionError(f"file_key {file_key!r} is not bound to session {session_id}")
 
 
+async def owned_session_file(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    session_id: uuid.UUID,
+    file_key: str,
+) -> SessionFile:
+    """The binding of ``file_key`` to one of the caller's live sessions.
+
+    Two refusals, in the order the download endpoint gives them: a session
+    the caller cannot see is a 404, and a key not bound to it a 403 — so a
+    probe cannot use somebody else's key against a session it owns.
+    """
+    session_is_theirs = await db.scalar(
+        select(
+            exists().where(
+                Session.id == session_id,
+                Session.user_id == user_id,
+                Session.deleted_at.is_(None),
+            )
+        )
+    )
+    if not session_is_theirs:
+        raise SessionNotFoundError("Session not found.")
+    bound = await db.scalar(
+        select(SessionFile)
+        .where(SessionFile.session_id == session_id, SessionFile.file_key == file_key)
+        .limit(1)
+    )
+    if bound is None:
+        raise FileNotInSessionError(f"file_key {file_key!r} is not bound to session {session_id}")
+    return bound
+
+
 async def assert_files_owned_by(
     db: AsyncSession,
     *,
@@ -62,17 +100,18 @@ async def assert_files_owned_by(
 
     The one definition of "may this caller reference this upload", read by
     every path that stores a ``file_key`` on the caller's behalf — a message
-    attachment and a project file alike. It is load-bearing: a share
+    attachment, a project file and a library file alike. It is load-bearing: a share
     viewer legitimately holds the ``file_key`` of a file in the session
     shared with them, and a path that let them store it would let them keep
     minting download URLs after the share was revoked.
 
-    "Held" means either table. A project file uploaded on the project's page
-    is in ``project_file`` alone; a check that read only ``session_files``
-    would treat it as unbound indefinitely, and the first stranger to learn
-    the key could bind it and lock its real owner out of their own file.
-    Deleted project files still count: the object is still their owner's,
-    as a soft-deleted session's uploads are.
+    "Held" means any of the three tables. A file uploaded on a project's
+    page or the library's is in ``project_file`` or ``library_file`` alone;
+    a check that read only ``session_files`` would treat it as unbound
+    indefinitely, and the first stranger to learn the key could bind it and
+    lock its real owner out of their own file. Deleted project and library
+    files still count: the object is still their owner's, as a soft-deleted
+    session's uploads are.
 
     A key nobody holds passes. It is only knowable by whoever minted the
     presigned upload, and refusing it would refuse every fresh upload.
@@ -94,6 +133,10 @@ async def assert_files_owned_by(
             select(ProjectFile.file_key).where(
                 ProjectFile.file_key.in_(file_keys),
                 ProjectFile.user_id.is_distinct_from(user_id),
+            ),
+            select(LibraryFile.file_key).where(
+                LibraryFile.file_key.in_(file_keys),
+                LibraryFile.user_id.is_distinct_from(user_id),
             ),
         )
         .limit(1)
@@ -132,7 +175,8 @@ async def assert_upload_quota(
     to a project is folded in from ``project_file`` — uploaded on its page,
     or added from a session, which it outlives. Those count while both the
     file and its project are live: deleting either frees the quota, as
-    deleting a session does.
+    deleting a session does. Every file in the user's library is folded in
+    from ``library_file`` the same way, while it is live.
 
     ``size_bytes`` on every row is the size OSS reported when the file was
     bound or attached (``file_storage.confirmed_sizes``), never a client's
@@ -162,7 +206,11 @@ async def assert_upload_quota(
     # ``max`` rather than ``any``: the same object is the same number of
     # bytes wherever it is bound, so this picks that number deterministically
     # instead of leaving it to the planner.
-    objects = bound.union_all(shared).subquery()
+    kept = select(LibraryFile.file_key, LibraryFile.size_bytes).where(
+        LibraryFile.user_id == user_id,
+        LibraryFile.deleted_at.is_(None),
+    )
+    objects = bound.union_all(shared, kept).subquery()
     per_object = (
         select(
             objects.c.file_key,

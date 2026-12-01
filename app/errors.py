@@ -640,6 +640,26 @@ class ProjectFileLimitError(AppError):
         )
 
 
+# ── Library ─────────────────────────────────────────────────────────────────
+
+
+class LibraryFileNotFoundError(AppError):
+    """No live file with that id in the caller's library. One answer for a
+    deleted file, someone else's and one that never existed, so ids are not
+    leaked."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "library_file_not_found"
+
+
+class LibraryFileNameConflictError(AppError):
+    """The library already holds a file of that name. A rename meets it; so
+    does the later of two saves of one name made at the same moment."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "library_file_name_conflict"
+
+
 # ── Skills ──────────────────────────────────────────────────────────────────
 
 

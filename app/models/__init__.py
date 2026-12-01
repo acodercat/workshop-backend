@@ -17,6 +17,7 @@ from app.models.connector_category import ConnectorCategory
 from app.models.identity_session import IdentitySession
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
+from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.models.message import Message
@@ -56,6 +57,8 @@ __all__ = [
     "InviteCode",
     "InviteCodeOrigin",
     "InviteRedemption",
+    "LibraryFile",
+    "LibraryFileOrigin",
     "MCPServer",
     "MCPServerAuthType",
     "MCPServerCatalogEntry",

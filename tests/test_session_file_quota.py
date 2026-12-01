@@ -47,8 +47,20 @@ async def test_deleting_a_project_file_or_its_project_frees_the_quota() -> None:
     assert "project.deleted_at IS NULL" in sql
 
 
+async def test_files_in_the_users_library_count_while_they_are_live() -> None:
+    # An upload on the library's page is in ``library_file`` alone, and a
+    # session file saved there outlives the session; removing it frees the
+    # quota.
+    sql = await _compiled()
+    assert "FROM library_file" in sql
+    assert "library_file.user_id = 7" in sql
+    assert "library_file.deleted_at IS NULL" in sql
+    assert "library_file.origin" not in sql
+
+
 async def test_an_object_counts_once_wherever_it_is_bound() -> None:
-    # A session file added to a project is the same object.
+    # A session file added to a project, or saved to the library, is the
+    # same object.
     sql = await _compiled()
     assert "GROUP BY" in sql
-    assert sql.count("UNION ALL") == 1
+    assert sql.count("UNION ALL") == 2

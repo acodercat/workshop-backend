@@ -359,6 +359,15 @@ A project groups a user's sessions under shared instructions and files. A sessio
 - **`project.icon` is a name from the client's catalog**, NULL until the owner picks one (the client then draws its default). The schema checks only its shape (lowercase kebab-case, ≤32), so adding an icon is a frontend-only change.
 - Caps are module constants, as schedules' are: `_MAX_PROJECTS_PER_USER` (100 live, `project_limit`) and `_MAX_FILES_PER_PROJECT`. Errors: `project_not_found`, `project_file_not_found`, `project_limit`, `project_file_limit`.
 
+### Library (`app/api/public/library.py`, `app/services/library/`, `library_file` table)
+
+The files a user chose to keep, as against the ones that pile up in sessions: uploaded on the library's page (`POST /sessions/upload-url`, then `POST /library/files` with `upload`) or saved from one of their sessions (`session_file`), listed newest first with a name search, renamed, removed, downloaded. Private to the user; no folders, no versions, no agent access yet.
+
+- **One live file per name**, and `uq_library_file_user_id_filename_live` is its only judge. Saving a name the library has replaces it (the row before is soft-deleted in the same transaction); a rename to a taken name is refused. Neither reads before it writes: `library.files._flush_name` turns that index's `IntegrityError` — and no other constraint's — into 409 `library_file_name_conflict`, so there is no lock and no check-then-write race.
+- **Saving a file** (`library.files.add`) checks the source's ownership as a project file's add does — an upload through `assert_files_owned_by`, a session file through `owned_session_file` (404 for the session, 403 for the binding; shared with `project.files`) — stores OSS's size, writes the row, and only then clears the orphan tag, so every refusal comes before the one step that cannot be taken back.
+- **`library_file` references the object; nothing is copied**, and it is a key-holding table: `assert_files_owned_by` reads it (deleted rows included) and the upload quota counts its live rows, per object.
+- Errors: `library_file_not_found`, `library_file_name_conflict`.
+
 ### Daily check-in (`app/api/public/check_in.py`, `app/services/check_in.py`, `check_in` table)
 
 One credit reward per user per business-day (`settings.checkin_timezone`, Asia/Shanghai). `check_in` is append-only audit (`UNIQUE(user_id, check_in_date)` is the DB-enforced at-most-one-per-day invariant), `check_in_date` a `DATE` computed by the service in the business tz (not a UTC `now()` default). The reward amount is **not** stored on the row — it lives in the paired `CHECKIN` `credit_ledger` row (money lives in the ledger, same posture as `invite_redemption`), reached via `ledger_id`; the credit grant is idempotent behind that. `streak_day` is a write-time snapshot of the consecutive-day count so the "已连续签到 N 天" display never needs a gaps-and-islands scan. Config: `checkin_reward_credits`, `checkin_timezone`.
