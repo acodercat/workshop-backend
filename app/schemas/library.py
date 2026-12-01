@@ -43,12 +43,16 @@ class LibraryFileRename(BaseModel):
 
 
 class LibraryFileResponse(BaseModel):
-    """One library file. Listed without its OSS key: the client names a
-    library file by ``id``, never by key."""
+    """One library file. The library's own endpoints name it by ``id``;
+    ``file_key`` is what a message attaches it by — the composer sends a
+    library file as an ordinary ``FileRef``, and binding it to the session
+    checks the key is the caller's (``assert_files_owned_by`` reads this
+    table)."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    file_key: str
     filename: str
     mime_type: str | None
     size_bytes: int
