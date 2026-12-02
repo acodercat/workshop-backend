@@ -27,7 +27,9 @@ def _like_pattern(search: str) -> str:
     return f"%{escaped}%"
 
 
-def ilike_contains(column: InstrumentedAttribute[str | None], search: str) -> ColumnElement[bool]:
+def ilike_contains(
+    column: InstrumentedAttribute[str | None] | ColumnElement[str], search: str
+) -> ColumnElement[bool]:
     """Case-insensitive "column contains search", wildcards escaped.
 
     The whole clause rather than just the pattern, because the pattern
@@ -36,10 +38,8 @@ def ilike_contains(column: InstrumentedAttribute[str | None], search: str) -> Co
     Nothing at the call site makes that visible, so the two halves are
     not offered separately.
 
-    Typed against ``InstrumentedAttribute`` — the mapped-column form
-    every caller passes — rather than the ``ColumnElement`` it is at
-    runtime, because SQLAlchemy's stubs model the two separately and
-    the wider annotation would need a ``type: ignore`` at each call
-    site to no one's benefit.
+    Takes a mapped column, or a text expression over one — the contacts
+    search reads an array as text (``array_to_string``). SQLAlchemy's
+    stubs model the two separately, so both are named.
     """
     return column.ilike(_like_pattern(search), escape=_ESCAPE)
