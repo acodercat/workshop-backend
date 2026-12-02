@@ -824,7 +824,7 @@ class Settings(BaseSettings):
     # idempotency key ``welcome-{user_id}`` so two racing first sign-ins
     # for one account grant once.
     credit_welcome_grant_credits: int = Field(
-        default=1000,
+        default=100_000,
         description="Whole credits granted to every new user at first sign-in. Set to 0 to disable.",
     )
     # Invitations: registering through this app takes one of its own invite
