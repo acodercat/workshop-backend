@@ -20,7 +20,7 @@ from app.common.search import ilike_contains
 from app.errors import ContactDuplicateError, ContactNotFoundError
 from app.models.contact import Contact
 from app.schemas.contact import ContactCreate, ContactInput
-from app.services.contact.matching import normalize_phone
+from app.services.contact.matching import phone_query
 
 
 def live(user_id: int, *, search: str | None = None) -> Select[tuple[Contact]]:
@@ -30,8 +30,9 @@ def live(user_id: int, *, search: str | None = None) -> Select[tuple[Contact]]:
 
     A query rather than rows, so the endpoint can page it and count it with
     one definition of "the user's contacts". Phone numbers are stored as
-    digits, so they are searched by the digits in ``search``: ``9123 4567``
-    finds ``+85291234567``.
+    digits, so a search typed like a number is matched by its digits
+    (``9123 4567`` finds ``+85291234567``), and one that is not, never
+    against phones.
     """
     contacts = select(Contact).where(Contact.user_id == user_id, Contact.deleted_at.is_(None))
     if search:
@@ -41,7 +42,7 @@ def live(user_id: int, *, search: str | None = None) -> Select[tuple[Contact]]:
             ilike_contains(Contact.job_title, search),
             ilike_contains(_joined(Contact.emails), search),
         ]
-        if digits := normalize_phone(search).removeprefix("+"):
+        if digits := phone_query(search):
             fields.append(ilike_contains(_joined(Contact.phones), digits))
         contacts = contacts.where(or_(*fields))
     return contacts.order_by(Contact.name, Contact.id)

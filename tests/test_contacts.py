@@ -12,7 +12,7 @@ from app.errors import ContactDuplicateError, ContactNotFoundError
 from app.models.contact import Contact
 from app.schemas.contact import CONTACT_VALUES_MAX, ContactCreate, ContactInput
 from app.services.contact import contacts
-from app.services.contact.matching import distinct, normalize_phone
+from app.services.contact.matching import distinct, normalize_phone, phone_query
 
 
 def _sql(statement) -> str:
@@ -69,6 +69,22 @@ class TestMatching:
     def test_a_phone_number_is_its_digits(self, typed: str, stored: str) -> None:
         assert normalize_phone(typed) == stored
 
+    @pytest.mark.parametrize(
+        ("search", "digits"),
+        [
+            ("9123 4567", "91234567"),
+            ("+852-9123", "8529123"),
+            ("(010) 8888", "0108888"),
+            ("张伟2", None),
+            ("Room 1", None),
+            ("- -", None),
+        ],
+    )
+    def test_only_a_search_typed_like_a_number_looks_at_phones(
+        self, search: str, digits: str | None
+    ) -> None:
+        assert phone_query(search) == digits
+
     def test_repeats_are_dropped_in_order(self) -> None:
         assert distinct(["b", "a", "b"]) == ["b", "a"]
 
@@ -124,6 +140,10 @@ class TestLive:
         # The underscore is the user's, not a wildcard.
         assert "hk\\\\_ai" in sql
         # No digits, so no number to look for.
+        assert "array_to_string(contact.phones" not in sql
+
+    def test_text_with_digits_in_it_is_not_a_number(self) -> None:
+        sql = _sql(contacts.live(7, search="张伟2"))
         assert "array_to_string(contact.phones" not in sql
 
     def test_a_number_is_searched_by_its_digits(self) -> None:
