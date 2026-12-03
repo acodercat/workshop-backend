@@ -22,10 +22,11 @@ class FakeChannel:
 
 
 class FakeRedis:
-    """Strings and counters, without expiry."""
+    """Strings, counters and publishing, without expiry."""
 
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
+        self.published: list[tuple[str, str]] = []
 
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
@@ -44,3 +45,6 @@ class FakeRedis:
 
     async def expire(self, key: str, seconds: int) -> None:
         return None
+
+    async def publish(self, channel: str, payload: str) -> None:
+        self.published.append((channel, payload))

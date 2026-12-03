@@ -9,6 +9,8 @@ an adapter is plugged in.
 - :mod:`.platforms` — the adapters this deployment offers.
 - :mod:`.credentials` — an account's credential, sealed for its row.
 - :mod:`.accounts` — connecting, claiming and disconnecting accounts.
+- :mod:`.qr_logins` — connecting an account by QR code, while the user
+  scans.
 - :mod:`.inbox` — what an arriving message does.
 - :mod:`.briefing` — what the agent is told about a turn that came from a
   chat.

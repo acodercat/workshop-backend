@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from cryptography.fernet import Fernet
 
-from app.errors import ImAccountExistsError, ImAccountTakenError
+from app.errors import (
+    ImAccountExistsError,
+    ImAccountTakenError,
+    ImConnectMethodError,
+    ImCredentialInvalidError,
+)
 from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
@@ -178,3 +183,55 @@ class TestClaim:
 
     async def test_no_code_no_claim(self) -> None:
         assert not await accounts.redeem_claim_code(FakeRedis(), 5, "123456")
+
+
+class TestConnectWithSecrets:
+    async def test_a_platform_scanned_in_takes_no_secrets(self) -> None:
+        with pytest.raises(ImConnectMethodError):
+            await accounts.connect_with_secrets(
+                _db(), FakeRedis(), user_id=7, platform=Platform.WEIXIN, secrets_entered={}
+            )
+
+    async def test_secrets_that_cannot_be_a_credential_are_refused(self) -> None:
+        with pytest.raises(ImCredentialInvalidError):
+            await accounts.connect_with_secrets(
+                _db(), FakeRedis(), user_id=7, platform=Platform.WECOM, secrets_entered={}
+            )
+
+    async def test_an_account_without_an_owner_gets_a_claim_code(self) -> None:
+        redis = FakeRedis()
+
+        connection = await accounts.connect_with_secrets(
+            _db(None, None),
+            redis,
+            user_id=7,
+            platform=Platform.WECOM,
+            secrets_entered={"bot_id": "bot-1", "secret": "s"},
+        )
+
+        assert connection.account.owner_external_id is None
+        assert connection.claim_code is not None
+        assert redis.values[f"im:claim:{connection.account.id}"] == connection.claim_code
+
+
+async def test_an_account_whose_owner_is_known_needs_no_claim_code() -> None:
+    connection = await accounts.connect(
+        _db(None, None), FakeRedis(), user_id=7, platform=Platform.WEIXIN, connected=_connected()
+    )
+
+    assert connection.claim_code is None
+
+
+async def test_the_gateway_is_told_on_its_channel() -> None:
+    redis = FakeRedis()
+
+    await accounts.notify_accounts_changed(redis)
+
+    assert redis.published == [("im:accounts", "")]
+
+
+async def test_a_gateway_that_cannot_be_told_is_not_an_error() -> None:
+    # After the commit: the change stands, and the gateway reconciles soon.
+    redis = MagicMock(publish=AsyncMock(side_effect=ConnectionError("down")))
+
+    await accounts.notify_accounts_changed(redis)

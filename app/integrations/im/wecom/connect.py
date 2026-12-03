@@ -7,7 +7,7 @@ answers nobody until its owner claims it from inside the chat.
 
 from collections.abc import Mapping
 
-from app.integrations.im.protocol import Connected, CredentialMalformed
+from app.integrations.im.protocol import Connected, CredentialMalformed, SecretField
 
 BOT_ID = "bot_id"
 SECRET = "secret"
@@ -20,7 +20,7 @@ _MAX_LENGTH = 256
 class WecomConnect:
     """:class:`~app.integrations.im.protocol.SecretConnect` for WeCom."""
 
-    fields = (BOT_ID, SECRET)
+    fields = (SecretField(BOT_ID, masked=False), SecretField(SECRET, masked=True))
 
     def parse(self, values: Mapping[str, str]) -> Connected:
         bot_id = _pasted(values, BOT_ID)

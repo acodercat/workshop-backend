@@ -18,7 +18,7 @@ Two tokens are opaque to everyone but the adapter that issued them:
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 # An account's secrets, as the adapter that connected it wants them back.
 # The application encrypts and stores it and never reads a field.
@@ -171,6 +171,7 @@ class QrExpired:
     """The code can no longer be used; the user starts again."""
 
 
+@runtime_checkable
 class QrConnect(Protocol):
     """Connect by scanning a QR code with the platform's app."""
 
@@ -182,12 +183,22 @@ class QrConnect(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class SecretField:
+    """One value a user enters to connect an account. ``masked``: it is a
+    secret proper, and the page hides it as it is typed."""
+
+    name: str
+    masked: bool
+
+
+@runtime_checkable
 class SecretConnect(Protocol):
     """Connect with secrets the user copies from the platform's console."""
 
     @property
-    def fields(self) -> tuple[str, ...]:
-        """The names of the secrets, in the order the page asks for them."""
+    def fields(self) -> tuple[SecretField, ...]:
+        """What the user enters, in the order the page asks for it."""
         ...
 
     def parse(self, values: Mapping[str, str]) -> Connected:

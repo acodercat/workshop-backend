@@ -8,20 +8,34 @@ owner. The code lives in Redis for a few minutes and dies on use or after a
 handful of wrong guesses — six digits are only as strong as the number of
 tries allowed against them.
 
-Functions here flush; the caller commits.
+Functions here flush; the caller commits, then tells the gateway
+(:func:`notify_accounts_changed`) so the account's channel follows at once.
 """
 
 import hmac
+import logging
 import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 import redis.asyncio as aioredis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ImAccountExistsError, ImAccountNotFoundError, ImAccountTakenError
-from app.integrations.im.protocol import Connected, Platform
+from app.errors import (
+    ImAccountExistsError,
+    ImAccountNotFoundError,
+    ImAccountTakenError,
+    ImConnectMethodError,
+    ImCredentialInvalidError,
+)
+from app.integrations.im.protocol import Connected, CredentialMalformed, Platform, SecretConnect
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
 from app.services.im.credentials import seal
+from app.services.im.platforms import spec_for
+from app.services.redis import IM_ACCOUNTS_CHANNEL
+
+logger = logging.getLogger(__name__)
 
 CLAIM_CODE_TTL_SECONDS = 600
 _CLAIM_CODE_DIGITS = 6
@@ -47,6 +61,56 @@ async def get_account(db: AsyncSession, user_id: int, account_id: int) -> ImAcco
     if account is None:
         raise ImAccountNotFoundError("Chat account not found.")
     return account
+
+
+@dataclass(frozen=True)
+class ImConnection:
+    """An account just connected, and the code its owner claims it with
+    when connecting did not say who that is."""
+
+    account: ImAccount
+    claim_code: str | None
+
+
+async def connect(
+    db: AsyncSession,
+    redis: aioredis.Redis,
+    *,
+    user_id: int,
+    platform: Platform,
+    connected: Connected,
+) -> ImConnection:
+    """Record an account the user has just connected, with a claim code if
+    it has no owner yet. See :func:`connect_account` for what is refused."""
+    account = await connect_account(db, user_id=user_id, platform=platform, connected=connected)
+    if account.owner_external_id is not None:
+        return ImConnection(account, claim_code=None)
+    return ImConnection(account, claim_code=await issue_claim_code(redis, account.id))
+
+
+async def connect_with_secrets(
+    db: AsyncSession,
+    redis: aioredis.Redis,
+    *,
+    user_id: int,
+    platform: Platform,
+    secrets_entered: Mapping[str, str],
+) -> ImConnection:
+    """Connect an account from the secrets the user copied from the
+    platform's console.
+
+    Raises:
+        ImConnectMethodError: the platform is connected by QR code.
+        ImCredentialInvalidError: the secrets cannot be a credential.
+    """
+    connector = spec_for(platform).connect
+    if not isinstance(connector, SecretConnect):
+        raise ImConnectMethodError("This platform is connected by QR code.")
+    try:
+        connected = connector.parse(secrets_entered)
+    except CredentialMalformed as malformed:
+        raise ImCredentialInvalidError(f"Not a valid {malformed}.") from None
+    return await connect(db, redis, user_id=user_id, platform=platform, connected=connected)
 
 
 async def connect_account(
@@ -111,6 +175,15 @@ async def disconnect_account(db: AsyncSession, redis: aioredis.Redis, account: I
     await redis.delete(_claim_key(account.id), _claim_attempts_key(account.id))
     await db.delete(account)
     await db.flush()
+
+
+async def notify_accounts_changed(redis: aioredis.Redis) -> None:
+    """Tell the gateway an account was connected or disconnected. After the
+    commit; never raises — its periodic reconciliation catches up."""
+    try:
+        await redis.publish(IM_ACCOUNTS_CHANNEL, "")
+    except Exception:
+        logger.warning("im accounts: gateway not notified — it reconciles soon", exc_info=True)
 
 
 async def require_reauthorization(db: AsyncSession, account_id: int, fault: ImChannelFault) -> None:

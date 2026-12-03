@@ -20,6 +20,7 @@ from app.api.public import (
     check_in,
     credits,
     feedback,
+    im,
     library,
     mcp_server,
     meeting,
@@ -39,6 +40,7 @@ public_router.include_router(auth.router)
 public_router.include_router(check_in.router)
 public_router.include_router(credits.router)
 public_router.include_router(feedback.router)
+public_router.include_router(im.router)
 public_router.include_router(library.router)
 public_router.include_router(mcp_server.router)
 public_router.include_router(meeting.router)

@@ -170,7 +170,9 @@ class TestCredential:
             WecomConnect().parse(values)
 
     def test_the_spec_asks_for_both_secrets(self) -> None:
-        assert SPEC.connect.fields == ("bot_id", "secret")
+        assert [field.name for field in SPEC.connect.fields] == ["bot_id", "secret"]
+        # The secret is hidden as it is typed; the bot's id is not.
+        assert [field.masked for field in SPEC.connect.fields] == [False, True]
 
 
 class _Wecom:
