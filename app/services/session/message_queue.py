@@ -2,11 +2,11 @@
 
 A message sent while a turn runs waits as a ``queued_message`` row (see
 :mod:`app.models.queued_message`). This module holds the rules about the
-queue that are more than a query: which rows are still waiting, what
-sending one on means, what steering the running turn with one means, and
-when a finished turn is waiting on the user rather than on the queue.
-Adding, reordering and deleting are plain row edits and live with the
-endpoints.
+queue that are more than a query: which rows are still waiting, when a
+message may join them, what sending one on means, what steering the running
+turn with one means, and when a finished turn is waiting on the user rather
+than on the queue. Reordering and deleting are plain row edits and live
+with the endpoints.
 
 Not to be confused with :func:`~app.services.session.enqueue.queue_user_message`,
 which hands a message to the *worker's* queue as a turn. A queued message
@@ -21,11 +21,11 @@ import redis.asyncio as aioredis
 from sqlalchemy import ColumnElement, and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import SessionIdleError
+from app.errors import QueuedMessageLimitError, SessionIdleError
 from app.models.queued_message import QueuedMessage
 from app.models.session import Session, SessionStatus
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn, SessionTurnStatus
-from app.schemas.session import FileRef
+from app.schemas.session import QUEUED_MESSAGES_MAX, FileRef
 from app.services.session.enqueue import (
     bind_session_files,
     filter_invokable_skills,
@@ -92,6 +92,47 @@ def queue_is_moving(session: Session, queue: list[QueuedMessage]) -> bool:
         and bool(queue)
         and all(queued.held_at is None for queued in queue)
     )
+
+
+async def enqueue_queued_message(
+    db: AsyncSession,
+    session: Session,
+    *,
+    content: str,
+    files: list[FileRef],
+    skills: list[str],
+    timezone: str | None,
+) -> QueuedMessage:
+    """Queue a message behind the session's running turn, or behind the
+    queued messages about to go out once it has completed. Flushed, not
+    committed.
+
+    ``session`` must be held under its row lock — the one the worker's
+    terminal write and the dispatcher also take — so the state read here
+    is the state the message joins. A session with nothing to wait on is
+    refused rather than left with a message queued behind nothing.
+
+    Raises:
+        SessionIdleError: no turn is running and no queue is moving; the
+            message is an ordinary one to send.
+        QueuedMessageLimitError: the queue is full.
+    """
+    queue = await list_queued_messages(db, session.id)
+    if session.status != SessionStatus.RUNNING and not queue_is_moving(session, queue):
+        raise SessionIdleError("Nothing in this session to wait for.")
+    if len(queue) >= QUEUED_MESSAGES_MAX:
+        raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
+    queued = QueuedMessage(
+        session_id=session.id,
+        position=queue[-1].position + 1 if queue else 0,
+        content=content,
+        files=[file_ref.model_dump() for file_ref in files],
+        skills=skills,
+        timezone=timezone,
+    )
+    db.add(queued)
+    await db.flush()
+    return queued
 
 
 async def dispatch_queued_message(

@@ -11,11 +11,11 @@ multi-node deploys run this on every host and rely on Postgres
 advisory locks (``app.workers.settle_sweeper._LOCK_KEY``) to ensure
 exactly one host actually polls per tick.
 
-This process owns up to **six** concurrent background tasks. Two are
+This process owns up to **seven** concurrent background tasks. Two are
 the push and pull halves of the same settle responsibility; the third
 fires scheduled tasks; the fourth sends queued messages on; the fifth
 (flag-gated) enforces mid-turn spend; the sixth hands finished meeting
-recordings to Meeting:
+recordings to Meeting; the seventh (flag-gated) connects chat accounts:
 
 - :mod:`app.workers.settle_sweeper` — periodic 60s poll, the
   correctness backstop. Catches missed pub/sub messages, expired
@@ -39,6 +39,10 @@ recordings to Meeting:
 - :mod:`app.workers.meeting_archiver` — uploads closed meeting recordings
   to Meeting and files them as meetings. Rows are claimed with ``SKIP
   LOCKED`` and a lease, so every host can run it.
+- :mod:`app.workers.im_gateway` — only when ``im_gateway_enabled``: holds
+  each connected chat account's channel open, turns arriving messages into
+  turns and sends finished turns back. A Redis lease per account, so every
+  host of the one deployment that enables it can run it.
 
 All are wrapped in :class:`asyncio.TaskGroup` so a fatal exception in
 either tears the process down (systemd / scripts/deploy.sh restart
@@ -60,6 +64,7 @@ import redis.asyncio as aioredis
 from app.logging_config import setup_logging
 from app.workers import (
     budget_enforcer,
+    im_gateway,
     meeting_archiver,
     message_queue_dispatcher,
     schedule_dispatcher,
@@ -107,6 +112,13 @@ async def _run() -> None:
                 tg.create_task(budget_enforcer.run_forever(redis))
             else:
                 logger.info("budget enforcer: disabled")
+            # Off unless this deployment is the one that serves users — see
+            # the setting.
+            if settings.im_gateway_enabled:
+                logger.info("im gateway: ENABLED")
+                tg.create_task(im_gateway.run_forever(redis))
+            else:
+                logger.info("im gateway: disabled")
     finally:
         await redis.aclose()
 
@@ -115,8 +127,9 @@ def main() -> None:
     setup_logging(log_dir="logs", level="INFO")
     logger.info(
         "background process starting (settle sweeper + subscriber"
-        " + schedule dispatcher + message queue dispatcher + meeting archiver%s)",
+        " + schedule dispatcher + message queue dispatcher + meeting archiver%s%s)",
         " + budget enforcer" if settings.budget_enforcer_enabled else "",
+        " + im gateway" if settings.im_gateway_enabled else "",
     )
     try:
         asyncio.run(_run())

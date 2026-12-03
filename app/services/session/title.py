@@ -1,10 +1,12 @@
-"""LLM-backed session-title generation.
+"""Session titles: the LLM's summary of a first message, and the plain
+first line where a model call is not worth making.
 
-A single stateless helper: take a user message, return a short title,
-in the message's own language, describing what the conversation is
-about. The backend calls it from the ``POST /sessions/titles`` endpoint;
-there's no DB persistence or session awareness here — the caller decides
-whether to save it.
+:func:`generate_title` takes a user message and returns a short title, in
+the message's own language, describing what the conversation is about. The
+backend calls it from the ``POST /sessions/titles`` endpoint; there's no DB
+persistence or session awareness here — the caller decides whether to save
+it. :func:`title_from_first_line` names a session a background task opens,
+from the text that started it.
 
 One shared ``AsyncOpenAI`` client is created per process at import
 time; it reads settings from ``config.settings`` (``llm_base_url``,
@@ -103,3 +105,40 @@ def title_from_output(text: str) -> str:
     if emphasised and emphasised["marker"] not in emphasised["inner"]:
         line = emphasised["inner"]
     return line.strip(_QUOTES)[:_TITLE_MAX_CHARS].rstrip()
+
+
+# How much of a first line names a session. Sized to the sidebar's own
+# truncation rather than to ``session.title``'s 255-char column: a longer
+# title is stored and then cut on screen anyway.
+FIRST_LINE_TITLE_CHARS = 40
+
+
+def title_from_first_line(text: str) -> str:
+    """The first line of ``text`` as a session title, or ``""`` when it has
+    nothing printable.
+
+    For a session no one is watching being created — a scheduled run, a
+    message from a chat app. Deliberately not :func:`generate_title`: that
+    is a paid call per session, to name something whose text the user wrote
+    themselves and will recognise.
+
+    A long line is cut at the limit, and aligned back to a word boundary
+    **only when one falls in the second half** of what is kept. That
+    condition is the rule, not a rounding: honouring any space at all would
+    let a line whose first space sits at character three produce a
+    three-character title, and CJK text — which has no word spaces — would
+    lose most of its title to whatever space happened to appear. Where no
+    late space exists the cut lands mid-word, which is a legible cost for a
+    title that still carries the full forty characters.
+    """
+    lines = printable(text).strip().splitlines()
+    first_line = lines[0].strip() if lines else ""
+    if len(first_line) <= FIRST_LINE_TITLE_CHARS:
+        return first_line
+    cut = first_line[:FIRST_LINE_TITLE_CHARS]
+    # Only a space in the second half counts — see the docstring for why an
+    # early one is worse than a mid-word cut.
+    spaced = cut.rsplit(" ", 1)[0]
+    if len(spaced) >= FIRST_LINE_TITLE_CHARS // 2:
+        cut = spaced
+    return cut.rstrip() + "…"

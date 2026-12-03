@@ -42,7 +42,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
-from app.common.text import printable
 from app.database import AsyncSessionLocal
 from app.errors import (
     ConcurrentTaskLimitError,
@@ -61,6 +60,7 @@ from app.services.schedule import (
     render_run_reminder,
 )
 from app.services.session import build_session, queue_user_message
+from app.services.session.title import title_from_first_line
 
 logger = logging.getLogger(__name__)
 
@@ -102,11 +102,6 @@ _TICK_SECONDS = 30
 # enqueues. Three is enough to ride out a transient fault and few enough
 # that a genuinely dead schedule stops within a few days.
 _FAILURES_BEFORE_PAUSE = 3
-
-# How much of the prompt names the session an occurrence creates. Sized to
-# the sidebar's own truncation rather than to ``session.title``'s 255-char
-# column: a longer title is stored and then cut on screen anyway.
-_SESSION_TITLE_CHARS = 40
 
 # Only reachable from a prompt with nothing printable in it, which the schema
 # rejects — a belt for rows stored before it did, and to keep the return
@@ -370,36 +365,10 @@ def _session_title(prompt: str) -> str:
 
     A schedule has no title of its own — its prompt is what identifies it —
     but the session lands in the user's sidebar beside typed ones, and an
-    untitled row there is a row they cannot pick out.
-
-    The first line, trimmed. Deliberately not the LLM summariser a typed
-    session gets (``services/session/title.generate_title``): that is an
-    extra paid call per occurrence, on a schedule that may fire daily for
-    months, to name something whose text the user wrote themselves and will
-    recognise.
-
-    A long prompt is cut at the limit, and aligned back to a word boundary
-    **only when one falls in the second half** of what is kept. That
-    condition is the rule, not a rounding: honouring any space at all would
-    let a prompt whose first space sits at character three produce a
-    three-character title, and CJK text — which has no word spaces — would
-    lose most of its title to whatever space happened to appear. Where no
-    late space exists the cut lands mid-word, which is a legible cost for a
-    title that still carries the full forty characters.
+    untitled row there is a row they cannot pick out. So the prompt's first
+    line names it (:func:`~app.services.session.title.title_from_first_line`).
     """
-    lines = printable(prompt).strip().splitlines()
-    first_line = lines[0].strip() if lines else ""
-    if not first_line:
-        return _UNTITLED_SESSION
-    if len(first_line) <= _SESSION_TITLE_CHARS:
-        return first_line
-    cut = first_line[:_SESSION_TITLE_CHARS]
-    # Only a space in the second half counts — see the docstring for why an
-    # early one is worse than a mid-word cut.
-    spaced = cut.rsplit(" ", 1)[0]
-    if len(spaced) >= _SESSION_TITLE_CHARS // 2:
-        cut = spaced
-    return cut.rstrip() + "…"
+    return title_from_first_line(prompt) or _UNTITLED_SESSION
 
 
 def _zone_is_resolvable(timezone: str) -> bool:

@@ -76,6 +76,13 @@ CANCEL_CHANNEL_PREFIX = "cancel"
 # to a disconnect.
 SETTLE_NOTIFY_CHANNEL = "settle:notify"
 
+# Published by the API when a user connects or disconnects a chat account,
+# so the IM gateway opens or closes its channel at once rather than at its
+# next reconciliation. The payload is ignored — the gateway re-reads the
+# accounts. Fire-and-forget like the channels above, and backstopped by the
+# gateway's own periodic reconciliation.
+IM_ACCOUNTS_CHANNEL = "im:accounts"
+
 # Per-``state`` pending OAuth-authorization state for MCP Connectors. Holds the
 # PKCE code_verifier + connector_id + user_id for the redirect round-trip; the
 # opaque random ``state`` is the key. One-shot: deleted on callback consume.

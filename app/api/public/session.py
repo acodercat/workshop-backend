@@ -48,9 +48,7 @@ from app.errors import (
     GenerationInProgressError,
     MessageNotFoundError,
     NotAssistantMessageError,
-    QueuedMessageLimitError,
     QueuedMessageNotFoundError,
-    SessionIdleError,
     SessionNotFoundError,
 )
 from app.models.mcp_server import MCPServer
@@ -74,7 +72,6 @@ from app.schemas.file import (
 )
 from app.schemas.message_feedback import FeedbackResponse, FeedbackUpsert
 from app.schemas.session import (
-    QUEUED_MESSAGES_MAX,
     CancelAcceptedResponse,
     MessageCreate,
     MessagePageResponse,
@@ -114,9 +111,9 @@ from app.services.session import (
 from app.services.session.files import assert_file_belongs_to_session, assert_upload_quota
 from app.services.session.message_queue import (
     dispatch_queued_message,
+    enqueue_queued_message,
     hold_queue,
     list_queued_messages,
-    queue_is_moving,
     steer_open_turn,
     waiting,
 )
@@ -940,21 +937,14 @@ async def create_queued_message(
     behind nothing.
     """
     session = await _get_or_404(db, session_id, current_user.id, for_update=True)
-    queue = await list_queued_messages(db, session_id)
-    if session.status != SessionStatus.RUNNING and not queue_is_moving(session, queue):
-        raise SessionIdleError("Nothing in this session to wait for.")
-    if len(queue) >= QUEUED_MESSAGES_MAX:
-        raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
-    queued = QueuedMessage(
-        session_id=session_id,
-        position=queue[-1].position + 1 if queue else 0,
+    queued = await enqueue_queued_message(
+        db,
+        session,
         content=body.content,
-        files=[file_ref.model_dump() for file_ref in body.files],
+        files=body.files,
         skills=body.skills,
         timezone=body.timezone,
     )
-    db.add(queued)
-    await db.flush()
     # ``steer`` is derived, so the database answers it — before the commit,
     # while the row is still this transaction's alone.
     await db.refresh(queued, ["steer"])

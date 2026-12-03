@@ -1,0 +1,46 @@
+"""Stand-ins for the IM tests: a channel that records what it was asked to
+send, and the sliver of Redis the claim codes use."""
+
+from app.integrations.im.protocol import ChannelError, InboundSink, OutboundMessage, Recipient
+
+
+class FakeChannel:
+    """A :class:`~app.integrations.im.protocol.ChatChannel` that sends
+    nowhere. ``failing_with`` makes every send raise it."""
+
+    def __init__(self, failing_with: ChannelError | None = None) -> None:
+        self.sent: list[tuple[Recipient, OutboundMessage]] = []
+        self.failing_with = failing_with
+
+    async def run(self, sink: InboundSink) -> None:
+        raise NotImplementedError
+
+    async def send(self, to: Recipient, message: OutboundMessage) -> None:
+        if self.failing_with is not None:
+            raise self.failing_with
+        self.sent.append((to, message))
+
+
+class FakeRedis:
+    """Strings and counters, without expiry."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    async def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> None:
+        self.values[key] = value
+
+    async def delete(self, *keys: str) -> None:
+        for key in keys:
+            self.values.pop(key, None)
+
+    async def incr(self, key: str) -> int:
+        count = int(self.values.get(key, "0")) + 1
+        self.values[key] = str(count)
+        return count
+
+    async def expire(self, key: str, seconds: int) -> None:
+        return None

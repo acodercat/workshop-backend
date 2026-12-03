@@ -1,0 +1,180 @@
+"""Connecting and claiming chat accounts, and the credential's seal."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.errors import ImAccountExistsError, ImAccountTakenError
+from app.integrations.im.protocol import Connected, Platform
+from app.models.im_account import ImAccountStatus, ImChannelFault
+from app.services.im import accounts, credentials
+from tests.im_fakes import FakeRedis
+
+
+@pytest.fixture(autouse=True)
+def _key(monkeypatch) -> None:
+    monkeypatch.setattr(
+        credentials.settings, "im_credential_encryption_key", Fernet.generate_key().decode()
+    )
+    credentials._cipher.cache_clear()
+    yield
+    credentials._cipher.cache_clear()
+
+
+class TestCredential:
+    def test_opens_to_what_was_sealed(self) -> None:
+        sealed = credentials.seal({"bot_id": "b", "secret": "s"})
+
+        assert "secret" not in sealed
+        assert credentials.unseal(sealed) == {"bot_id": "b", "secret": "s"}
+
+    def test_a_damaged_value_does_not_open(self) -> None:
+        with pytest.raises(credentials.CredentialUnreadable):
+            credentials.unseal("not-a-token")
+
+    def test_a_value_sealed_under_another_key_does_not_open(self, monkeypatch) -> None:
+        sealed = credentials.seal({"token": "t"})
+        monkeypatch.setattr(
+            credentials.settings, "im_credential_encryption_key", Fernet.generate_key().decode()
+        )
+        credentials._cipher.cache_clear()
+
+        with pytest.raises(credentials.CredentialUnreadable):
+            credentials.unseal(sealed)
+
+    def test_an_unset_key_is_the_deployments_fault_not_the_rows(self, monkeypatch) -> None:
+        monkeypatch.setattr(credentials.settings, "im_credential_encryption_key", "")
+        credentials._cipher.cache_clear()
+
+        with pytest.raises(RuntimeError):
+            credentials.seal({"token": "t"})
+
+
+def _db(*answers) -> MagicMock:
+    """Answers each read in turn: the account's holder, then the user's
+    account on the platform."""
+    results = [SimpleNamespace(scalar_one_or_none=lambda row=row: row) for row in answers]
+    return MagicMock(execute=AsyncMock(side_effect=results), add=MagicMock(), flush=AsyncMock())
+
+
+def _connected(account_id: str = "bot-1", owner_id: str | None = "owner-1") -> Connected:
+    return Connected(credential={"token": "new"}, account_id=account_id, owner_id=owner_id)
+
+
+def _row(**overrides) -> SimpleNamespace:
+    row = {
+        "user_id": 7,
+        "external_account_id": "bot-1",
+        "owner_external_id": "claimed",
+        "encrypted_credential": "old",
+        "receive_cursor": "cursor",
+        "status": ImAccountStatus.REAUTH_REQUIRED,
+        "channel_fault": ImChannelFault.AUTH_EXPIRED,
+    }
+    return SimpleNamespace(**(row | overrides))
+
+
+class TestConnect:
+    async def _connect(self, db, connected=None):
+        return await accounts.connect_account(
+            db, user_id=7, platform=Platform.WECOM, connected=connected or _connected()
+        )
+
+    async def test_a_first_connection_adds_the_account_with_its_owner(self) -> None:
+        db = _db(None, None)
+
+        account = await self._connect(db)
+
+        db.add.assert_called_once_with(account)
+        assert account.external_account_id == "bot-1"
+        assert account.owner_external_id == "owner-1"
+        assert credentials.unseal(account.encrypted_credential) == {"token": "new"}
+
+    async def test_an_account_whose_owner_is_unknown_waits_to_be_claimed(self) -> None:
+        account = await self._connect(_db(None, None), _connected(owner_id=None))
+
+        assert account.owner_external_id is None
+
+    async def test_connecting_the_same_account_again_brings_it_back(self) -> None:
+        mine = _row()
+        db = _db(mine)
+
+        assert await self._connect(db, _connected(owner_id=None)) is mine
+
+        db.add.assert_not_called()
+        assert credentials.unseal(mine.encrypted_credential) == {"token": "new"}
+        assert mine.status is ImAccountStatus.ACTIVE
+        assert mine.channel_fault is None
+        # The old credential's position in the feed means nothing to the new one.
+        assert mine.receive_cursor is None
+        # Connecting did not say who owns it, so the claim stands.
+        assert mine.owner_external_id == "claimed"
+
+    async def test_an_account_connected_to_someone_else_is_refused(self) -> None:
+        # An account answers one person: it is not shared.
+        with pytest.raises(ImAccountTakenError):
+            await self._connect(_db(_row(user_id=8)))
+
+    async def test_a_second_account_on_the_platform_is_refused(self) -> None:
+        with pytest.raises(ImAccountExistsError):
+            await self._connect(_db(None, _row(external_account_id="bot-other")))
+
+
+def _another(code: str) -> str:
+    """A code-shaped guess that is not ``code``."""
+    return "000000" if code != "000000" else "111111"
+
+
+class TestClaim:
+    async def test_the_code_is_six_digits_and_redeems_once(self) -> None:
+        redis = FakeRedis()
+
+        code = await accounts.issue_claim_code(redis, 5)
+
+        assert len(code) == 6 and code.isdigit()
+        assert await accounts.redeem_claim_code(redis, 5, f" {code} ")
+        assert not await accounts.redeem_claim_code(redis, 5, code)
+
+    async def test_a_wrong_guess_is_not_the_code(self) -> None:
+        redis = FakeRedis()
+        code = await accounts.issue_claim_code(redis, 5)
+
+        assert not await accounts.redeem_claim_code(redis, 5, "帮我写周报")
+        assert await accounts.redeem_claim_code(redis, 5, code)
+
+    async def test_too_many_wrong_guesses_spend_the_code(self) -> None:
+        # Six digits are only as strong as the tries allowed against them.
+        redis = FakeRedis()
+        code = await accounts.issue_claim_code(redis, 5)
+
+        for _ in range(5):
+            assert not await accounts.redeem_claim_code(redis, 5, _another(code))
+
+        assert not await accounts.redeem_claim_code(redis, 5, code)
+
+    async def test_a_new_code_starts_its_own_count_of_misses(self) -> None:
+        redis = FakeRedis()
+        old = await accounts.issue_claim_code(redis, 5)
+        for _ in range(4):
+            await accounts.redeem_claim_code(redis, 5, _another(old))
+
+        code = await accounts.issue_claim_code(redis, 5)
+        for _ in range(4):
+            await accounts.redeem_claim_code(redis, 5, _another(code))
+
+        assert await accounts.redeem_claim_code(redis, 5, code)
+
+    async def test_a_message_that_is_not_a_code_is_no_guess(self) -> None:
+        # A greeting sent before the code must not use up its tries.
+        redis = FakeRedis()
+        code = await accounts.issue_claim_code(redis, 5)
+
+        for _ in range(10):
+            assert not await accounts.redeem_claim_code(redis, 5, "你好，在吗")
+
+        assert await accounts.redeem_claim_code(redis, 5, code)
+
+    async def test_no_code_no_claim(self) -> None:
+        assert not await accounts.redeem_claim_code(FakeRedis(), 5, "123456")

@@ -15,6 +15,9 @@ for module_info in pkgutil.iter_modules(__path__):
 from app.models.check_in import CheckIn  # re-exports for convenience
 from app.models.connector_category import ConnectorCategory
 from app.models.identity_session import IdentitySession
+from app.models.im_account import ImAccount, ImAccountStatus
+from app.models.im_conversation import ImConversation
+from app.models.im_inbound import ImInbound
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.library_file import LibraryFile, LibraryFileOrigin
@@ -54,6 +57,10 @@ __all__ = [
     "ConnectorCategory",
     "FeedbackStatus",
     "IdentitySession",
+    "ImAccount",
+    "ImAccountStatus",
+    "ImConversation",
+    "ImInbound",
     "InviteCode",
     "InviteCodeOrigin",
     "InviteRedemption",

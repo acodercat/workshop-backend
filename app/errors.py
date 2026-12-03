@@ -660,6 +660,66 @@ class LibraryFileNameConflictError(AppError):
     error_type = "library_file_name_conflict"
 
 
+# ── IM accounts ─────────────────────────────────────────────────────────────
+
+
+class ImAccountNotFoundError(AppError):
+    """No connected chat account with that id among the caller's. One
+    answer for someone else's and one that never existed, so ids are not
+    leaked."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "im_account_not_found"
+
+
+class ImAccountExistsError(AppError):
+    """The caller already has an account connected on this platform. They
+    disconnect it before connecting another."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "im_account_exists"
+
+
+class ImAccountTakenError(AppError):
+    """The chat account is connected to a different user here. An account
+    answers one person, so the second connection is refused rather than
+    shared."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "im_account_taken"
+
+
+class ImQrLoginExpiredError(AppError):
+    """The QR code was not confirmed in time, or names no attempt of the
+    caller's. They start again."""
+
+    status_code = status.HTTP_410_GONE
+    error_type = "im_qr_login_expired"
+
+
+class ImCredentialInvalidError(AppError):
+    """What the user entered cannot be a credential for this platform."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "im_credential_invalid"
+
+
+class ImConnectMethodError(AppError):
+    """The platform is not connected this way — a QR code was asked of one
+    that takes secrets, or secrets were sent to one that is scanned."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "im_connect_method"
+
+
+class ImPlatformUnavailableError(AppError):
+    """The chat platform could not be reached to connect an account. Not
+    the user's doing; trying again later may work."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "im_platform_unavailable"
+
+
 # ── Skills ──────────────────────────────────────────────────────────────────
 
 

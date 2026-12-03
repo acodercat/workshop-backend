@@ -57,7 +57,7 @@ class Settings(BaseSettings):
         description="Fernet key for encrypting MCP Connector credentials at rest",
     )
 
-    @field_validator("mcp_credential_encryption_key")
+    @field_validator("mcp_credential_encryption_key", "im_credential_encryption_key")
     @classmethod
     def _a_fernet_key_when_set(cls, key: str) -> str:
         if key:
@@ -255,6 +255,24 @@ class Settings(BaseSettings):
     # in — so there is no empty default to boot on.
     identity_credential_encryption_key: str = Field(
         description="Fernet key for encrypting identity-provider credentials at rest",
+    )
+    # IM: chat accounts users connect to reach their agent from (see
+    # ``app/services/im``). The gateway holds every connected account's
+    # channel open, and a platform allows one connection per account — so
+    # of the processes that share a database, exactly one deployment may
+    # run it. Off by default: a developer's machine pointed at a shared
+    # database must not take the accounts' connections away from the
+    # server that serves them.
+    im_gateway_enabled: bool = Field(
+        default=False,
+        description="Run the IM gateway in the background process.",
+    )
+    # Fernet key for the platform credential each ``im_account`` row holds.
+    # Its own key, like the identity one. Empty default so a deploy without
+    # the feature still boots; connecting an account fails loudly if unset.
+    im_credential_encryption_key: str = Field(
+        default="",
+        description="Fernet key for encrypting IM account credentials at rest",
     )
     # How stale the provider's word about a live session may get. Every
     # ``interval`` a request re-asks Meeting whether the session still

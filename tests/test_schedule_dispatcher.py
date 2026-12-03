@@ -29,6 +29,7 @@ from app.models.schedule import (
 )
 from app.models.session import AgentType, Tier
 from app.services.schedule import catch_up_grace, render_run_reminder
+from app.services.session.title import FIRST_LINE_TITLE_CHARS
 from app.workers import schedule_dispatcher
 
 
@@ -796,7 +797,7 @@ class TestSessionTitle:
         prompt = "summarise the industry news and funding rounds for today please"
         title = schedule_dispatcher._session_title(prompt)
         assert title.endswith("…")
-        assert len(title) <= schedule_dispatcher._SESSION_TITLE_CHARS + 1
+        assert len(title) <= FIRST_LINE_TITLE_CHARS + 1
         # Cut between words, so the title reads as a phrase.
         assert not title[:-1].endswith(" ")
         assert prompt.startswith(title[:-1])
@@ -808,7 +809,7 @@ class TestSessionTitle:
         # the whole forty.
         prompt = "a" * 19 + " " + "b" * 40
         title = schedule_dispatcher._session_title(prompt)
-        assert len(title) == schedule_dispatcher._SESSION_TITLE_CHARS + 1
+        assert len(title) == FIRST_LINE_TITLE_CHARS + 1
         assert title.endswith("…")
 
     def test_a_late_space_is_honoured(self):
@@ -821,8 +822,8 @@ class TestSessionTitle:
         # English. The rule is "only a space near the end counts".
         prompt = "每天早上九点总结行业新闻并且给出三条最重要的结论然后发送给我谢谢另外附上数据来源和链接便于核对"
         title = schedule_dispatcher._session_title(prompt)
-        assert len(title) == schedule_dispatcher._SESSION_TITLE_CHARS + 1
-        assert title[:-1] == prompt[: schedule_dispatcher._SESSION_TITLE_CHARS]
+        assert len(title) == FIRST_LINE_TITLE_CHARS + 1
+        assert title[:-1] == prompt[:FIRST_LINE_TITLE_CHARS]
 
     def test_a_null_byte_would_have_failed_the_insert(self):
         # ``session.title`` is a ``text`` column and Postgres refuses U+0000
