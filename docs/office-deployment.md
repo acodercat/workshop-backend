@@ -8,7 +8,7 @@
 | 组件 | 位置 | 分支 | 端口 / 进程 | 日志 |
 |---|---|---|---|---|
 | 后端（服务器） | `159.138.155.17:/root/ai-computer/office-backend`（`ssh 159.138.155.17`，root） | `office` | uvicorn `app.public_main:app` `0.0.0.0:8015`，2 个 worker；后台进程 `python -m app.workers.run` | `logs/uvicorn.log`、`logs/background.log`、`logs/app.log`、`logs/error.log` |
-| 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | 见「当前状态」 | `next start`，`127.0.0.1:3315` | `frontend.log` |
+| 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | `office` | `next start`，`127.0.0.1:3315` | `frontend.log` |
 | nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M` | — |
 | Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
 | 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
@@ -75,7 +75,7 @@ tail -n 50 logs/uvicorn.log logs/background.log
 ssh 159.138.155.17
 cd /root/ai-computer/office-frontend
 git fetch
-git checkout <分支>          # 见「当前状态」：切换分支是产品决定，先问用户
+git checkout office          # 前端只认 office 分支，别的分支都不再维护
 git pull --ff-only
 npm ci                       # package-lock.json 变了才需要；npm ci 会顺带跑 postinstall
 npm run build
@@ -108,6 +108,6 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 ## 当前状态（2026-12-03）
 
 - 共享库 `hkgai_office` 在 `3b3482677d9b`（archiver 索引已经由本地新代码迁移过）。
-- 服务器后端：`office@49ce5a8`（2026-12-01），落后本地，而且本地的这些提交**还没推送**。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一个索引），但下次部署之前，要先把后端推上去。
-- 服务器前端：`office-andy-skin@fb04413`（2026-12-01）。本地和同事现在都在 `office` 分支上开发。服务器要不要切到 `office`，等用户决定。
+- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一个索引），部署新代码即可。
+- 服务器前端：还在 `office-andy-skin@fb04413`（2026-12-01）。前端已定以 `office` 分支为准（2026-12-03），下次部署前端时切过去；`office-andy-skin` 等其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
