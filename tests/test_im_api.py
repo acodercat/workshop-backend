@@ -13,7 +13,7 @@ import pytest
 from app.api.public import im as endpoint
 from app.integrations.im.protocol import Platform, QrExpired, QrPending
 from app.models.im_account import ImAccountStatus, ImChannelFault
-from app.schemas.im import ImQrLoginCreate, ImSecretConnectCreate
+from app.schemas.im import ImQrLoginCreate
 from app.services.im.accounts import ImConnection
 
 USER = SimpleNamespace(id=7)
@@ -55,14 +55,8 @@ async def test_lists_every_platform_with_the_callers_account(monkeypatch) -> Non
 
     weixin, wecom = listed
     assert weixin.platform is Platform.WEIXIN
-    assert weixin.connect_method == "qr"
-    assert weixin.secret_fields == []
     assert weixin.account is None
-    assert wecom.connect_method == "secret"
-    assert [(field.name, field.masked) for field in wecom.secret_fields] == [
-        ("bot_id", False),
-        ("secret", True),
-    ]
+    assert wecom.platform is Platform.WECOM
     assert wecom.account.claimed
     assert wecom.account.channel_fault is ImChannelFault.UNAVAILABLE
 
@@ -128,32 +122,19 @@ class TestQrLoginStatus:
 
         assert answer.status == "connected"
         assert answer.connection.account.claimed
+        assert answer.connection.claim is None
         assert events == ["commit", "notify"]
 
+    async def test_an_account_without_an_owner_comes_with_its_claim_code(
+        self, monkeypatch, order
+    ) -> None:
+        db, _events = order
 
-async def test_connecting_with_secrets_commits_then_tells_the_gateway(monkeypatch, order) -> None:
-    db, events = order
-    connect = AsyncMock(return_value=ImConnection(_account(), claim_code="123456"))
-    monkeypatch.setattr(endpoint.accounts, "connect_with_secrets", connect)
+        answer = await self._read(monkeypatch, ImConnection(_account(), claim_code="123456"), db)
 
-    answer = await endpoint.connect_im_account.__wrapped__(
-        request=None,
-        body=ImSecretConnectCreate(platform=Platform.WECOM, secrets={"bot_id": "b", "secret": "s"}),
-        db=db,
-        redis="redis",
-        current_user=USER,
-    )
-
-    # Its owner is unknown: the page shows the code to send it.
-    assert answer.claim.claim_code == "123456"
-    assert answer.claim.expires_in == endpoint.accounts.CLAIM_CODE_TTL_SECONDS
-    assert not answer.account.claimed
-    assert connect.await_args.kwargs == {
-        "user_id": 7,
-        "platform": Platform.WECOM,
-        "secrets_entered": {"bot_id": "b", "secret": "s"},
-    }
-    assert events == ["commit", "notify"]
+        assert not answer.connection.account.claimed
+        assert answer.connection.claim.claim_code == "123456"
+        assert answer.connection.claim.expires_in == endpoint.accounts.CLAIM_CODE_TTL_SECONDS
 
 
 async def test_a_claim_code_is_issued_for_the_callers_own_account(monkeypatch) -> None:

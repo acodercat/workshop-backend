@@ -1,11 +1,10 @@
 """The caller's chat accounts: connecting the ones they reach their agent
 from.
 
-A platform is connected one of two ways, and ``GET /im/platforms`` says
-which: by scanning a QR code (``/im/qr-logins``, polled until the user
-confirms in the app), or with secrets copied from the platform's console
-(``POST /im/accounts``). The rules — one account per platform, who an
-account answers, claim codes — live in :mod:`app.services.im.accounts`.
+An account is connected by scanning a QR code with the platform's app
+(``/im/qr-logins``, polled until the user confirms there). The rules — one
+account per platform, who an account answers, claim codes — live in
+:mod:`app.services.im.accounts`.
 Every change tells the IM gateway after it commits, so the account's
 channel opens or closes at once.
 """
@@ -26,7 +25,6 @@ from app.schemas.im import (
     ImQrLoginCreate,
     ImQrLoginResponse,
     ImQrLoginStatusResponse,
-    ImSecretConnectCreate,
 )
 from app.services.im import accounts, qr_logins
 from app.services.im.platforms import offered_specs
@@ -44,7 +42,10 @@ async def list_im_platforms(
     connected = {
         account.platform: account for account in await accounts.list_accounts(db, current_user.id)
     }
-    return [ImPlatformResponse.of(spec, connected.get(spec.platform)) for spec in offered_specs()]
+    return [
+        ImPlatformResponse.of(spec.platform, connected.get(spec.platform))
+        for spec in offered_specs()
+    ]
 
 
 @router.post("/im/qr-logins", status_code=status.HTTP_201_CREATED)
@@ -81,24 +82,6 @@ async def read_im_qr_login(
     await db.commit()
     await accounts.notify_accounts_changed(redis)
     return ImQrLoginStatusResponse(status="connected", connection=ImConnectionResponse.of(outcome))
-
-
-@router.post("/im/accounts", status_code=status.HTTP_201_CREATED)
-@limiter.limit("10/minute")
-async def connect_im_account(
-    request: Request,
-    body: ImSecretConnectCreate,
-    db: AsyncSession = Depends(get_db),
-    redis: aioredis.Redis = Depends(get_redis),
-    current_user: User = Depends(authenticate_and_get_user),
-) -> ImConnectionResponse:
-    """Connect an account with secrets from the platform's console."""
-    connection = await accounts.connect_with_secrets(
-        db, redis, user_id=current_user.id, platform=body.platform, secrets_entered=body.secrets
-    )
-    await db.commit()
-    await accounts.notify_accounts_changed(redis)
-    return ImConnectionResponse.of(connection)
 
 
 @router.post("/im/accounts/{account_id}/claim-codes", status_code=status.HTTP_201_CREATED)

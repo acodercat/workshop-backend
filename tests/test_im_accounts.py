@@ -6,12 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from cryptography.fernet import Fernet
 
-from app.errors import (
-    ImAccountExistsError,
-    ImAccountTakenError,
-    ImConnectMethodError,
-    ImCredentialInvalidError,
-)
+from app.errors import ImAccountExistsError, ImAccountTakenError
 from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
@@ -185,33 +180,19 @@ class TestClaim:
         assert not await accounts.redeem_claim_code(FakeRedis(), 5, "123456")
 
 
-class TestConnectWithSecrets:
-    async def test_a_platform_scanned_in_takes_no_secrets(self) -> None:
-        with pytest.raises(ImConnectMethodError):
-            await accounts.connect_with_secrets(
-                _db(), FakeRedis(), user_id=7, platform=Platform.WEIXIN, secrets_entered={}
-            )
+async def test_an_account_without_an_owner_gets_a_claim_code() -> None:
+    redis = FakeRedis()
 
-    async def test_secrets_that_cannot_be_a_credential_are_refused(self) -> None:
-        with pytest.raises(ImCredentialInvalidError):
-            await accounts.connect_with_secrets(
-                _db(), FakeRedis(), user_id=7, platform=Platform.WECOM, secrets_entered={}
-            )
+    connection = await accounts.connect(
+        _db(None, None),
+        redis,
+        user_id=7,
+        platform=Platform.WECOM,
+        connected=_connected(owner_id=None),
+    )
 
-    async def test_an_account_without_an_owner_gets_a_claim_code(self) -> None:
-        redis = FakeRedis()
-
-        connection = await accounts.connect_with_secrets(
-            _db(None, None),
-            redis,
-            user_id=7,
-            platform=Platform.WECOM,
-            secrets_entered={"bot_id": "bot-1", "secret": "s"},
-        )
-
-        assert connection.account.owner_external_id is None
-        assert connection.claim_code is not None
-        assert redis.values[f"im:claim:{connection.account.id}"] == connection.claim_code
+    assert connection.claim_code is not None
+    assert redis.values[f"im:claim:{connection.account.id}"] == connection.claim_code
 
 
 async def test_an_account_whose_owner_is_known_needs_no_claim_code() -> None:

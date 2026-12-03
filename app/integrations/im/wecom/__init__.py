@@ -1,12 +1,12 @@
 """WeCom (企业微信) smart bots, over the long-connection API.
 
-A user creates a bot in WeCom, switches it to API mode with a long
-connection, and enters its Bot ID and Secret here. We then hold one
-WebSocket to WeCom per bot: messages arrive on it, and replies leave on it.
+A user scans a QR code with WeCom, which creates a bot for them and hands us
+its Bot ID and Secret. We then hold one WebSocket to WeCom per bot: messages
+arrive on it, and replies leave on it.
 
 - :mod:`.frames` — the JSON frames of the protocol, built and read.
 - :mod:`.channel` — the connection: subscribe, heartbeat, receive, send.
-- :mod:`.connect` — connecting a bot with the secrets a user enters.
+- :mod:`.connect` — connecting a bot by QR code.
 
 Protocol reference: https://developer.work.weixin.qq.com/document/path/101463
 """

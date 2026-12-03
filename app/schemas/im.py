@@ -9,12 +9,11 @@ identities elsewhere.
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from app.integrations.im.protocol import Platform, PlatformSpec, SecretConnect
+from app.integrations.im.protocol import Platform
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
 from app.services.im.accounts import CLAIM_CODE_TTL_SECONDS, ImConnection
-from app.services.im.platforms import ConnectMethod, connect_method
 
 
 class ImAccountResponse(BaseModel):
@@ -40,38 +39,17 @@ class ImAccountResponse(BaseModel):
         )
 
 
-class ImSecretFieldResponse(BaseModel):
-    """One value a platform connected with secrets asks for."""
-
-    name: str
-    masked: bool
-
-
 class ImPlatformResponse(BaseModel):
     """One platform the user can connect an account on, as ``GET
-    /api/im/platforms`` lists it: how it connects, and the user's account
-    there. ``secret_fields`` is what a platform connected with secrets asks
-    for, in order; empty for one connected by QR code."""
+    /api/im/platforms`` lists it, with the user's account there. Every
+    platform offered connects by QR code."""
 
     platform: Platform
-    connect_method: ConnectMethod
-    secret_fields: list[ImSecretFieldResponse]
     account: ImAccountResponse | None
 
     @classmethod
-    def of(cls, spec: PlatformSpec, account: ImAccount | None) -> "ImPlatformResponse":
-        connector = spec.connect
-        return cls(
-            platform=spec.platform,
-            connect_method=connect_method(spec),
-            secret_fields=[
-                ImSecretFieldResponse(name=field.name, masked=field.masked)
-                for field in connector.fields
-            ]
-            if isinstance(connector, SecretConnect)
-            else [],
-            account=ImAccountResponse.of(account) if account else None,
-        )
+    def of(cls, platform: Platform, account: ImAccount | None) -> "ImPlatformResponse":
+        return cls(platform=platform, account=ImAccountResponse.of(account) if account else None)
 
 
 class ImClaimCodeResponse(BaseModel):
@@ -120,11 +98,3 @@ class ImQrLoginStatusResponse(BaseModel):
 
     status: Literal["pending", "scanned", "expired", "connected"]
     connection: ImConnectionResponse | None = None
-
-
-class ImSecretConnectCreate(BaseModel):
-    """Body of ``POST /api/im/accounts``: the secrets a platform connected
-    that way asks for, by the names ``secret_fields`` lists."""
-
-    platform: Platform
-    secrets: dict[str, str] = Field(..., max_length=8)

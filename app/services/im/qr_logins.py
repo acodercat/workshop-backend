@@ -21,11 +21,10 @@ from dataclasses import dataclass, replace
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ImConnectMethodError, ImPlatformUnavailableError, ImQrLoginExpiredError
+from app.errors import ImPlatformUnavailableError, ImQrLoginExpiredError
 from app.integrations.im.protocol import (
     ChannelUnavailable,
     Platform,
-    QrConnect,
     QrExpired,
     QrPending,
 )
@@ -62,12 +61,10 @@ async def begin_qr_login(redis: aioredis.Redis, user_id: int, platform: Platform
     """Ask the platform for a QR code for the user to scan.
 
     Raises:
-        ImConnectMethodError: the platform is connected with secrets.
         ImPlatformUnavailableError: the platform could not be reached.
     """
-    connector = _qr_connect(platform)
     try:
-        challenge = await connector.begin()
+        challenge = await spec_for(platform).connect.begin()
     except ChannelUnavailable:
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     login_id = secrets.token_urlsafe(24)
@@ -94,7 +91,7 @@ async def poll_qr_login(
         account = await get_account(db, user_id, attempt.account_id)
         return ImConnection(account, claim_code=None)
     try:
-        outcome = await _qr_connect(attempt.platform).poll(attempt.handle)
+        outcome = await spec_for(attempt.platform).connect.poll(attempt.handle)
     except ChannelUnavailable:
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     if isinstance(outcome, QrPending):
@@ -107,13 +104,6 @@ async def poll_qr_login(
     )
     await _store(redis, login_id, replace(attempt, account_id=connection.account.id))
     return connection
-
-
-def _qr_connect(platform: Platform) -> QrConnect:
-    connector = spec_for(platform).connect
-    if not isinstance(connector, QrConnect):
-        raise ImConnectMethodError("This platform is connected with secrets.")
-    return connector
 
 
 async def _store(redis: aioredis.Redis, login_id: str, attempt: _Attempt) -> None:

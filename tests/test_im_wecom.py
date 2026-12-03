@@ -5,6 +5,7 @@ connection — against a WeCom that is a WebSocket server in this process.
 import asyncio
 import json
 
+import httpx
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
@@ -13,9 +14,11 @@ from app.integrations.im.protocol import (
     ChannelRejected,
     ChannelSuperseded,
     ChannelUnavailable,
-    CredentialMalformed,
+    Connected,
     InboundMessage,
     OutboundMessage,
+    QrExpired,
+    QrPending,
     Recipient,
 )
 from app.integrations.im.wecom import SPEC, frames
@@ -152,27 +155,85 @@ class TestFrames:
         }
 
 
-class TestCredential:
-    def test_the_bot_is_the_account_and_its_owner_is_unknown(self) -> None:
-        connected = WecomConnect().parse({"bot_id": " bot-1 ", "secret": "s3cret\n"})
+def _qc(*answers: dict | Exception) -> tuple[WecomConnect, list[httpx.Request]]:
+    """A connector whose WeCom answers each call from ``answers`` in turn."""
+    remaining = list(answers)
+    asked: list[httpx.Request] = []
 
-        assert connected.account_id == "bot-1"
-        assert connected.credential == CREDENTIAL
-        # WeCom's secrets do not say who made the bot: it is claimed in the chat.
-        assert connected.owner_id is None
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        answer = remaining.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(200, json=answer)
 
-    @pytest.mark.parametrize(
-        "values",
-        [{"bot_id": "bot-1"}, {"bot_id": "", "secret": "s"}, {"bot_id": "a b", "secret": "s"}],
-    )
-    def test_what_cannot_be_a_credential_is_refused(self, values: dict) -> None:
-        with pytest.raises(CredentialMalformed):
-            WecomConnect().parse(values)
+    return WecomConnect(httpx.MockTransport(handle)), asked
 
-    def test_the_spec_asks_for_both_secrets(self) -> None:
-        assert [field.name for field in SPEC.connect.fields] == ["bot_id", "secret"]
-        # The secret is hidden as it is typed; the bot's id is not.
-        assert [field.masked for field in SPEC.connect.fields] == [False, True]
+
+class TestConnect:
+    async def test_begin_shows_the_authorisation_page_as_the_code(self, monkeypatch) -> None:
+        monkeypatch.setattr("time.time", lambda: 1000)
+        connector, asked = _qc({"data": {"scode": "sc-1", "auth_url": "https://wecom/auth?sc-1"}})
+
+        challenge = await connector.begin()
+
+        assert challenge.qr_content == "https://wecom/auth?sc-1"
+        # When it was issued travels with it, to tell when it has expired.
+        assert challenge.handle == "1000:sc-1"
+        (request,) = asked
+        assert str(request.url) == (
+            "https://work.weixin.qq.com/ai/qc/generate?source=wecom-cli&plat=3"
+        )
+
+    async def test_no_code_from_wecom_is_unavailable(self) -> None:
+        connector, _asked = _qc({"data": {}})
+
+        with pytest.raises(ChannelUnavailable):
+            await connector.begin()
+
+    async def test_wecom_out_of_reach_is_unavailable(self) -> None:
+        connector, _asked = _qc(httpx.ConnectError("down"))
+
+        with pytest.raises(ChannelUnavailable):
+            await connector.begin()
+
+    async def test_until_success_the_scan_is_pending(self, monkeypatch) -> None:
+        monkeypatch.setattr("time.time", lambda: 1010)
+        connector, asked = _qc({"data": {"status": "waiting"}})
+
+        assert await connector.poll("1000:sc-1") == QrPending(scanned=False)
+        assert asked[0].url.params["scode"] == "sc-1"
+
+    async def test_success_is_the_new_bot_with_no_known_owner(self, monkeypatch) -> None:
+        monkeypatch.setattr("time.time", lambda: 1010)
+        connector, _asked = _qc(
+            {"data": {"status": "success", "bot_info": {"botid": "bot-1", "secret": "s3cret"}}}
+        )
+
+        assert await connector.poll("1000:sc-1") == Connected(
+            credential=CREDENTIAL,
+            account_id="bot-1",
+            # WeCom's answer names the bot, not who scanned: claimed in the chat.
+            owner_id=None,
+        )
+
+    async def test_success_without_the_bot_is_unavailable(self, monkeypatch) -> None:
+        monkeypatch.setattr("time.time", lambda: 1010)
+        connector, _asked = _qc({"data": {"status": "success", "bot_info": {"botid": "bot-1"}}})
+
+        with pytest.raises(ChannelUnavailable):
+            await connector.poll("1000:sc-1")
+
+    async def test_a_code_past_its_five_minutes_has_expired(self, monkeypatch) -> None:
+        # WeCom says nothing about expiry; its own installer gives up here.
+        monkeypatch.setattr("time.time", lambda: 1000 + 301)
+        connector, asked = _qc()
+
+        assert await connector.poll("1000:sc-1") == QrExpired()
+        assert asked == []
+
+    def test_the_spec_connects_by_qr(self) -> None:
+        assert isinstance(SPEC.connect, WecomConnect)
 
 
 class _Wecom:

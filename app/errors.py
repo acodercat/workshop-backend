@@ -697,21 +697,6 @@ class ImQrLoginExpiredError(AppError):
     error_type = "im_qr_login_expired"
 
 
-class ImCredentialInvalidError(AppError):
-    """What the user entered cannot be a credential for this platform."""
-
-    status_code = status.HTTP_400_BAD_REQUEST
-    error_type = "im_credential_invalid"
-
-
-class ImConnectMethodError(AppError):
-    """The platform is not connected this way — a QR code was asked of one
-    that takes secrets, or secrets were sent to one that is scanned."""
-
-    status_code = status.HTTP_400_BAD_REQUEST
-    error_type = "im_connect_method"
-
-
 class ImPlatformUnavailableError(AppError):
     """The chat platform could not be reached to connect an account. Not
     the user's doing; trying again later may work."""

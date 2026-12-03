@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.errors import ImConnectMethodError, ImPlatformUnavailableError, ImQrLoginExpiredError
+from app.errors import ImPlatformUnavailableError, ImQrLoginExpiredError
 from app.integrations.im.protocol import (
     ChannelUnavailable,
     Connected,
@@ -74,13 +74,6 @@ class TestBegin:
         platform.scanner.begin = AsyncMock(side_effect=ChannelUnavailable("down"))
 
         with pytest.raises(ImPlatformUnavailableError):
-            await _begin(FakeRedis())
-
-    async def test_a_platform_connected_with_secrets_has_no_qr(self, monkeypatch) -> None:
-        secret_only = SimpleNamespace(fields=("bot_id",), parse=lambda _values: None)
-        monkeypatch.setattr(qr_logins, "spec_for", lambda _p: SimpleNamespace(connect=secret_only))
-
-        with pytest.raises(ImConnectMethodError):
             await _begin(FakeRedis())
 
 

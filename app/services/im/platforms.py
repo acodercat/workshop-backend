@@ -6,14 +6,8 @@ Everything else in :mod:`app.services.im` reaches a platform through
 :func:`spec_for` and so never names one.
 """
 
-from typing import Literal
-
 from app.integrations.im import wecom, weixin
-from app.integrations.im.protocol import Platform, PlatformSpec, QrConnect
-
-# How a user connects an account: by scanning a QR code, or by entering
-# secrets from the platform's console.
-ConnectMethod = Literal["qr", "secret"]
+from app.integrations.im.protocol import Platform, PlatformSpec
 
 _SPECS: tuple[PlatformSpec, ...] = (weixin.SPEC, wecom.SPEC)
 
@@ -31,8 +25,3 @@ def spec_for(platform: Platform) -> PlatformSpec:
     not offered — a stored account's platform always is, unless an adapter
     was removed with accounts still connected."""
     return _BY_PLATFORM[platform]
-
-
-def connect_method(spec: PlatformSpec) -> ConnectMethod:
-    """How ``spec``'s platform connects an account."""
-    return "qr" if isinstance(spec.connect, QrConnect) else "secret"

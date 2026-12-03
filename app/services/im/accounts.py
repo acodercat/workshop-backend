@@ -15,24 +15,16 @@ Functions here flush; the caller commits, then tells the gateway
 import hmac
 import logging
 import secrets
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 import redis.asyncio as aioredis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import (
-    ImAccountExistsError,
-    ImAccountNotFoundError,
-    ImAccountTakenError,
-    ImConnectMethodError,
-    ImCredentialInvalidError,
-)
-from app.integrations.im.protocol import Connected, CredentialMalformed, Platform, SecretConnect
+from app.errors import ImAccountExistsError, ImAccountNotFoundError, ImAccountTakenError
+from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
 from app.services.im.credentials import seal
-from app.services.im.platforms import spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -86,31 +78,6 @@ async def connect(
     if account.owner_external_id is not None:
         return ImConnection(account, claim_code=None)
     return ImConnection(account, claim_code=await issue_claim_code(redis, account.id))
-
-
-async def connect_with_secrets(
-    db: AsyncSession,
-    redis: aioredis.Redis,
-    *,
-    user_id: int,
-    platform: Platform,
-    secrets_entered: Mapping[str, str],
-) -> ImConnection:
-    """Connect an account from the secrets the user copied from the
-    platform's console.
-
-    Raises:
-        ImConnectMethodError: the platform is connected by QR code.
-        ImCredentialInvalidError: the secrets cannot be a credential.
-    """
-    connector = spec_for(platform).connect
-    if not isinstance(connector, SecretConnect):
-        raise ImConnectMethodError("This platform is connected by QR code.")
-    try:
-        connected = connector.parse(secrets_entered)
-    except CredentialMalformed as malformed:
-        raise ImCredentialInvalidError(f"Not a valid {malformed}.") from None
-    return await connect(db, redis, user_id=user_id, platform=platform, connected=connected)
 
 
 async def connect_account(
