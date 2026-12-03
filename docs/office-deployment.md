@@ -107,11 +107,11 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-03）
 
-- 共享库 `hkgai_office` 在 `3b3482677d9b`（archiver 索引已经由本地新代码迁移过）。
-- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一个索引），部署新代码即可。
+- 共享库 `hkgai_office` 在 `c059f96acc1e`（archiver 索引和 IM 的三张表已经由本地新代码迁移过）。
+- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision`。运行没有问题（只是多了一个索引和三张它用不到的表），部署新代码即可。
 - 服务器前端：还在 `office-andy-skin@fb04413`（2026-12-01）。前端已定以 `office` 分支为准（2026-12-03），下次部署前端时切过去；`office-andy-skin` 等其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
-- IM 机器人（分支 `im-robot`，尚未合入 `office`）：迁移 `c059f96acc1e` 还没执行。上线时要做三件事：
+- IM 机器人（2026-12-03 合入 `office` 并推送，服务器尚未部署）：共享库已经执行了迁移 `c059f96acc1e`。部署时要做三件事：
   - 在服务器 `.env` 里加 `im_credential_encryption_key`（Fernet 密钥，只有后端用）；
-  - 加 `im_gateway_enabled=true`，**只在服务器上开**。本地和服务器共用一个库，而平台只允许一个账号一条连接，两边都开会互相顶掉；
+  - 加 `im_gateway_enabled=true`，**只在服务器上开**。本地和服务器共用一个库，而平台只允许一个账号一条连接，两边都开会互相顶掉。本地测试时是用临时脚本单独起的网关，服务器上线前要先停掉本地那个；
   - 部署后台进程（`deploy.sh deploy` 会一起重启它）。
