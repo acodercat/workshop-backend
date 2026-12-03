@@ -1,0 +1,419 @@
+"""The WeCom adapter: its frames, the secrets a user enters, and the
+connection — against a WeCom that is a WebSocket server in this process.
+"""
+
+import asyncio
+import json
+
+import pytest
+from websockets.asyncio.server import ServerConnection, serve
+
+from app.integrations.im.protocol import (
+    ChannelAuthExpired,
+    ChannelRejected,
+    ChannelSuperseded,
+    ChannelUnavailable,
+    CredentialMalformed,
+    InboundMessage,
+    OutboundMessage,
+    Recipient,
+)
+from app.integrations.im.wecom import SPEC, frames
+from app.integrations.im.wecom.channel import WecomChannel
+from app.integrations.im.wecom.connect import WecomConnect
+
+CREDENTIAL = {"bot_id": "bot-1", "secret": "s3cret"}
+
+
+def _callback(body: dict, req_id: str = "req-in") -> str:
+    return json.dumps({"cmd": "aibot_msg_callback", "headers": {"req_id": req_id}, "body": body})
+
+
+class TestFrames:
+    def test_a_typed_message_in_a_one_to_one_chat(self) -> None:
+        body = {
+            "msgid": "m-1",
+            "aibotid": "bot-1",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "msgtype": "text",
+            "text": {"content": "帮我写周报"},
+        }
+
+        assert frames.read(_callback(body)) == InboundMessage(
+            message_id="m-1",
+            # A one-to-one chat is addressed by its user, in and out.
+            chat_id="zhang",
+            sender_id="zhang",
+            direct=True,
+            text="帮我写周报",
+            reply_context="req-in",
+        )
+
+    def test_a_group_message_is_not_direct(self) -> None:
+        body = {
+            "msgid": "m-2",
+            "chatid": "group-9",
+            "chattype": "group",
+            "from": {"userid": "zhang"},
+            "msgtype": "text",
+            "text": {"content": "@bot 在吗"},
+        }
+
+        message = frames.read(_callback(body))
+
+        assert isinstance(message, InboundMessage)
+        assert not message.direct
+        assert message.chat_id == "group-9"
+
+    def test_a_dictated_message_is_its_transcript(self) -> None:
+        body = {
+            "msgid": "m-3",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "msgtype": "voice",
+            "voice": {"content": "明天开会"},
+        }
+
+        assert frames.read(_callback(body)).text == "明天开会"
+
+    def test_a_mixed_message_is_its_text_parts(self) -> None:
+        items = [
+            {"msgtype": "text", "text": {"content": "看这张图"}},
+            {"msgtype": "image", "image": {"url": "https://x/y"}},
+            {"msgtype": "text", "text": {"content": "有什么问题"}},
+        ]
+        body = {
+            "msgid": "m-4",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "msgtype": "mixed",
+            "mixed": {"msg_item": items},
+        }
+
+        assert frames.read(_callback(body)).text == "看这张图\n有什么问题"
+
+    def test_a_message_with_no_words_has_empty_text(self) -> None:
+        body = {
+            "msgid": "m-5",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "msgtype": "file",
+            "file": {"url": "https://x/y", "aeskey": "k"},
+        }
+
+        assert frames.read(_callback(body)).text == ""
+
+    def test_an_answer_to_a_frame_of_ours(self) -> None:
+        raw = json.dumps({"headers": {"req_id": "r-1"}, "errcode": 0, "errmsg": "ok"})
+
+        answer = frames.read(raw)
+
+        assert answer == frames.Response("r-1", 0, "ok")
+        assert answer.ok
+
+    def test_the_notice_that_the_bot_subscribed_elsewhere(self) -> None:
+        raw = json.dumps(
+            {
+                "cmd": "aibot_event_callback",
+                "headers": {"req_id": "r"},
+                "body": {"msgtype": "event", "event": {"eventtype": "disconnected_event"}},
+            }
+        )
+
+        assert frames.read(raw) == frames.Superseded()
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "not json",
+            "[]",
+            json.dumps(
+                {"cmd": "aibot_event_callback", "body": {"event": {"eventtype": "enter_chat"}}}
+            ),
+            json.dumps({"cmd": "aibot_msg_callback", "body": {"msgtype": "text"}}),
+        ],
+    )
+    def test_what_the_channel_has_no_use_for_is_nothing(self, raw: str) -> None:
+        assert frames.read(raw) is None
+
+    def test_a_send_addresses_the_users_one_to_one_chat(self) -> None:
+        frame = json.loads(frames.send_markdown("r-9", "zhang", "**好的**"))
+
+        assert frame == {
+            "cmd": "aibot_send_msg",
+            "headers": {"req_id": "r-9"},
+            "body": {
+                "chatid": "zhang",
+                "chat_type": 1,
+                "msgtype": "markdown",
+                "markdown": {"content": "**好的**"},
+            },
+        }
+
+
+class TestCredential:
+    def test_the_bot_is_the_account_and_its_owner_is_unknown(self) -> None:
+        connected = WecomConnect().parse({"bot_id": " bot-1 ", "secret": "s3cret\n"})
+
+        assert connected.account_id == "bot-1"
+        assert connected.credential == CREDENTIAL
+        # WeCom's secrets do not say who made the bot: it is claimed in the chat.
+        assert connected.owner_id is None
+
+    @pytest.mark.parametrize(
+        "values",
+        [{"bot_id": "bot-1"}, {"bot_id": "", "secret": "s"}, {"bot_id": "a b", "secret": "s"}],
+    )
+    def test_what_cannot_be_a_credential_is_refused(self, values: dict) -> None:
+        with pytest.raises(CredentialMalformed):
+            WecomConnect().parse(values)
+
+    def test_the_spec_asks_for_both_secrets(self) -> None:
+        assert SPEC.connect.fields == ("bot_id", "secret")
+
+
+class _Wecom:
+    """WeCom, as far as a bot's connection can tell. ``subscribe_errcode``
+    is its answer to the subscription; ``send_errcode`` to each message."""
+
+    def __init__(self, *, subscribe_errcode: int = 0, send_errcode: int = 0) -> None:
+        self.subscribe_errcode = subscribe_errcode
+        self.send_errcode = send_errcode
+        self.received: list[dict] = []
+        self.connection: ServerConnection | None = None
+        self.subscribed = asyncio.Event()
+
+    async def handle(self, connection: ServerConnection) -> None:
+        self.connection = connection
+        async for raw in connection:
+            frame = json.loads(raw)
+            self.received.append(frame)
+            errcode = {
+                "aibot_subscribe": self.subscribe_errcode,
+                "aibot_send_msg": self.send_errcode,
+            }.get(frame["cmd"], 0)
+            await connection.send(
+                json.dumps({"headers": frame["headers"], "errcode": errcode, "errmsg": "x"})
+            )
+            if frame["cmd"] == "aibot_subscribe":
+                self.subscribed.set()
+
+    def sent(self, cmd: str) -> list[dict]:
+        return [frame for frame in self.received if frame["cmd"] == cmd]
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue[InboundMessage] = asyncio.Queue()
+
+    async def receive(self, message: InboundMessage) -> None:
+        self.messages.put_nowait(message)
+
+    async def checkpoint(self, cursor: str) -> None:
+        raise AssertionError("WeCom pushes; it has no cursor")
+
+
+class _Connected:
+    """A channel running against ``wecom``, for the length of a block."""
+
+    def __init__(self, wecom: _Wecom, **options) -> None:
+        self.wecom = wecom
+        self.sink = _Sink()
+        self._options = options
+
+    async def __aenter__(self) -> "_Connected":
+        self._server = await serve(self.wecom.handle, "127.0.0.1", 0)
+        port = self._server.sockets[0].getsockname()[1]
+        self.channel = WecomChannel(CREDENTIAL, url=f"ws://127.0.0.1:{port}", **self._options)
+        self.running = asyncio.create_task(self.channel.run(self.sink))
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        self.running.cancel()
+        await asyncio.gather(self.running, return_exceptions=True)
+        self._server.close()
+        await self._server.wait_closed()
+
+    async def ended(self) -> BaseException | None:
+        """How ``run`` ended."""
+        async with asyncio.timeout(5):
+            (outcome,) = await asyncio.gather(self.running, return_exceptions=True)
+        return outcome
+
+
+@pytest.fixture(autouse=True)
+def _no_proxy(monkeypatch) -> None:
+    """The WeCom here is on this machine: a developer's proxy settings must
+    not send the connection through a proxy first."""
+    for name in ("http_proxy", "https_proxy", "all_proxy", "ws_proxy", "wss_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+async def _soon(awaitable):
+    async with asyncio.timeout(5):
+        return await awaitable
+
+
+class TestChannel:
+    async def test_subscribes_as_the_bot(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+
+            (subscription,) = connected.wecom.sent("aibot_subscribe")
+            assert subscription["body"] == CREDENTIAL
+
+    async def test_a_message_reaches_the_sink(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+            body = {
+                "msgid": "m-1",
+                "chattype": "single",
+                "from": {"userid": "zhang"},
+                "msgtype": "text",
+                "text": {"content": "你好"},
+            }
+
+            await connected.wecom.connection.send(_callback(body))
+
+            message = await _soon(connected.sink.messages.get())
+            assert message.text == "你好"
+            assert message.chat_id == "zhang"
+
+    async def test_sends_markdown_and_waits_for_wecom_to_take_it(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+
+            await _soon(
+                connected.channel.send(
+                    Recipient("zhang", None), OutboundMessage("turn-9", "**好的**")
+                )
+            )
+
+            (sent,) = connected.wecom.sent("aibot_send_msg")
+            assert sent["body"]["chatid"] == "zhang"
+            assert sent["body"]["markdown"] == {"content": "**好的**"}
+            # The same for every attempt at the message.
+            assert sent["headers"]["req_id"] == "turn-9-0"
+
+    async def test_a_long_answer_goes_out_as_several_messages(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+            paragraph = "汉" * 5000  # 15000 bytes
+
+            await _soon(
+                connected.channel.send(
+                    Recipient("zhang", None),
+                    OutboundMessage("turn-9", f"{paragraph}\n\n{paragraph}"),
+                )
+            )
+
+            sent = connected.wecom.sent("aibot_send_msg")
+            assert [frame["headers"]["req_id"] for frame in sent] == ["turn-9-0", "turn-9-1"]
+            assert all(
+                len(frame["body"]["markdown"]["content"].encode()) <= frames.MARKDOWN_MAX_BYTES
+                for frame in sent
+            )
+
+    async def test_a_reply_can_be_sent_while_a_message_is_being_taken(self) -> None:
+        # Taking a message may answer it; that answer's acknowledgement can
+        # only arrive if reading goes on meanwhile.
+        async with _Connected(_Wecom()) as connected:
+            replied = asyncio.Event()
+
+            async def receive(message: InboundMessage) -> None:
+                await connected.channel.send(
+                    Recipient(message.chat_id, message.reply_context),
+                    OutboundMessage("notice", "收到"),
+                )
+                replied.set()
+
+            connected.sink.receive = receive
+            await _soon(connected.wecom.subscribed.wait())
+            body = {
+                "msgid": "m-1",
+                "chattype": "single",
+                "from": {"userid": "zhang"},
+                "msgtype": "text",
+                "text": {"content": "你好"},
+            }
+
+            await connected.wecom.connection.send(_callback(body))
+
+            await _soon(replied.wait())
+
+    async def test_a_message_wecom_refuses_is_rejected(self) -> None:
+        async with _Connected(_Wecom(send_errcode=40008)) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+
+            with pytest.raises(ChannelRejected):
+                await _soon(
+                    connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
+                )
+
+    async def test_a_send_while_wecom_is_busy_may_be_tried_again(self) -> None:
+        async with _Connected(_Wecom(send_errcode=45009)) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+
+            with pytest.raises(ChannelUnavailable):
+                await _soon(
+                    connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
+                )
+
+    async def test_a_send_before_the_connection_is_up_is_unavailable(self) -> None:
+        with pytest.raises(ChannelUnavailable):
+            await WecomChannel(CREDENTIAL).send(
+                Recipient("zhang", None), OutboundMessage("k", "hi")
+            )
+
+    async def test_secrets_wecom_will_not_take_need_connecting_again(self) -> None:
+        async with _Connected(_Wecom(subscribe_errcode=40001)) as connected:
+            assert isinstance(await connected.ended(), ChannelAuthExpired)
+
+    async def test_being_told_the_bot_subscribed_elsewhere_ends_as_superseded(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+            notice = {
+                "cmd": "aibot_event_callback",
+                "headers": {"req_id": "r"},
+                "body": {"msgtype": "event", "event": {"eventtype": "disconnected_event"}},
+            }
+
+            await connected.wecom.connection.send(json.dumps(notice))
+
+            assert isinstance(await connected.ended(), ChannelSuperseded)
+
+    async def test_wecom_closing_the_connection_ends_as_unavailable(self) -> None:
+        async with _Connected(_Wecom()) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+
+            await connected.wecom.connection.close()
+
+            assert isinstance(await connected.ended(), ChannelUnavailable)
+
+    async def test_no_wecom_to_connect_to_is_unavailable(self) -> None:
+        channel = WecomChannel(CREDENTIAL, url="ws://127.0.0.1:1")
+
+        with pytest.raises(ChannelUnavailable):
+            await _soon(channel.run(_Sink()))
+
+    async def test_pings_to_keep_the_connection(self) -> None:
+        async with _Connected(_Wecom(), ping_seconds=0.05) as connected:
+            await _soon(connected.wecom.subscribed.wait())
+            await asyncio.sleep(0.2)
+
+            assert connected.wecom.sent("ping")
+
+    async def test_a_ping_wecom_does_not_answer_means_the_connection_is_dead(self) -> None:
+        wecom = _Wecom()
+
+        async def answer_only_the_subscription(connection: ServerConnection) -> None:
+            frame = json.loads(await connection.recv())
+            await connection.send(json.dumps({"headers": frame["headers"], "errcode": 0}))
+            # Says nothing more, though the socket stays open.
+            await connection.wait_closed()
+
+        wecom.handle = answer_only_the_subscription
+        async with _Connected(wecom, ping_seconds=0.05, answer_seconds=0.1) as connected:
+            assert isinstance(await connected.ended(), ChannelUnavailable)

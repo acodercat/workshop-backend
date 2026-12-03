@@ -185,8 +185,10 @@ class QrConnect(Protocol):
 class SecretConnect(Protocol):
     """Connect with secrets the user copies from the platform's console."""
 
-    # The names of the secrets, in the order the page asks for them.
-    fields: tuple[str, ...]
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """The names of the secrets, in the order the page asks for them."""
+        ...
 
     def parse(self, values: Mapping[str, str]) -> Connected:
         """Check ``values`` are well-formed and read the account from them.
