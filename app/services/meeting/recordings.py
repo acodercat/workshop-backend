@@ -378,7 +378,7 @@ async def release_upload(media_key: str) -> None:
     try:
         await asyncio.to_thread(file_storage.delete, file_storage.MEETING_MEDIA_POLICY, media_key)
     except Exception:
-        logger.warning("could not delete released upload %s", media_key)
+        logger.warning("could not delete released upload %s", media_key, exc_info=True)
 
 
 def media_extension(filename: str) -> str:

@@ -2,7 +2,7 @@
 
 Four questions, all answered from the tables that record a binding:
 whether a key is bound to a given session (the download and preview
-endpoints ask), which of the caller's session files a reference names
+endpoints ask), which file a :class:`~app.schemas.file.FileSource` names
 (adding one to a project or to the library asks), whether anyone other
 than the caller holds a key they are about to store (every write path
 asks — a message attachment, a project file and a library file alike),
@@ -16,10 +16,12 @@ from a worker or a test with no HTTP envelope.
 
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.filenames import filename_from_key, fit_filename
 from app.errors import (
     FileCountQuotaExceededError,
     FileNotInSessionError,
@@ -32,6 +34,7 @@ from app.models.project import Project
 from app.models.project_file import ProjectFile
 from app.models.session import Session
 from app.models.session_files import SessionFile, SessionFileOrigin
+from app.schemas.file import FileSource
 from config import settings
 
 
@@ -88,6 +91,45 @@ async def owned_session_file(
     if bound is None:
         raise FileNotInSessionError(f"file_key {file_key!r} is not bound to session {session_id}")
     return bound
+
+
+@dataclass(frozen=True)
+class SourcedFile:
+    """The file a :class:`~app.schemas.file.FileSource` names, ready to be
+    kept: ``origin_session_id`` is the session it came from, ``None`` for an
+    upload."""
+
+    file_key: str
+    filename: str
+    mime_type: str | None
+    origin_session_id: uuid.UUID | None
+
+
+async def resolve_source(db: AsyncSession, source: FileSource, *, user_id: int) -> SourcedFile:
+    """The file ``source`` names, with its ownership checked.
+
+    A session file's name is the one it was bound under — an agent's output
+    may have none, or a longer one than a kept file's column holds.
+    """
+    if source.upload is not None:
+        upload = source.upload
+        # A key nobody holds passes: it is a fresh upload, knowable only by
+        # whoever minted it.
+        await assert_files_owned_by(db, user_id=user_id, file_keys=[upload.file_key])
+        return SourcedFile(upload.file_key, upload.filename, upload.mime_type, None)
+    assert source.session_file is not None  # FileSource admits exactly one source
+    bound = await owned_session_file(
+        db,
+        user_id=user_id,
+        session_id=source.session_file.session_id,
+        file_key=source.session_file.file_key,
+    )
+    return SourcedFile(
+        bound.file_key,
+        fit_filename(bound.filename or filename_from_key(bound.file_key)),
+        bound.mime_type,
+        bound.session_id,
+    )
 
 
 async def assert_files_owned_by(

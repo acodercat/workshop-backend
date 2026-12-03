@@ -21,17 +21,12 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.filenames import filename_from_key
 from app.common.search import ilike_contains
 from app.errors import LibraryFileNameConflictError, LibraryFileNotFoundError
-from app.models.library_file import LibraryFile, LibraryFileOrigin
-from app.schemas.library import LibraryFileCreate
+from app.models.library_file import ONE_LIVE_FILE_PER_NAME, LibraryFile, LibraryFileOrigin
+from app.schemas.file import FileSource
 from app.services import file_storage
-from app.services.session.files import assert_files_owned_by, owned_session_file
-
-# The index that holds the library to one live file per name
-# (``app/models/library_file.py``).
-_ONE_LIVE_FILE_PER_NAME = "uq_library_file_user_id_filename_live"
+from app.services.session.files import resolve_source
 
 
 def live(user_id: int, *, search: str | None = None) -> Select[tuple[LibraryFile]]:
@@ -64,7 +59,7 @@ async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
     return file
 
 
-async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> LibraryFile:
+async def add(db: AsyncSession, user_id: int, body: FileSource) -> LibraryFile:
     """Save a file to the user's library, in place of any it has by that
     name.
 
@@ -77,7 +72,17 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     the name landed first, and the storage error of
     :func:`file_storage.clear_orphan_tags`.
     """
-    file = await _from_source(db, body, user_id=user_id)
+    source = await resolve_source(db, body, user_id=user_id)
+    file = LibraryFile(
+        user_id=user_id,
+        file_key=source.file_key,
+        filename=source.filename,
+        mime_type=source.mime_type,
+        origin=LibraryFileOrigin.SESSION_FILE
+        if source.origin_session_id
+        else LibraryFileOrigin.UPLOAD,
+        origin_session_id=source.origin_session_id,
+    )
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
@@ -90,7 +95,6 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         )
         .values(deleted_at=func.now())
     )
-    file.user_id = user_id
     db.add(file)
     await _flush_name(db, file.filename)
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
@@ -105,36 +109,6 @@ async def rename(db: AsyncSession, file: LibraryFile, filename: str) -> None:
     await _flush_name(db, filename)
 
 
-async def _from_source(db: AsyncSession, body: LibraryFileCreate, *, user_id: int) -> LibraryFile:
-    """The new row's identity and origin, from whichever source the body
-    names, with that source's ownership checked."""
-    if body.upload is not None:
-        upload = body.upload
-        # A key nobody holds passes: it is a fresh upload, knowable only by
-        # whoever minted it.
-        await assert_files_owned_by(db, user_id=user_id, file_keys=[upload.file_key])
-        return LibraryFile(
-            file_key=upload.file_key,
-            filename=upload.filename,
-            mime_type=upload.mime_type,
-            origin=LibraryFileOrigin.UPLOAD,
-        )
-    assert body.session_file is not None  # LibraryFileCreate admits exactly one source
-    bound = await owned_session_file(
-        db,
-        user_id=user_id,
-        session_id=body.session_file.session_id,
-        file_key=body.session_file.file_key,
-    )
-    return LibraryFile(
-        file_key=bound.file_key,
-        filename=bound.filename or filename_from_key(bound.file_key),
-        mime_type=bound.mime_type,
-        origin=LibraryFileOrigin.SESSION_FILE,
-        origin_session_id=bound.session_id,
-    )
-
-
 async def _flush_name(db: AsyncSession, filename: str) -> None:
     """Write the pending row, reading the one-live-file-per-name index's
     refusal as the conflict it is — and no other constraint's. The
@@ -144,7 +118,7 @@ async def _flush_name(db: AsyncSession, filename: str) -> None:
         await db.flush()
     except IntegrityError as exc:
         diagnostics = getattr(exc.orig, "diag", None)
-        if getattr(diagnostics, "constraint_name", None) != _ONE_LIVE_FILE_PER_NAME:
+        if getattr(diagnostics, "constraint_name", None) != ONE_LIVE_FILE_PER_NAME:
             raise
         raise LibraryFileNameConflictError(
             f"The library already has a file named {filename!r}."

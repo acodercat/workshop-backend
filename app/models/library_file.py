@@ -52,6 +52,11 @@ class LibraryFileOrigin(StrEnum):
     SESSION_FILE = "SESSION_FILE"
 
 
+# The index that holds a library to one live file per name; a save that
+# loses a race for the name is refused by it.
+ONE_LIVE_FILE_PER_NAME = "uq_library_file_user_id_filename_live"
+
+
 class LibraryFile(Base):
     __tablename__ = "library_file"
 
@@ -88,7 +93,7 @@ class LibraryFile(Base):
 
     __table_args__ = (
         Index(
-            "uq_library_file_user_id_filename_live",
+            ONE_LIVE_FILE_PER_NAME,
             "user_id",
             "filename",
             unique=True,

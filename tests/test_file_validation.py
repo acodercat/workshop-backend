@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
-from app.common.filenames import InvalidFilenameError, validate_input_filename
+from app.common.filenames import InvalidFilenameError, fit_filename, validate_input_filename
 from app.schemas.session import FileRef, MessageCreate
 from app.services import file_storage
 from config import settings
@@ -30,6 +30,21 @@ def test_validate_input_filename_rejects_path_like_names(filename):
 
 def test_validate_input_filename_accepts_basename():
     assert validate_input_filename("report.final.pdf") == "report.final.pdf"
+
+
+@pytest.mark.parametrize(
+    ("filename", "fitted"),
+    [
+        ("report.pdf", "report.pdf"),
+        ("a" * 300 + ".pdf", "a" * 251 + ".pdf"),
+        ("a" * 300, "a" * 255),
+        # An "extension" too long to be one is cut like any other text.
+        ("a." + "b" * 300, ("a." + "b" * 300)[:255]),
+    ],
+)
+def test_fit_filename_keeps_the_extension(filename, fitted):
+    assert fit_filename(filename) == fitted
+    assert len(fit_filename(filename)) <= 255
 
 
 @pytest.mark.parametrize(

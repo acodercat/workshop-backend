@@ -14,9 +14,10 @@ from sqlalchemy.dialects import postgresql
 from app.errors import FileRetentionFailedError, ProjectFileLimitError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
-from app.schemas.project import ProjectFileCreate
+from app.schemas.file import FileSource
 from app.services import file_storage
 from app.services.project import files as project_files
+from app.services.session import files as session_files
 
 PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
@@ -54,8 +55,8 @@ def _project() -> Project:
     return Project(id=PROJECT_ID, user_id=7)
 
 
-def _upload(filename: str = "report.pdf") -> ProjectFileCreate:
-    return ProjectFileCreate(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+def _upload(filename: str = "report.pdf") -> FileSource:
+    return FileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
 
 
 class TestLatest:
@@ -132,7 +133,7 @@ def steps(monkeypatch):
     async def next_version(_db, _project_id, _filename):
         return 2
 
-    monkeypatch.setattr(project_files, "assert_files_owned_by", owned)
+    monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(project_files, "_assert_headroom", headroom)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
     monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
@@ -178,8 +179,8 @@ class TestAdd:
                 mime_type="image/png",
             )
 
-        monkeypatch.setattr(project_files, "owned_session_file", bound)
-        body = ProjectFileCreate(
+        monkeypatch.setattr(session_files, "owned_session_file", bound)
+        body = FileSource(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )
         file = await project_files.add(_Db(), _project(), body)

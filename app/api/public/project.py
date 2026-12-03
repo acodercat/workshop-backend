@@ -28,10 +28,9 @@ from app.models.session import Session
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.schemas.file import DownloadUrlResponse
+from app.schemas.file import DownloadUrlResponse, FileSource
 from app.schemas.project import (
     ProjectCreate,
-    ProjectFileCreate,
     ProjectFileResponse,
     ProjectResponse,
     ProjectUpdate,
@@ -228,7 +227,7 @@ async def list_project_files(
 async def add_project_file(
     request: Request,
     project_id: uuid.UUID,
-    body: ProjectFileCreate,
+    body: FileSource,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectFileResponse:

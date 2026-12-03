@@ -4,6 +4,7 @@
 staged by agent-worker under a fixed sandbox input directory, so a name
 accepted here must not later escape it. ``filename_from_key`` recovers a
 display name from an OSS key for rows that store no filename of their own.
+``fit_filename`` shortens a name to a column's length.
 """
 
 import re
@@ -35,6 +36,21 @@ def validate_input_filename(filename: object) -> str:
     ):
         raise InvalidFilenameError(f"Invalid filename: {filename!r}")
     return filename
+
+
+# A filename column's length: a common filesystem's limit on one name.
+MAX_FILENAME_LENGTH = 255
+
+
+def fit_filename(filename: str, limit: int = MAX_FILENAME_LENGTH) -> str:
+    """``filename`` cut to ``limit`` characters, keeping its extension, so
+    the shortened name still opens as the same kind of file."""
+    if len(filename) <= limit:
+        return filename
+    stem, dot, extension = filename.rpartition(".")
+    if not dot or not stem or len(extension) >= limit // 2:
+        return filename[:limit]
+    return f"{stem[: limit - len(extension) - 1]}.{extension}"
 
 
 _OUTPUT_INDEX_PREFIX = re.compile(r"^\d+_")

@@ -18,9 +18,10 @@ from app.errors import (
     LibraryFileNotFoundError,
 )
 from app.models.library_file import LibraryFile, LibraryFileOrigin
-from app.schemas.library import LibraryFileCreate
+from app.schemas.file import FileSource
 from app.services import file_storage
 from app.services.library import files as library_files
+from app.services.session import files as session_files
 
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
@@ -65,8 +66,8 @@ class _Db:
             raise self.refusal
 
 
-def _upload(filename: str = "report.pdf") -> LibraryFileCreate:
-    return LibraryFileCreate(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+def _upload(filename: str = "report.pdf") -> FileSource:
+    return FileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
 
 
 class TestLive:
@@ -118,7 +119,7 @@ def steps(monkeypatch):
         if state.refuse_clear:
             raise FileRetentionFailedError("storage refused")
 
-    monkeypatch.setattr(library_files, "assert_files_owned_by", owned)
+    monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
     monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
     return state
@@ -152,8 +153,8 @@ class TestAdd:
                 mime_type="image/png",
             )
 
-        monkeypatch.setattr(library_files, "owned_session_file", bound)
-        body = LibraryFileCreate(
+        monkeypatch.setattr(session_files, "owned_session_file", bound)
+        body = FileSource(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )
         file = await library_files.add(steps.db, 7, body)
@@ -163,6 +164,18 @@ class TestAdd:
         # An older row without a filename is named from its key.
         assert file.filename == "chart.png"
         assert file.mime_type == "image/png"
+
+    async def test_a_session_files_long_name_is_cut_to_fit(self, steps, monkeypatch) -> None:
+        async def bound(db, *, user_id, session_id, file_key):
+            return SimpleNamespace(
+                session_id=session_id, file_key=file_key, filename="a" * 300 + ".md", mime_type=None
+            )
+
+        monkeypatch.setattr(session_files, "owned_session_file", bound)
+        body = FileSource(session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_a.md"})
+        file = await library_files.add(steps.db, 7, body)
+
+        assert file.filename == "a" * 252 + ".md"
 
     async def test_a_save_of_the_name_that_landed_first_is_a_conflict(self, steps) -> None:
         # Clearing the tag cannot be taken back, so the index refuses first.

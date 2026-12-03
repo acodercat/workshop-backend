@@ -83,10 +83,9 @@ class DefaultTemplate(BaseModel):
 
 class TemplatePreview(BaseModel):
     """A template read out of an uploaded document, for the user to review
-    before saving. ``uncertain`` lists what the reader had to guess."""
+    before saving. ``uncertain`` lists what the reader had to guess. Only
+    the document's structure is taken, never its example content, which
+    would otherwise be written into minutes."""
 
     draft: TemplateDraft
     uncertain: list[str]
-    # Always true: only structure is taken from the document, never its
-    # example content, which would otherwise be written into minutes.
-    sample_content_excluded: Literal[True] = True

@@ -36,6 +36,11 @@ class _IdentifierBody(BaseModel):
     email: NormalizedEmail
 
 
+# Which request a verification code will prove; the provider issues a
+# different kind for each.
+CodePurpose = Literal["register", "recover"]
+
+
 class VerificationCodeRequest(_IdentifierBody):
     """Body for ``POST /auth/verification-codes`` — have the provider send
     a verification code to ``email``.
@@ -45,7 +50,7 @@ class VerificationCodeRequest(_IdentifierBody):
     other. A registration code needs the invite code the registration
     will redeem, so a bad one is refused before an email goes out."""
 
-    purpose: Literal["register", "recover"] = "register"
+    purpose: CodePurpose = "register"
     invite_code: _InviteCodeText | None = None
 
     @model_validator(mode="after")

@@ -16,7 +16,6 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
 
 from app.errors import (
     AccountFrozenError,
@@ -44,13 +43,12 @@ from app.integrations.meeting.transport import (
     MeetingRefused,
     MeetingSession,
 )
+from app.schemas.auth import CodePurpose
 
 logger = logging.getLogger(__name__)
 
 # Stored as ``user_identity.provider``.
 PROVIDER_NAME = "meeting"
-
-CodePurpose = Literal["register", "recover"]
 
 # Meeting's bounds on a password it will store, in bytes...
 MIN_PASSWORD_BYTES = 8

@@ -3,7 +3,6 @@
   "builtin_templates": [
     {
       "id": "public-general",
-      "scope": "public",
       "version": 3,
       "title": "通用会议概要",
       "description": "先看重点，再读讨论；清楚区分决策、行动与待确认事项。",
@@ -34,7 +33,6 @@
     },
     {
       "id": "public-decision",
-      "scope": "public",
       "version": 2,
       "title": "決策與行動",
       "description": "快速掌握已定決策、執行責任與尚待確認的問題。",
@@ -63,7 +61,6 @@
     },
     {
       "id": "public-erb-committee",
-      "scope": "public",
       "version": 1,
       "title": "ERB 委員會會議紀錄",
       "description": "僱員再培訓局委員會會議紀錄草擬本，按出席名單、議程及跟進事項整理。",

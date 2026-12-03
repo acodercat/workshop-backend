@@ -3,9 +3,10 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.session_files import SessionFileOrigin
+from app.schemas.session import FileRef
 from config import settings
 
 
@@ -22,6 +23,34 @@ class UploadUrlRequest(BaseModel):
         le=settings.max_file_bytes,
         description="Declared file size in bytes",
     )
+
+
+class SessionFileRef(BaseModel):
+    """One of the caller's session files, by the identity it has on the
+    wire: the session and the ``file_key`` bound to it."""
+
+    session_id: UUID
+    file_key: str = Field(..., min_length=1, max_length=512)
+
+
+class FileSource(BaseModel):
+    """Where a file kept in a project or the library comes from: exactly one
+    source.
+
+    ``upload`` is a file the caller has just PUT to OSS through
+    ``/sessions/upload-url``, the same shape a message attaches.
+    ``session_file`` is one already bound to one of the caller's sessions.
+    Either way the object is referenced; nothing is copied.
+    """
+
+    upload: FileRef | None = None
+    session_file: SessionFileRef | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> "FileSource":
+        if (self.upload is None) == (self.session_file is None):
+            raise ValueError("Give exactly one of upload or session_file")
+        return self
 
 
 class UploadUrlResponse(BaseModel):

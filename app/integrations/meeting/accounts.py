@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
-from app.integrations.meeting.records import first_text
+from app.integrations.meeting.fields import first_text
 from app.integrations.meeting.transport import (
     OK_CODES,
     MeetingActor,
@@ -140,7 +140,7 @@ class MeetingAccounts:
         self, *, email: str, recover: bool, invitation_code: str | None
     ) -> None:
         body: dict[str, Any] = {"email": email, "type": 2 if recover else 1}
-        if invitation_code:
+        if invitation_code is not None:
             body["invitation_code"] = invitation_code
         await self._anonymous("/meeting/auth/send_verify_code", body)
 
@@ -153,7 +153,7 @@ class MeetingAccounts:
             "verify_code": code,
             "name": name,
         }
-        if invitation_code:
+        if invitation_code is not None:
             body["invitation_code"] = invitation_code
         await self._anonymous("/meeting/auth/register", body)
 

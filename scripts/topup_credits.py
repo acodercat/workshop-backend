@@ -21,8 +21,7 @@ balance. Different key → another top-up (possibly intentional).
 
 On a fresh top-up the user is emailed a notice (amount added + new
 balance), best-effort — a missing address or a send failure is logged
-but never undoes the committed top-up, mirroring
-``scripts/activate_and_notify.py``. The "(already applied)" path sends
+but never undoes the committed top-up. The "(already applied)" path sends
 nothing (the prior run already notified). Pass ``--no-email`` to skip
 (e.g. silent backfills) and ``--locale`` to pick the language.
 """
@@ -61,8 +60,8 @@ async def _notify_topup(
 ) -> None:
     """Email the user that their balance was topped up — best-effort.
 
-    Mirrors ``scripts/activate_and_notify.py``: the top-up is the primary
-    action and is already committed, so a missing address or a send
+    The top-up is the primary action and is already committed, so a
+    missing address or a send
     failure is logged and swallowed, never rolled back. A user with no
     email on file is topped up just the same, only not notified.
     """

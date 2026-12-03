@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from app.integrations.meeting.records import coalesce, row_of
+from app.integrations.meeting.fields import coalesce, row_of
 from app.integrations.meeting.transport import (
     DENIED_CODES,
     OK_CODES,

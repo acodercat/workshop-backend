@@ -217,7 +217,8 @@ async def _media(row: MeetingRecording) -> tuple[bytes, str, str, int]:
         return wav(windows), ".wav", "meeting.wav", math.ceil(row.samples / SAMPLE_RATE)
     # An upload is registered with all three, and its key is only let go
     # once the recording is settled for good.
-    assert row.media_key and row.media_name and row.duration_seconds
+    if not (row.media_key and row.media_name and row.duration_seconds):
+        raise _Failed(RecordingError.MEDIA_MISSING)
     try:
         content = await asyncio.to_thread(
             file_storage.download, file_storage.MEETING_MEDIA_POLICY, row.media_key

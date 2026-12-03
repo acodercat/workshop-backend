@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.project import ProjectCreate, ProjectFileCreate, ProjectUpdate
+from app.schemas.file import FileSource
+from app.schemas.project import ProjectCreate, ProjectUpdate
 
 
 def test_name_is_trimmed() -> None:
@@ -50,10 +51,10 @@ def test_a_file_comes_from_exactly_one_source() -> None:
     upload = {"file_key": "documents/u/a.md", "filename": "a.md"}
     session_file = {"session_id": uuid4(), "file_key": "outputs/s/t/0_a.md"}
     with pytest.raises(ValidationError):
-        ProjectFileCreate()
+        FileSource()
     with pytest.raises(ValidationError):
-        ProjectFileCreate(upload=upload, session_file=session_file)
-    assert ProjectFileCreate(upload=upload).session_file is None
+        FileSource(upload=upload, session_file=session_file)
+    assert FileSource(upload=upload).session_file is None
 
 
 def test_icon_is_optional_and_named_by_the_client() -> None:

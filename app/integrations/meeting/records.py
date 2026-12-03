@@ -19,14 +19,14 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
+from app.integrations.meeting.fields import Row, coalesce, first_text, raw_text, row_of
 from app.integrations.meeting.transport import OK_CODES, MeetingError
-
-Row = dict[str, Any]
 
 _TRANSCRIPT_KEYS = (
     "recognitionMessage",
@@ -50,6 +50,8 @@ _RECOGNITION_MARKERS = (
     "recognitionMessage",
 )
 _MAX_DEPTH = 12
+# Most envelopes (``{code, data: {...}}``) an answer is read through.
+_MAX_ENVELOPES = 6
 
 
 class RecordInvalid(MeetingError):
@@ -63,42 +65,6 @@ class RecordInvalid(MeetingError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-def row_of(value: Any) -> Row:
-    return value if isinstance(value, dict) else {}
-
-
-def _scalar_text(value: Any) -> str | None:
-    """A string or number as JavaScript would print it, else ``None``."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        return value
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float) and math.isfinite(value):
-        return str(int(value)) if value.is_integer() else repr(value)
-    return None
-
-
-def first_text(row: Row, *keys: str) -> str:
-    """The first of ``keys`` holding non-blank text, trimmed; else ``""``."""
-    for key in keys:
-        text = _scalar_text(row.get(key))
-        if text is not None and text.strip():
-            return text.strip()
-    return ""
-
-
-def _first_raw_text(row: Row, *keys: str) -> str:
-    """As :func:`first_text`, but the value is returned untrimmed — the
-    meeting list keeps titles and summaries exactly as Meeting sent them."""
-    for key in keys:
-        text = _scalar_text(row.get(key))
-        if text is not None and text.strip():
-            return text
-    return ""
 
 
 def _array_value(value: Any) -> list[Any]:
@@ -115,14 +81,15 @@ def _array_value(value: Any) -> list[Any]:
     return []
 
 
-def _detail_payload(value: Any) -> Row:
+def _levels(value: Any) -> Iterator[Row]:
+    """``value`` and each ``data`` object nested in it, outermost first —
+    Meeting wraps an answer in envelopes to a depth it does not fix."""
     current = row_of(value)
-    for _ in range(5):
-        nested = row_of(current.get("data"))
-        if not nested:
-            break
-        current = nested
-    return current
+    for _ in range(_MAX_ENVELOPES):
+        if not current:
+            return
+        yield current
+        current = row_of(current.get("data"))
 
 
 @dataclass(frozen=True)
@@ -136,7 +103,8 @@ class _RecordParts:
 
 def _record_parts(value: Any) -> _RecordParts:
     """Split a detail answer into its meeting info and its one recognition."""
-    payload = _detail_payload(value)
+    levels = list(_levels(value))
+    payload = levels[-1] if levels else {}
     records = _array_value(payload.get("records"))
     records_are_recognition = any(
         any(key in row_of(item) for key in _RECOGNITION_MARKERS) for item in records
@@ -150,11 +118,6 @@ def _record_parts(value: Any) -> _RecordParts:
     recognition = row_of(rows[0]) if rows else payload
     info = row_of(coalesce(payload.get("meetingInfo"), payload.get("meeting_info")))
     return _RecordParts(payload, rows, recognition, info, container)
-
-
-def coalesce(*values: Any) -> Any:
-    """JavaScript's ``??`` chain: the first value that is not ``None``."""
-    return next((value for value in values if value is not None), None)
 
 
 def _transcript_value(row: Row) -> Any:
@@ -253,23 +216,21 @@ def parse_transcript(value: Any, *, depth: int = 0) -> list[Segment]:
     ]
 
 
-_SUMMARY_KEYS = (
-    "overviewTc",
-    "overview_tc",
-    "summaryTc",
-    "summary_tc",
-    "overviewSc",
-    "overview_sc",
-    "summarySc",
-    "summary_sc",
-    "overviewEn",
-    "overview_en",
-    "summaryEn",
-    "summary_en",
-    "overview",
-    "summary",
-    "content",
-)
+# A recognition's minutes in each language. Traditional is Meeting's own,
+# so it is also what an unmarked ``overview`` / ``summary`` / ``content`` is.
+_OVERVIEW_KEYS = {
+    "tc": (
+        "overviewTc",
+        "overview_tc",
+        "summaryTc",
+        "summary_tc",
+        "overview",
+        "summary",
+        "content",
+    ),
+    "sc": ("overviewSc", "overview_sc", "summarySc", "summary_sc"),
+    "en": ("overviewEn", "overview_en", "summaryEn", "summary_en"),
+}
 
 
 def validate_detail(value: Any, expected_id: str) -> _RecordParts:
@@ -280,10 +241,9 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
     a different meeting, or a transcript :func:`parse_transcript` cannot
     read.
     """
-    envelope = row_of(value)
-    if not envelope:
+    if not row_of(value):
         raise RecordInvalid("detail-empty")
-    for _ in range(5):
+    for envelope in _levels(value):
         code = envelope.get("code")
         if (
             (code is not None and str(code) not in OK_CODES)
@@ -291,10 +251,6 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
             or envelope.get("ok") is False
         ):
             raise RecordInvalid("detail-refused")
-        nested = row_of(envelope.get("data"))
-        if not nested:
-            break
-        envelope = nested
 
     parts = _record_parts(value)
     container = parts.container
@@ -322,7 +278,7 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
         not ids
         and not first_text(merged, "meetingName", "meeting_name", "title", "name")
         and _transcript_value(merged) is None
-        and not first_text(merged, *_SUMMARY_KEYS)
+        and not any(first_text(merged, *keys) for keys in _OVERVIEW_KEYS.values())
     ):
         raise RecordInvalid("detail-unrecognized")
     parse_transcript(_transcript_value(parts.recognition))
@@ -492,7 +448,7 @@ def _enabled(value: Any) -> bool:
 
 
 def _time(row: Row) -> datetime | None:
-    seconds = _first_raw_text(row, "meeting_time_sec", "meetingTimeSec")
+    seconds = raw_text(row, "meeting_time_sec", "meetingTimeSec")
     if seconds:
         try:
             return datetime.fromtimestamp(float(seconds), UTC)
@@ -506,10 +462,10 @@ def _time(row: Row) -> datetime | None:
 
 
 def _listing_fields(row: Row, *, in_favorites: bool, in_trash: bool) -> dict[str, Any]:
-    meeting_id = _first_raw_text(row, "meeting_id", "meetingId", "id", "source_id", "sourceId")
+    meeting_id = raw_text(row, "meeting_id", "meetingId", "id", "source_id", "sourceId")
     if not meeting_id:
         raise RecordInvalid("list-item-id")
-    description = _first_raw_text(
+    description = raw_text(
         row,
         "overview_tc",
         "overviewTc",
@@ -522,7 +478,7 @@ def _listing_fields(row: Row, *, in_favorites: bool, in_trash: bool) -> dict[str
         "summaryEn",
         "summary",
     )
-    recognition = _first_raw_text(row, "recognition_status", "recognitionStatus")
+    recognition = raw_text(row, "recognition_status", "recognitionStatus")
     status: MeetingStatus
     if recognition == "1" or (not recognition and description):
         status = "complete"
@@ -532,13 +488,13 @@ def _listing_fields(row: Row, *, in_favorites: bool, in_trash: bool) -> dict[str
         status = "processing"
     return {
         "meeting_id": meeting_id,
-        "title": _first_raw_text(row, "meeting_name", "meetingName", "title"),
+        "title": raw_text(row, "meeting_name", "meetingName", "title"),
         "time": _time(row),
         "summary": description,
         "summaries": Overviews(
-            tc=_first_raw_text(row, "summary_tc", "summaryTc"),
-            sc=_first_raw_text(row, "summary_sc", "summarySc"),
-            en=_first_raw_text(row, "summary_en", "summaryEn"),
+            tc=raw_text(row, "summary_tc", "summaryTc"),
+            sc=raw_text(row, "summary_sc", "summarySc"),
+            en=raw_text(row, "summary_en", "summaryEn"),
         ),
         "status": status,
         # When Meeting omits a flag, the list the meeting came from implies it.
@@ -597,21 +553,10 @@ def read_record(data: Any, meeting_id: str) -> MeetingRecord:
     info = parts.info
     raw = _transcript_value(recognition)
     overviews = Overviews(
-        tc=_first_raw_text(
-            recognition,
-            "overviewTc",
-            "overview_tc",
-            "summaryTc",
-            "summary_tc",
-            "overview",
-            "summary",
-            "content",
-        ),
-        sc=_first_raw_text(recognition, "overviewSc", "overview_sc", "summarySc", "summary_sc"),
-        en=_first_raw_text(recognition, "overviewEn", "overview_en", "summaryEn", "summary_en"),
+        **{language: raw_text(recognition, *keys) for language, keys in _OVERVIEW_KEYS.items()}
     )
-    recognition_id = _first_raw_text(recognition, "recognition_id", "recognitionId")
-    title = _first_raw_text(info, "meeting_name", "meetingName")
+    recognition_id = raw_text(recognition, "recognition_id", "recognitionId")
+    title = raw_text(info, "meeting_name", "meetingName")
     time_sec = coalesce(info.get("meeting_time_sec"), info.get("meetingTimeSec"))
     fingerprint = json.dumps(
         [
@@ -622,7 +567,7 @@ def read_record(data: Any, meeting_id: str) -> MeetingRecord:
             recognition.get("overview"),
             title,
             info.get("remark"),
-            _first_raw_text(info, "meeting_time_sec", "meetingTimeSec"),
+            raw_text(info, "meeting_time_sec", "meetingTimeSec"),
             recognition_id,
         ],
         ensure_ascii=False,
@@ -668,13 +613,8 @@ def read_audio_url(data: Any) -> str:
 
 
 def _nested_text(value: Any, *keys: str) -> str:
-    current = row_of(value)
-    while current:
-        found = first_text(current, *keys)
-        if found:
-            return found
-        current = row_of(current.get("data"))
-    return ""
+    """The first of ``keys`` holding text at any level of ``value``."""
+    return next(filter(None, (first_text(level, *keys) for level in _levels(value))), "")
 
 
 def read_live_stream(data: Any, origin: str) -> LiveStream:

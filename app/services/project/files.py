@@ -22,13 +22,12 @@ from sqlalchemy import Select, distinct, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.common.filenames import filename_from_key
 from app.errors import ProjectFileLimitError, ProjectFileNotFoundError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
-from app.schemas.project import ProjectFileCreate
+from app.schemas.file import FileSource
 from app.services import file_storage
-from app.services.session.files import assert_files_owned_by, owned_session_file
+from app.services.session.files import resolve_source
 
 # Per-project cap on live file *names*. A new version of a name the project
 # has is never refused: replacing a file must not need a delete first. Also
@@ -71,7 +70,7 @@ async def get(db: AsyncSession, project_id: uuid.UUID, file_id: int) -> ProjectF
     return file
 
 
-async def add(db: AsyncSession, project: Project, body: ProjectFileCreate) -> ProjectFile:
+async def add(db: AsyncSession, project: Project, body: FileSource) -> ProjectFile:
     """Add a file to the project, as a new name or the next version of one.
 
     Raises the refusals of whichever source it came from —
@@ -82,15 +81,24 @@ async def add(db: AsyncSession, project: Project, body: ProjectFileCreate) -> Pr
     :func:`file_storage.confirmed_sizes` and
     :func:`file_storage.clear_orphan_tags`.
     """
-    file = await _from_source(db, body, user_id=project.user_id)
+    source = await resolve_source(db, body, user_id=project.user_id)
+    file = ProjectFile(
+        project_id=project.id,
+        user_id=project.user_id,
+        file_key=source.file_key,
+        filename=source.filename,
+        mime_type=source.mime_type,
+        origin=ProjectFileOrigin.SESSION_FILE
+        if source.origin_session_id
+        else ProjectFileOrigin.UPLOAD,
+        origin_session_id=source.origin_session_id,
+    )
     await _assert_headroom(db, project.id, file.filename)
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
 
-    file.project_id = project.id
-    file.user_id = project.user_id
     file.version = await _next_version(db, project.id, file.filename)
     db.add(file)
     project.updated_at = func.now()
@@ -115,36 +123,6 @@ async def remove(db: AsyncSession, project: Project, file: ProjectFile) -> None:
         .values(deleted_at=func.now())
     )
     project.updated_at = func.now()
-
-
-async def _from_source(db: AsyncSession, body: ProjectFileCreate, *, user_id: int) -> ProjectFile:
-    """The new row's identity and origin, from whichever source the body
-    names, with that source's ownership checked."""
-    if body.upload is not None:
-        upload = body.upload
-        # A key nobody holds passes: it is a fresh upload, knowable only by
-        # whoever minted it.
-        await assert_files_owned_by(db, user_id=user_id, file_keys=[upload.file_key])
-        return ProjectFile(
-            file_key=upload.file_key,
-            filename=upload.filename,
-            mime_type=upload.mime_type,
-            origin=ProjectFileOrigin.UPLOAD,
-        )
-    assert body.session_file is not None  # ProjectFileCreate admits exactly one source
-    bound = await owned_session_file(
-        db,
-        user_id=user_id,
-        session_id=body.session_file.session_id,
-        file_key=body.session_file.file_key,
-    )
-    return ProjectFile(
-        file_key=bound.file_key,
-        filename=bound.filename or filename_from_key(bound.file_key),
-        mime_type=bound.mime_type,
-        origin=ProjectFileOrigin.SESSION_FILE,
-        origin_session_id=bound.session_id,
-    )
 
 
 async def _assert_headroom(db: AsyncSession, project_id: uuid.UUID, filename: str) -> None:

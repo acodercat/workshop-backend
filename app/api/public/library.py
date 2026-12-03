@@ -18,8 +18,8 @@ from app.common.pagination import paginate
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.schemas.file import DownloadUrlResponse
-from app.schemas.library import LibraryFileCreate, LibraryFileRename, LibraryFileResponse
+from app.schemas.file import DownloadUrlResponse, FileSource
+from app.schemas.library import LibraryFileRename, LibraryFileResponse
 from app.services import file_storage
 from app.services.library import files as library_files
 from config import settings
@@ -53,7 +53,7 @@ async def list_library_files(
 @limiter.limit(settings.rate_limit_upload_url)
 async def add_library_file(
     request: Request,
-    body: LibraryFileCreate,
+    body: FileSource,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> LibraryFileResponse:

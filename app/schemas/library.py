@@ -3,31 +3,10 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.common.filenames import validate_input_filename
 from app.models.library_file import LibraryFileOrigin
-from app.schemas.project import SessionFileRef
-from app.schemas.session import FileRef
-
-
-class LibraryFileCreate(BaseModel):
-    """Body of ``POST /api/library/files``: exactly one source.
-
-    The two a project file has (``ProjectFileCreate``): ``upload`` is a file
-    the caller has just PUT to OSS through ``/sessions/upload-url``, and
-    ``session_file`` one already bound to one of the caller's sessions.
-    Either way the library references the object; nothing is copied.
-    """
-
-    upload: FileRef | None = None
-    session_file: SessionFileRef | None = None
-
-    @model_validator(mode="after")
-    def _exactly_one_source(self) -> "LibraryFileCreate":
-        if (self.upload is None) == (self.session_file is None):
-            raise ValueError("Give exactly one of upload or session_file")
-        return self
 
 
 class LibraryFileRename(BaseModel):

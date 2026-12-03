@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import certifi
 from obs import ObsClient
 
-from app.integrations.meeting.records import first_text, row_of
+from app.integrations.meeting.fields import first_text, row_of
 from app.integrations.meeting.transport import MeetingUnavailable
 
 _TIMEOUT_SECONDS = 120
