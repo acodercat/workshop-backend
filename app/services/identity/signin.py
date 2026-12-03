@@ -2,6 +2,11 @@
 
 The endpoints in :mod:`app.api.public.auth` are thin adapters over these
 two functions; the order of steps inside them is the part worth reading.
+
+Unlike other services, these commit: the commit is one of their steps. A
+sign-in whose commit fails must end the session it opened at the provider,
+and a new account's grants come only after it; a sign-out's revocation
+must be committed before the provider is asked.
 """
 
 import logging

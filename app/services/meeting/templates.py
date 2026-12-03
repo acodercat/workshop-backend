@@ -3,7 +3,7 @@
 Built-ins ship with the code and are read-only; copying one is how a user
 starts from it. Every write to a personal template is a compare-and-swap
 on its ``version``, so two tabs editing one template cannot silently
-overwrite each other.
+overwrite each other. The caller commits.
 """
 
 import json
@@ -157,16 +157,15 @@ def _columns(draft: TemplateDraft) -> dict[str, Any]:
     }
 
 
-async def _commit_and_view(db: AsyncSession, user_id: int, row: MeetingTemplate) -> SummaryTemplate:
-    await db.commit()
+async def _view(db: AsyncSession, user_id: int, row: MeetingTemplate) -> SummaryTemplate:
+    await db.flush()
     return _personal(row, await _default_id(db, user_id, [row]))
 
 
 async def create(db: AsyncSession, user_id: int, draft: TemplateDraft) -> SummaryTemplate:
     row = MeetingTemplate(user_id=user_id, version=1, **_columns(draft))
     db.add(row)
-    await db.flush()
-    return await _commit_and_view(db, user_id, row)
+    return await _view(db, user_id, row)
 
 
 async def update_template(
@@ -179,7 +178,7 @@ async def update_template(
         setattr(row, key, value)
     row.version += 1
     row.updated_at = datetime.now(UTC)
-    return await _commit_and_view(db, user_id, row)
+    return await _view(db, user_id, row)
 
 
 async def copy(db: AsyncSession, user_id: int, template_id: str) -> SummaryTemplate:
@@ -212,7 +211,6 @@ async def remove(db: AsyncSession, user_id: int, template_id: str) -> None:
         )
         .values(default_template_id=None)
     )
-    await db.commit()
 
 
 async def set_default(db: AsyncSession, user_id: int, template_id: str) -> SummaryTemplate:
@@ -236,4 +234,3 @@ async def _save_default(db: AsyncSession, user_id: int, template_id: str) -> Non
             set_={"default_template_id": template_id},
         )
     )
-    await db.commit()

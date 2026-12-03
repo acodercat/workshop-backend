@@ -41,7 +41,9 @@ async def create_template(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
 ) -> SummaryTemplate:
-    return await templates.create(db, user.id, body)
+    template = await templates.create(db, user.id, body)
+    await db.commit()
+    return template
 
 
 @router.put("/meeting-library/templates/default")
@@ -50,7 +52,9 @@ async def set_default_template(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
 ) -> SummaryTemplate:
-    return await templates.set_default(db, user.id, body.template_id)
+    template = await templates.set_default(db, user.id, body.template_id)
+    await db.commit()
+    return template
 
 
 @router.post("/meeting-library/templates/imports")
@@ -74,7 +78,9 @@ async def update_template(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
 ) -> SummaryTemplate:
-    return await templates.update_template(db, user.id, template_id, body)
+    template = await templates.update_template(db, user.id, template_id, body)
+    await db.commit()
+    return template
 
 
 @router.post("/meeting-library/templates/{template_id}/copies", status_code=status.HTTP_201_CREATED)
@@ -83,7 +89,9 @@ async def copy_template(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
 ) -> SummaryTemplate:
-    return await templates.copy(db, user.id, template_id)
+    template = await templates.copy(db, user.id, template_id)
+    await db.commit()
+    return template
 
 
 @router.delete("/meeting-library/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -93,3 +101,4 @@ async def delete_template(
     user: User = Depends(authenticate_and_get_user),
 ) -> None:
     await templates.remove(db, user.id, template_id)
+    await db.commit()

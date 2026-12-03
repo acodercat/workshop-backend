@@ -19,7 +19,6 @@ from app.errors import (
     MeetingNotFoundError,
     MeetingServiceUnavailableError,
     RecordingTooLargeError,
-    RecordingWindowInvalidError,
 )
 from app.schemas.file import UploadUrlResponse
 from app.schemas.meeting import (
@@ -269,7 +268,9 @@ async def start_live_recording(
     """Open Meeting's live interpretation and a recording to capture it.
     The browser connects to the returned stream itself for captions, and
     sends the audio and the finalized lines here."""
-    return await recordings.start_live(ctx, db, body)
+    session = await recordings.start_live(ctx, db, body)
+    await db.commit()
+    return session
 
 
 @router.post("/meeting-recordings/{recording_id}/streams", status_code=status.HTTP_201_CREATED)
@@ -302,6 +303,7 @@ async def register_recording_upload(
     recording_id = await recordings.register_upload(
         db, principal.user.id, body, session_id=principal.session_id
     )
+    await db.commit()
     return RecordingCreated(id=recording_id)
 
 
@@ -344,9 +346,8 @@ async def append_recording_audio(
         recordings.MAX_WINDOW_BYTES,
         too_large=RecordingTooLargeError("An audio window is at most ten seconds."),
     )
-    if not pcm or len(pcm) % recordings.BYTES_PER_SAMPLE:
-        raise RecordingWindowInvalidError("An audio window is whole 16-bit samples.")
     created = await recordings.append_audio(db, principal.user.id, recording_id, seq=seq, pcm=pcm)
+    await db.commit()
     return Response(status_code=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
@@ -359,6 +360,7 @@ async def add_recording_line(
     db: AsyncSession = Depends(get_db),
 ) -> LineTranslation:
     translation = await recordings.add_line(ctx, db, recording_id, seq=seq, line=body)
+    await db.commit()
     return LineTranslation(translation=translation)
 
 
@@ -386,6 +388,7 @@ async def finish_recording(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await recordings.finish(db, principal.user.id, recording_id, units=body.units)
+    await db.commit()
 
 
 @router.delete("/meeting-recordings/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -394,8 +397,12 @@ async def dismiss_recording(
     principal: Principal = Depends(authenticate_session),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a failed recording. Any other is ``recording_conflict``."""
-    await recordings.dismiss(db, principal.user.id, recording_id)
+    """Delete a failed recording, then its upload. Any other is
+    ``recording_conflict``."""
+    media_key = await recordings.dismiss(db, principal.user.id, recording_id)
+    await db.commit()
+    if media_key:
+        await recordings.release_upload(media_key)
 
 
 @router.post("/meeting-recordings/{recording_id}/retry", status_code=status.HTTP_202_ACCEPTED)
@@ -405,3 +412,4 @@ async def retry_recording(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await recordings.retry(db, principal.user.id, recording_id, session_id=principal.session_id)
+    await db.commit()

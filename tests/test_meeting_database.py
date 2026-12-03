@@ -222,6 +222,7 @@ async def test_a_dismissed_recording_takes_its_audio_with_it() -> None:
 
     async with AsyncSessionLocal() as db:
         await recordings.dismiss(db, user_id, str(recording_id))
+        await db.commit()
 
     async with AsyncSessionLocal() as db:
         assert await db.get(MeetingRecording, recording_id) is None

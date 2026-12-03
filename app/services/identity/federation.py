@@ -51,21 +51,21 @@ async def resolve_user(
     found = await _find(db, identity)
     if found is None:
         try:
-            user = await provision_user(db, name=identity.display_name, email=identity.email)
-            link = UserIdentity(
-                user_id=user.id,
-                provider=identity.provider,
-                issuer=identity.issuer,
-                subject=identity.subject,
-            )
-            db.add(link)
-            await db.flush()
+            async with db.begin_nested():
+                user = await provision_user(db, name=identity.display_name, email=identity.email)
+                link = UserIdentity(
+                    user_id=user.id,
+                    provider=identity.provider,
+                    issuer=identity.issuer,
+                    subject=identity.subject,
+                )
+                db.add(link)
         except IntegrityError:
             # Two first sign-ins for one identity, racing. Both provisioned
             # an account; ``uq_user_identity_subject`` let one link through
             # and this is the other. Its half-built account goes with the
-            # rollback, and the winner's is the one that exists.
-            await db.rollback()
+            # savepoint — the caller's transaction stands — and the winner's
+            # is the one that exists.
             found = await _find(db, identity)
             if found is None:
                 raise

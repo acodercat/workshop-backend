@@ -3,8 +3,13 @@
 The request-side half: starting a live recording, taking its audio and
 caption lines, reopening its caption stream, closing it, registering an
 upload, retrying or dismissing a failure, and reading a recording's state
-or the list of those still on their way. Handing the closed recording to Meeting is the background half,
-:mod:`app.workers.meeting_archiver`.
+or the list of those still on their way. Handing the closed recording to
+Meeting is the background half, :mod:`app.workers.meeting_archiver`.
+
+The caller commits. Two functions end the transaction themselves, because
+they call Meeting afterwards and a pooled connection must not idle in a
+transaction for that long: :func:`reopen_stream` ends its read, and
+:func:`add_line` commits the line before asking for its translation.
 """
 
 import asyncio
@@ -23,6 +28,7 @@ from app.errors import (
     RecordingMediaUnsupportedError,
     RecordingNotFoundError,
     RecordingTooLargeError,
+    RecordingWindowInvalidError,
 )
 from app.integrations.meeting.output import OutputError
 from app.integrations.meeting.transport import (
@@ -218,7 +224,7 @@ async def start_live(ctx: MeetingContext, db: AsyncSession, body: LiveStart) -> 
         target=body.target,
     )
     db.add(row)
-    await db.commit()
+    await db.flush()
     return LiveSession(id=str(row.id), stream=stream)
 
 
@@ -239,12 +245,14 @@ async def reopen_stream(ctx: MeetingContext, db: AsyncSession, recording_id: str
 async def append_audio(
     db: AsyncSession, user_id: int, recording_id: str, *, seq: int, pcm: bytes
 ) -> bool:
-    """Store one audio window. Returns whether it was new.
+    """Store one audio window of whole samples. Returns whether it was new.
 
     Windows must arrive in order. A window sent again — a retry after a
     lost response — is accepted if it is the same bytes, and refused if
     it is not, because then two different recordings claim one position.
     """
+    if not pcm or len(pcm) % BYTES_PER_SAMPLE:
+        raise RecordingWindowInvalidError("An audio window is whole 16-bit samples.")
     row = await owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
     if seq < row.units:
         stored = (
@@ -266,7 +274,7 @@ async def append_audio(
     row.units += 1
     row.samples += len(pcm) // BYTES_PER_SAMPLE
     row.updated_at = datetime.now(UTC)
-    await db.commit()
+    await db.flush()
     return True
 
 
@@ -279,9 +287,11 @@ async def add_line(
     Idempotent by ``seq``; the same position with different content is a
     conflict. Translation failures do not fail the request — the caption
     is what matters during a meeting — except a lost session, which would
-    fail every later request too.
+    fail every later request too. So the line is committed before Meeting
+    is asked; the translation is the caller's to commit.
     """
     row = await owned(db, ctx.user_id, recording_id, kind=RecordingKind.LIVE)
+    # A live recording always has a target; the column allows none for uploads.
     if row.status != RecordingStatus.RECORDING or row.target is None:
         raise RecordingConflictError("The recording is closed.")
     target = row.target
@@ -315,7 +325,6 @@ async def add_line(
         .where(MeetingRecordingLine.recording_id == row.id, MeetingRecordingLine.seq == seq)
         .values(translation=translation)
     )
-    await db.commit()
     return translation
 
 
@@ -328,7 +337,7 @@ async def finish(db: AsyncSession, user_id: int, recording_id: str, *, units: in
         raise RecordingConflictError("The recording is closed, or audio is missing.")
     row.status = RecordingStatus.ARCHIVING
     row.updated_at = datetime.now(UTC)
-    await db.commit()
+    await db.flush()
 
 
 async def retry(
@@ -345,22 +354,20 @@ async def retry(
     row.lease_token = None
     row.identity_session_id = session_id
     row.updated_at = datetime.now(UTC)
-    await db.commit()
+    await db.flush()
 
 
-async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> None:
+async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> str | None:
     """Delete a failed recording — the user giving up on it, retryable or
-    not — and let its upload go. Its windows and lines go with it (``ON
-    DELETE CASCADE``); the uploaded object is released after the commit
-    (:func:`release_upload`)."""
+    not. Its windows and lines go with it (``ON DELETE CASCADE``). Returns
+    its uploaded object's key, for the caller to :func:`release_upload`
+    after the commit."""
     row = await owned(db, user_id, recording_id, for_update=True)
     if row.status != RecordingStatus.FAILED:
         raise RecordingConflictError("Only a failed recording can be dismissed.")
-    media_key = row.media_key
     await db.delete(row)
-    await db.commit()
-    if media_key:
-        await release_upload(media_key)
+    await db.flush()
+    return row.media_key
 
 
 async def release_upload(media_key: str) -> None:
@@ -398,7 +405,7 @@ async def register_upload(
 
     The object must exist and fit the size cap (read back from storage —
     the browser's claim is not trusted), and its orphan tag is cleared
-    *before* the row is committed: a recording must never exist whose file
+    *before* the row is written: a recording must never exist whose file
     the bucket's cleanup rule may still delete. Clearing is idempotent, so
     a retry after a failure here is safe.
     """
@@ -427,7 +434,6 @@ async def register_upload(
             .returning(MeetingRecording.id)
         )
     ).scalar_one_or_none()
-    await db.commit()
     if recording_id is None:
         raise RecordingConflictError("This upload is already a recording.")
     return str(recording_id)
