@@ -9,7 +9,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
@@ -22,14 +21,9 @@ from app.schemas.file import FileSource
 from app.services import file_storage
 from app.services.library import files as library_files
 from app.services.session import files as session_files
+from tests.compiled_sql import compiled_sql
 
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
 
 
 def _refusal(constraint: str) -> IntegrityError:
@@ -51,11 +45,11 @@ class _Db:
         self.steps: list[str] = []
 
     async def scalar(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
         return self.answers.pop(0)
 
     async def execute(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
 
     def add(self, row: LibraryFile) -> None:
         self.added.append(row)
@@ -72,14 +66,14 @@ def _upload(filename: str = "report.pdf") -> FileSource:
 
 class TestLive:
     def test_the_users_live_files_newest_first(self) -> None:
-        sql = _sql(library_files.live(7))
+        sql = compiled_sql(library_files.live(7))
         assert "library_file.user_id = 7" in sql
         assert "library_file.deleted_at IS NULL" in sql
         assert "ORDER BY library_file.created_at DESC, library_file.id DESC" in sql
         assert "ILIKE" not in sql
 
     def test_a_search_matches_names_literally(self) -> None:
-        sql = _sql(library_files.live(7, search="q3_report"))
+        sql = compiled_sql(library_files.live(7, search="q3_report"))
         # The underscore is the user's, not a wildcard: it is escaped, and
         # the clause says with what.
         assert "library_file.filename ILIKE" in sql

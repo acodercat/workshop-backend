@@ -8,10 +8,9 @@ RUNNING-guarded session flip) are asserted in isolation.
 
 import uuid
 
-from sqlalchemy.dialects import postgresql
-
 from app.services.session import recovery
 from app.services.session.recovery import cancel_unclaimed_turn, fail_abandoned_turn
+from tests.compiled_sql import compiled_sql
 
 
 class _FakeResult:
@@ -30,15 +29,6 @@ class _FakeDb:
         self.statements.append(statement)
         rowcount = self._rowcounts.pop(0) if self._rowcounts else 0
         return _FakeResult(rowcount)
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": True},
-        )
-    )
 
 
 async def test_flips_session_when_turn_was_flipped() -> None:
@@ -68,7 +58,7 @@ async def test_turn_update_excludes_live_leases_and_terminal_turns() -> None:
     db = _FakeDb(rowcounts=[1])
     await fail_abandoned_turn(db, session_id=uuid.uuid4())
 
-    turn_sql = _sql(db.statements[0])
+    turn_sql = compiled_sql(db.statements[0])
     # Only non-terminal turns are eligible.
     assert "status IN ('PENDING', 'RUNNING')" in turn_sql
     # A worker actively heartbeating keeps a fresh lease — exclude it.
@@ -86,7 +76,7 @@ async def test_session_flip_is_running_guarded() -> None:
     session_id = uuid.uuid4()
     await fail_abandoned_turn(db, session_id=session_id)
 
-    session_sql = _sql(db.statements[1])
+    session_sql = compiled_sql(db.statements[1])
     # Mirror the worker's flip: only a still-RUNNING session is touched, so
     # a racing real terminal write is never clobbered.
     assert "status = 'RUNNING'" in session_sql
@@ -142,7 +132,7 @@ async def test_cancel_turn_update_targets_only_pending(monkeypatch) -> None:
     db = _FakeDb(rowcounts=[1])
     await cancel_unclaimed_turn(db, session_id=uuid.uuid4())
 
-    turn_sql = _sql(db.statements[0])
+    turn_sql = compiled_sql(db.statements[0])
     # Only an *unclaimed* (PENDING) turn is hard-cancelled — a RUNNING turn
     # must go through pub/sub so the worker can persist partial output.
     assert "status = 'PENDING'" in turn_sql
@@ -158,7 +148,7 @@ async def test_cancel_session_flip_running_guarded(monkeypatch) -> None:
     session_id = uuid.uuid4()
     await cancel_unclaimed_turn(db, session_id=session_id)
 
-    session_sql = _sql(db.statements[1])
+    session_sql = compiled_sql(db.statements[1])
     assert "status = 'RUNNING'" in session_sql
     assert "'CANCELLED'" in session_sql
     assert str(session_id) in session_sql

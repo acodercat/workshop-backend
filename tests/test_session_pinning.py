@@ -7,19 +7,13 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.api.public import session as endpoint
 from app.errors import SessionPinLimitError
 from app.models.session import AgentType, Session, SessionStatus, Tier
 from app.schemas.session import SessionUpdate
 from app.services.session import pinning
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+from tests.compiled_sql import compiled_sql
 
 
 def _session(*, pinned: bool) -> Session:
@@ -72,7 +66,7 @@ class TestSetPinned:
 
         assert session.pinned_at is None
         # The cap counts only the owner's live, pinned sessions.
-        sql = _sql(db.scalar.await_args.args[0])
+        sql = compiled_sql(db.scalar.await_args.args[0])
         assert "session.user_id = 7" in sql
         assert "session.deleted_at IS NULL" in sql
         assert "session.pinned_at IS NOT NULL" in sql
@@ -189,5 +183,5 @@ async def test_the_list_puts_pinned_sessions_first() -> None:
         current_user=SimpleNamespace(id=7),
     )
 
-    page_sql = _sql(db.statements[-1])
+    page_sql = compiled_sql(db.statements[-1])
     assert "ORDER BY session.pinned_at DESC NULLS LAST, session.updated_at DESC" in page_sql

@@ -4,6 +4,8 @@ raw bodies with a size cap.
 Lives at the surface-agnostic level (like ``app/api/dependencies.py``)
 because a skill bundle arrives the same way whether a user or an
 operator sends it, and the cap must be enforced the same way on both.
+Raw bodies — a meeting recording's audio, a template document — are read
+by :func:`read_capped_body`.
 
 The form is read **inside the handler**, not through a declared
 ``UploadFile`` / ``Form`` parameter: FastAPI reads a declared body before

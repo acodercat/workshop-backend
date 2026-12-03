@@ -13,16 +13,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.errors import ConcurrentTaskLimitError, InsufficientCreditsError
 from app.workers import message_queue_dispatcher as dispatcher
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+from tests.compiled_sql import compiled_sql
 
 
 class _Rows:
@@ -46,7 +40,7 @@ async def test_selects_completed_sessions_whose_queue_nobody_holds() -> None:
 
     await dispatcher._list_candidates(db)
 
-    sql = _sql(db.statement)
+    sql = compiled_sql(db.statement)
     # Driven from the queue, so only sessions that have one are read.
     assert "session.id IN (SELECT queued_message.session_id" in sql
     # A cancelled or failed turn is not selected: its queue waits for the user.
@@ -106,7 +100,11 @@ def _patch(monkeypatch, *, queue_length: int = 2, awaits_answer: bool = False, d
 
 
 def _held(db: _FakeDb) -> list[str]:
-    return [_sql(statement) for statement in db.statements if "held_at" in _sql(statement)]
+    return [
+        compiled_sql(statement)
+        for statement in db.statements
+        if "held_at" in compiled_sql(statement)
+    ]
 
 
 async def test_sends_the_head_of_the_queue(monkeypatch) -> None:

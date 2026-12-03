@@ -205,13 +205,23 @@ A user's library of kept files exists only on this branch: `app/api/public/libra
 `tests/test_library_files.py`, and migration `4d9c816e0a12` (rooted at this branch's head
 `08eaedf50589`). It touches shared code in two places, both in files metaseq also edits:
 
-- `app/services/session/files.py`: `owned_session_file` (moved here from
-  `app/services/project/files.py`'s private `_session_file`, which now calls it), and a
-  `library_file` branch in `assert_files_owned_by` and in `assert_upload_quota`. A merge that
+- `app/services/session/files.py`: `owned_session_file` and `resolve_source` (moved here
+  from `app/services/project/files.py`, which now calls them, with its `ProjectFileCreate`
+  become `app/schemas/file.py#FileSource`), and a `library_file` branch in
+  `assert_files_owned_by` and in `assert_upload_quota`. A merge that
   takes metaseq's side of either function drops the library from the ownership check or the
   quota — `tests/test_session_file_binding.py` and `tests/test_session_file_quota.py` count the
   three tables and fail if it does.
 - `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`: the registrations.
+
+## Contacts (`office`)
+
+A user's contacts (人脉库) exist only on this branch: `app/api/public/contact.py`,
+`app/services/contact/`, `app/common/phone.py`, `app/models/contact.py`, `app/schemas/contact.py`,
+`tests/test_contacts.py`, and migration `63f437579997` (on top of the library's `4d9c816e0a12`).
+Shared files touched: the registrations in `app/api/public/router.py`, `app/models/__init__.py`
+and `app/errors.py`, and `app/common/search.py#ilike_contains`, which takes an expression as well
+as a column.
 
 ## Excluding local sign-in (`office`)
 
@@ -219,7 +229,7 @@ Customers sign in through Meeting (`app/services/identity/`); metaseq still
 signs them in locally. Its auth code lands as modify/delete conflicts once
 deleted here — resolve `git rm` — or as silent additions, which go too:
 
-- `app/services/auth/`, `tests/test_{email_change,password_login,register_enumeration,sudo_gate,verification_cooldown}.py`, `scripts/{create_invite_code,seed_users,test_send_verify_email}.py`
+- `app/services/auth/`, `tests/test_{email_change,password_login,register_enumeration,sudo_gate,verification_cooldown}.py`, `scripts/{create_invite_code,seed_users,test_send_verify_email,activate_and_notify,notify_activated_users,merge_88_112}.py`, and the account-activated email in `app/services/email/templates.py`
 - endpoints `POST /auth/access-tokens-by-code`, `POST /me/verification-codes`, `PUT /me/password`, `POST /me/email/verification-codes`, `PUT /me/email`
 - `config.py`: `register_code_*`; `app/services/redis.py`: `email_verify` / `email_change` / `sudo_code` keys; `app/services/email/templates.py`: the `*_verification` renderers
 - `user.token_version` and `user_email_key` are dropped in `e4b8a1c6d9f2`, and `user.password_hash` in `a73ebb235d0c`: a metaseq `User` that declares any of them is a column this database does not have

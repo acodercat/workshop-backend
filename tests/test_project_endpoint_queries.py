@@ -4,15 +4,8 @@ against a live stack."""
 
 import uuid
 
-from sqlalchemy.dialects import postgresql
-
 from app.api.public import project as endpoint
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+from tests.compiled_sql import compiled_sql
 
 
 class TestMovedOut:
@@ -20,7 +13,7 @@ class TestMovedOut:
 
     def test_moves_out_every_session_pointing_at_the_project(self) -> None:
         project_id = uuid.uuid4()
-        sql = _sql(endpoint._moved_out(project_id))
+        sql = compiled_sql(endpoint._moved_out(project_id))
         assert "SET project_id=NULL" in sql
         # Soft-deleted sessions too: nothing may be left pointing at a
         # deleted project.
@@ -30,5 +23,5 @@ class TestMovedOut:
     def test_keeps_each_sessions_updated_at(self) -> None:
         # ``onupdate`` would stamp now() and lift every moved session to the
         # top of the recent list.
-        sql = _sql(endpoint._moved_out(uuid.uuid4()))
+        sql = compiled_sql(endpoint._moved_out(uuid.uuid4()))
         assert "updated_at=session.updated_at" in sql

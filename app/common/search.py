@@ -1,8 +1,9 @@
 r"""Substring matching for the paginated list endpoints' ``search`` filter.
 
-``GET /sessions``, ``/sessions/files`` and ``/sessions/sites`` all offer
-the same ``search`` parameter and must answer identically for the same
-input, so the matching is built here rather than per endpoint.
+Every list endpoint with a ``search`` parameter — ``GET /sessions``,
+``/sessions/files``, ``/sessions/sites``, ``/library/files`` and
+``/contacts`` — must answer identically for the same input, so the
+matching is built here rather than per endpoint.
 """
 
 from sqlalchemy import ColumnElement

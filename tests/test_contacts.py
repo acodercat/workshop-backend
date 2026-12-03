@@ -6,19 +6,13 @@ check's place before the write, and the form the body is stored in.
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy.dialects import postgresql
 
 from app.common.phone import normalize_phone, phone_query
 from app.errors import ContactDuplicateError, ContactNotFoundError
 from app.models.contact import Contact
 from app.schemas.contact import CONTACT_VALUES_MAX, ContactCreate, ContactInput
 from app.services.contact import contacts
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+from tests.compiled_sql import compiled_sql
 
 
 class _Rows:
@@ -41,11 +35,11 @@ class _Db:
         self.added: list[Contact] = []
 
     async def scalar(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
         return self.scalar_answer
 
     async def scalars(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
         self.steps.append("checked")
         return _Rows(self.scalars_answer)
 
@@ -123,14 +117,14 @@ class TestInput:
 
 class TestLive:
     def test_the_users_live_contacts_by_name(self) -> None:
-        sql = _sql(contacts.live(7))
+        sql = compiled_sql(contacts.live(7))
         assert "contact.user_id = 7" in sql
         assert "contact.deleted_at IS NULL" in sql
         assert "ORDER BY contact.name, contact.id" in sql
         assert "ILIKE" not in sql
 
     def test_a_search_reads_every_field_that_identifies_someone(self) -> None:
-        sql = _sql(contacts.live(7, search="hk_ai"))
+        sql = compiled_sql(contacts.live(7, search="hk_ai"))
         for column in ("contact.name", "contact.organization", "contact.job_title"):
             assert f"{column} ILIKE" in sql
         assert "array_to_string(contact.emails" in sql
@@ -140,11 +134,11 @@ class TestLive:
         assert "array_to_string(contact.phones" not in sql
 
     def test_text_with_digits_in_it_is_not_a_number(self) -> None:
-        sql = _sql(contacts.live(7, search="张伟2"))
+        sql = compiled_sql(contacts.live(7, search="张伟2"))
         assert "array_to_string(contact.phones" not in sql
 
     def test_a_number_is_searched_by_its_digits(self) -> None:
-        sql = _sql(contacts.live(7, search="+852 9123-4567"))
+        sql = compiled_sql(contacts.live(7, search="+852 9123-4567"))
         # Only the phones' clause is given the bare digits.
         assert "array_to_string(contact.phones, ' ') ILIKE '%%85291234567%%'" in sql
 

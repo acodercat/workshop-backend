@@ -9,7 +9,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.errors import FileRetentionFailedError, ProjectFileLimitError
 from app.models.project import Project
@@ -18,15 +17,10 @@ from app.schemas.file import FileSource
 from app.services import file_storage
 from app.services.project import files as project_files
 from app.services.session import files as session_files
+from tests.compiled_sql import compiled_sql
 
 PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
 
 
 class _Db:
@@ -38,11 +32,11 @@ class _Db:
         self.added: list[ProjectFile] = []
 
     async def scalar(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
         return self.answers.pop(0)
 
     async def execute(self, statement):
-        self.statements.append(_sql(statement))
+        self.statements.append(compiled_sql(statement))
 
     def add(self, row: ProjectFile) -> None:
         self.added.append(row)
@@ -61,7 +55,7 @@ def _upload(filename: str = "report.pdf") -> FileSource:
 
 class TestLatest:
     def test_each_live_names_highest_version(self) -> None:
-        sql = _sql(project_files.latest(PROJECT_ID))
+        sql = compiled_sql(project_files.latest(PROJECT_ID))
         assert "DISTINCT ON (project_file.filename)" in sql
         assert "ORDER BY project_file.filename, project_file.version DESC" in sql
         assert "project_file.deleted_at IS NULL" in sql

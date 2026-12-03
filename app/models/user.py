@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 class UserStatus(StrEnum):
     """Lifecycle status of a user account.
 
-    - ``ACTIVE`` — can log in. Default for fresh inserts: a valid
-      invite code is the access grant, so registration activates
-      immediately.
+    - ``ACTIVE`` — can sign in. Default for fresh inserts: the identity
+      provider vouching for someone is the access grant, so an account is
+      active from its first sign-in.
     - ``DISABLED`` — manually disabled by an admin; login refused.
     - ``SUSPENDED`` — temporarily blocked (e.g. risk control); login refused.
 

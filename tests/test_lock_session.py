@@ -9,11 +9,11 @@ isolation.
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.errors import SessionNotFoundError
 from app.models.session import Session, SessionStatus
 from app.services.session.enqueue import _lock_session
+from tests.compiled_sql import compiled_sql
 
 
 class _Result:
@@ -32,15 +32,6 @@ class _Db:
     async def execute(self, statement):
         self.statement = statement
         return _Result(self._value)
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": True},
-        )
-    )
 
 
 async def test_returns_locked_live_session() -> None:
@@ -66,6 +57,6 @@ async def test_locks_only_live_rows() -> None:
 
     await _lock_session(db, db._value.id)
 
-    sql = _sql(db.statement)
+    sql = compiled_sql(db.statement)
     assert "deleted_at IS NULL" in sql
     assert "FOR UPDATE" in sql

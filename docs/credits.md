@@ -283,7 +283,7 @@ note is short because the org concept here is identity-only for V3.
 | **rate snapshot** | The frozen copy of the rate-card row stored on the reservation. Settle uses this, not the live `settings.credit_rates`. |
 | **rate card** | `settings.credit_rates`: per-model `{in_per_1k_usd, out_per_1k_usd, token_markup, model_fee_credits, reserve_max_output_tokens}` plus global `credit_per_second_credits`. |
 | **token markup** | Multiplier on token provider cost only. Covers gross margin + FX volatility for the LLM-cost component. |
-| **welcome grant** | One-time TOPUP at registration. `settings.credit_welcome_grant_credits`, default 500 (= \$5 at the post-2026-05 peg). |
+| **welcome grant** | One-time TOPUP at registration. `settings.credit_welcome_grant_credits`, default 100,000 (= \$1,000 at the post-2026-05 peg). |
 | **invariant** | `user.credit_balance == SUM(credit_ledger.amount)`. Always. Cron-checkable. |
 
 ---

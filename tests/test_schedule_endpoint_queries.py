@@ -11,7 +11,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.api.public import schedule as endpoint
 from app.errors import (
@@ -23,12 +22,7 @@ from app.errors import (
 )
 from app.models.schedule import ScheduleSkipReason
 from app.models.session_turn import SessionTurnStatus, TerminationReason
-
-
-def _sql(statement) -> str:
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+from tests.compiled_sql import compiled_sql
 
 
 class TestUnreadPredicate:
@@ -40,7 +34,7 @@ class TestUnreadPredicate:
     """
 
     def test_counts_only_occurrences_with_an_outcome(self):
-        sql = _sql(endpoint._unread(1))
+        sql = compiled_sql(endpoint._unread(1))
         assert "schedule_run.read_at IS NULL" in sql
         # A skipped occurrence is news at once.
         assert "schedule_run.skip_reason IS NOT NULL" in sql
@@ -51,15 +45,15 @@ class TestUnreadPredicate:
 
     def test_a_deleted_session_is_not_news(self):
         # The user closed that book; badging it would reopen it for them.
-        assert "session.deleted_at IS NULL" in _sql(endpoint._unread(1))
+        assert "session.deleted_at IS NULL" in compiled_sql(endpoint._unread(1))
 
     def test_it_is_scoped_to_one_owner(self):
-        assert "schedule_run.user_id = 7" in _sql(endpoint._unread(7))
+        assert "schedule_run.user_id = 7" in compiled_sql(endpoint._unread(7))
 
     def test_the_joins_are_outer(self):
         # An inner join would silently drop every skipped occurrence — the
         # ones with no session are exactly what the badge is for.
-        sql = _sql(endpoint._unread(1))
+        sql = compiled_sql(endpoint._unread(1))
         assert "LEFT OUTER JOIN session" in sql
         assert "LEFT OUTER JOIN LATERAL" in sql
 
@@ -121,7 +115,7 @@ class TestAcknowledgingWhatTheListObserved:
         )
 
         (update,) = statements
-        sql = _sql(update)
+        sql = compiled_sql(update)
         assert "schedule_run.id IN (3, 4)" in sql
         # The ids came from a response, but the body is the caller's to write.
         assert "schedule_run.user_id = 7" in sql
@@ -305,14 +299,14 @@ class TestEditsLockTheRow:
     async def test_for_update_is_what_the_lookup_sends(self):
         db = self._CapturingDb()
         await endpoint._get_or_404(db, 3, 7, for_update=True)
-        sql = _sql(db.statement)
+        sql = compiled_sql(db.statement)
         assert sql.endswith("FOR UPDATE")
         assert "schedule.user_id = 7" in sql
 
     async def test_a_plain_lookup_takes_no_lock(self):
         db = self._CapturingDb()
         await endpoint._get_or_404(db, 3, 7)
-        assert "FOR UPDATE" not in _sql(db.statement)
+        assert "FOR UPDATE" not in compiled_sql(db.statement)
 
 
 class TestRunResponse:
@@ -445,7 +439,7 @@ class TestProject:
         assert (
             "LEFT OUTER JOIN project ON project.id = schedule.project_id"
             " AND project.deleted_at IS NULL"
-        ) in _sql(db.statement)
+        ) in compiled_sql(db.statement)
 
 
 class TestRunDuration:
