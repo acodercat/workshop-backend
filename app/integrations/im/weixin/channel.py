@@ -17,7 +17,6 @@ import httpx
 
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
-    ChannelRejected,
     ChannelUnavailable,
     Credential,
     InboundMessage,
@@ -84,7 +83,7 @@ class WeixinChannel:
             except api.WeixinRefused as refusal:
                 if refusal.code == api.SESSION_EXPIRED:
                     raise ChannelAuthExpired(str(refusal)) from None
-                raise ChannelRejected(str(refusal)) from None
+                raise ChannelUnavailable(str(refusal)) from None
             except httpx.HTTPError as failure:
                 raise ChannelUnavailable(f"send: {failure!r}") from None
 

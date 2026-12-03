@@ -6,10 +6,10 @@ has no ``if platform == …`` in it.
 
 Two tokens are opaque to everyone but the adapter that issued them:
 
-- ``reply_context`` — what the platform wants handed back with a reply to
-  the latest message of a chat (WeChat's ``context_token``, WeCom's
-  ``req_id``). The application stores the latest one per chat and returns it
-  in :class:`Recipient`.
+- ``reply_context`` — what a platform wants handed back with a reply to
+  the latest message of a chat (WeChat's ``context_token``), or ``None``
+  where it wants nothing. The application stores the latest one per chat
+  and returns it in :class:`Recipient`.
 - the *cursor* — where a polled feed was read up to. An adapter that polls
   reports it through :meth:`InboundSink.checkpoint` and is given it back
   when the channel is next opened; one that is pushed to never reports any.
@@ -108,17 +108,13 @@ class ChatChannel(Protocol):
 
 class ChannelError(Exception):
     """A platform refused or could not be reached. Adapters raise one of
-    the four subclasses; the application acts on which."""
+    the three subclasses; the application acts on which."""
 
 
 class ChannelUnavailable(ChannelError):
-    """Not now — the network, a rate limit, a platform outage. Trying again
-    later may work."""
-
-
-class ChannelRejected(ChannelError):
-    """Not this message — the platform will never take it (its reply window
-    has closed, the chat is gone). Trying again cannot work."""
+    """Not now — the network, a rate limit, a refusal the platform does not
+    explain. Trying again later may work; the application decides when to
+    stop trying."""
 
 
 class ChannelAuthExpired(ChannelError):

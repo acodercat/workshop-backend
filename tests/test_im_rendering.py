@@ -79,7 +79,7 @@ def test_delivered_files_follow_the_answer_as_links() -> None:
     files = [DeliveredFile("报告.pdf", "https://oss.example/r")]
 
     assert render_turn(COMPLETE, TerminationReason.COMPLETED, [_text("写好了。")], files) == (
-        "写好了。\n\n[报告.pdf](https://oss.example/r)"
+        "写好了。\n\n[报告.pdf](https://oss.example/r)\n（链接 7 天内有效）"
     )
 
 

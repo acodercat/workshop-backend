@@ -19,9 +19,12 @@ credential was replaced gets a new task.
 
 **One holder per account.** A platform allows one connection per account,
 and this process may run on several hosts, so a task holds a Redis lease on
-its account for as long as it is connected. A host that cannot get the
-lease waits and asks again — which is also how a second host takes over
-from one that died, once the dead one's lease runs out.
+its account for as long as it is connected, and lets the connection go the
+moment it cannot keep the lease. A host that cannot get the lease waits and
+asks again — which is also how a second host takes over from one that died,
+once the dead one's lease runs out. The account's state is written only
+under the credential the channel was opened with (:mod:`app.services.im.accounts`),
+so a channel that has been superseded cannot overwrite it.
 
 **Replies leave on the channel that is held.** Some platforms answer on the
 very connection the message came in on, so the outbox runs here, over the
@@ -43,7 +46,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import redis.asyncio as aioredis
-from redis.exceptions import LockError
+from redis.asyncio.lock import Lock
+from redis.exceptions import LockError, RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,9 +61,10 @@ from app.integrations.im.protocol import (
     Recipient,
 )
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
-from app.services.im import accounts, outbox
+from app.services.im import accounts
 from app.services.im.credentials import CredentialUnreadable, unseal
 from app.services.im.inbox import Inbox, sweep_inbound
+from app.services.im.outbox import Outbox
 from app.services.im.platforms import spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL, SETTLE_NOTIFY_CHANNEL
 from app.workers.pubsub import subscribe_forever
@@ -101,6 +106,7 @@ class _Gateway:
         self._holders: dict[int, _Holder] = {}
         # The channels that are open right now, by account id.
         self._channels: dict[int, ChatChannel] = {}
+        self._outbox = Outbox()
 
     async def run(self) -> None:
         accounts_changed = asyncio.Event()
@@ -160,13 +166,17 @@ class _Gateway:
         while True:
             opened_at = time.monotonic()
             try:
-                async with _lease(self._redis, account_id):
-                    await self._run_channel(account_id, sealed_credential)
+                async with _lease(self._redis, account_id) as lease:
+                    await _until_either_ends(
+                        self._run_channel(account_id, sealed_credential), _keep_lease(lease)
+                    )
             except asyncio.CancelledError:
                 raise
             except _LeaseHeld:
                 await asyncio.sleep(_RECONCILE_SECONDS)
                 continue
+            except _LeaseLost:
+                logger.warning("im gateway: lease on account %s lost", account_id)
             except (ChannelAuthExpired, CredentialUnreadable) as failure:
                 fault = (
                     ImChannelFault.AUTH_EXPIRED
@@ -174,18 +184,28 @@ class _Gateway:
                     else ImChannelFault.CREDENTIAL_UNREADABLE
                 )
                 logger.warning("im gateway: account %s needs reconnecting — %s", account_id, fault)
-                await _write(accounts.require_reauthorization, account_id, fault)
+                await _write(accounts.require_reauthorization, account_id, sealed_credential, fault)
                 return
             except ChannelSuperseded:
                 logger.warning("im gateway: account %s superseded", account_id)
-                await _write(accounts.record_channel_fault, account_id, ImChannelFault.SUPERSEDED)
+                await _write(
+                    accounts.record_channel_fault,
+                    account_id,
+                    sealed_credential,
+                    ImChannelFault.SUPERSEDED,
+                )
                 await asyncio.sleep(_SUPERSEDED_WAIT_SECONDS)
                 continue
             except ChannelError as failure:
                 logger.info("im gateway: account %s channel down — %s", account_id, failure)
             except Exception:
                 logger.exception("im gateway: account %s channel failed", account_id)
-            await _write(accounts.record_channel_fault, account_id, ImChannelFault.UNAVAILABLE)
+            await _write(
+                accounts.record_channel_fault,
+                account_id,
+                sealed_credential,
+                ImChannelFault.UNAVAILABLE,
+            )
             if time.monotonic() - opened_at >= _STABLE_SECONDS:
                 delay = _RECONNECT_FLOOR_SECONDS
             await asyncio.sleep(delay)
@@ -199,7 +219,7 @@ class _Gateway:
             if account is None:
                 return
             platform, cursor = account.platform, account.receive_cursor
-            await accounts.record_channel_fault(db, account_id, None)
+            await accounts.record_channel_fault(db, account_id, sealed_credential, None)
             await db.commit()
         channel = spec_for(platform).open_channel(unseal(sealed_credential), cursor)
 
@@ -208,7 +228,7 @@ class _Gateway:
 
         self._channels[account_id] = channel
         try:
-            await channel.run(Inbox(account_id, self._redis, say))
+            await channel.run(Inbox(account_id, sealed_credential, self._redis, say))
         finally:
             self._channels.pop(account_id, None)
 
@@ -218,7 +238,7 @@ class _Gateway:
         while True:
             turn_ended.clear()
             try:
-                sent = await outbox.deliver_due(self._channels)
+                sent = await self._outbox.deliver_due(self._channels)
                 if sent:
                     logger.info("im gateway: sent %d turn(s)", sent)
             except asyncio.CancelledError:
@@ -246,8 +266,9 @@ async def _active_accounts() -> dict[int, str]:
 
 
 async def _write(
-    operation: Callable[[AsyncSession, int, ImChannelFault], Awaitable[None]],
+    operation: Callable[[AsyncSession, int, str, ImChannelFault], Awaitable[None]],
     account_id: int,
+    sealed_credential: str,
     fault: ImChannelFault,
 ) -> None:
     """Apply one of :mod:`app.services.im.accounts`' state writes in a
@@ -255,7 +276,7 @@ async def _write(
     channel's handling must go on."""
     try:
         async with AsyncSessionLocal() as db:
-            await operation(db, account_id, fault)
+            await operation(db, account_id, sealed_credential, fault)
             await db.commit()
     except Exception:
         logger.exception("im gateway: account %s state not recorded", account_id)
@@ -285,29 +306,52 @@ class _LeaseHeld(Exception):
     """Another process holds the account."""
 
 
+class _LeaseLost(Exception):
+    """The account's lease could not be kept: another process may hold it
+    now, so this one must let the channel go."""
+
+
 @contextlib.asynccontextmanager
-async def _lease(redis: aioredis.Redis, account_id: int) -> AsyncIterator[None]:
-    """Hold the account for the block, renewing as it runs. Raises
-    :class:`_LeaseHeld` at once when another process has it."""
+async def _lease(redis: aioredis.Redis, account_id: int) -> AsyncIterator[Lock]:
+    """Hold the account for the block. Raises :class:`_LeaseHeld` at once
+    when another process has it. Keeping it is :func:`_keep_lease`'s job."""
     lock = redis.lock(f"im:lease:{account_id}", timeout=_LEASE_SECONDS, blocking=False)
     if not await lock.acquire():
         raise _LeaseHeld
-
-    async def renew() -> None:
-        while True:
-            await asyncio.sleep(_LEASE_RENEW_SECONDS)
-            try:
-                await lock.extend(_LEASE_SECONDS, replace_ttl=True)
-            except LockError:
-                # Lost — it ran out during a long stall. Another host may
-                # hold the account now; the platform will say so if it does.
-                logger.warning("im gateway: lease on account %s lost", account_id)
-                return
-
-    renewal = asyncio.create_task(renew())
     try:
-        yield
+        yield lock
     finally:
-        renewal.cancel()
-        with contextlib.suppress(LockError):
+        # Whatever ended the block is the error that matters; a release that
+        # fails only lets the lease run out on its own.
+        with contextlib.suppress(Exception):
             await lock.release()
+
+
+async def _keep_lease(lock: Lock) -> None:
+    """Renew the lease for as long as the channel runs. Raises
+    :class:`_LeaseLost` when it is gone, or when Redis has been unreachable
+    for so long that it may have run out."""
+    expires_at = time.monotonic() + _LEASE_SECONDS
+    while True:
+        await asyncio.sleep(_LEASE_RENEW_SECONDS)
+        try:
+            await lock.extend(_LEASE_SECONDS, replace_ttl=True)
+            expires_at = time.monotonic() + _LEASE_SECONDS
+        except LockError:
+            raise _LeaseLost from None
+        except RedisError:
+            if time.monotonic() + _LEASE_RENEW_SECONDS >= expires_at:
+                raise _LeaseLost from None
+
+
+async def _until_either_ends(first: Awaitable[None], second: Awaitable[None]) -> None:
+    """Run both until one ends, then stop the other and end as that one
+    did — its exception, if it raised."""
+    tasks = [asyncio.ensure_future(first), asyncio.ensure_future(second)]
+    try:
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    done.pop().result()

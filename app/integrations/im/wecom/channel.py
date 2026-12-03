@@ -25,7 +25,6 @@ from websockets.exceptions import WebSocketException
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelError,
-    ChannelRejected,
     ChannelSuperseded,
     ChannelUnavailable,
     Credential,
@@ -46,8 +45,9 @@ _PING_SECONDS = 30.0
 # taken for dead.
 _ANSWER_SECONDS = 10.0
 
-# The errcodes that mean "not now" rather than "no": WeCom is busy, or we
-# are sending too fast. Any other refusal is about the frame itself.
+# The errcodes WeCom answers a subscription with when it is busy rather than
+# refusing the bot's credential. WeCom publishes no list; these are the
+# platform-wide "system busy" and rate-limit codes.
 _BUSY_ERRCODES = frozenset({-1, 45009})
 
 
@@ -67,6 +67,9 @@ class WecomChannel:
         self._ping_seconds = ping_seconds
         self._answer_seconds = answer_seconds
         self._socket: ClientConnection | None = None
+        # Whether WeCom took the subscription: until it has, a frame sent on
+        # the socket goes out as no bot.
+        self._subscribed = False
         # Who is waiting on WeCom's answer to which frame, by ``req_id``.
         self._waiting: dict[str, asyncio.Future[frames.Response]] = {}
 
@@ -81,6 +84,7 @@ class WecomChannel:
                     # Subscribed before the first ping, on the connection
                     # the reader is already reading answers from.
                     await self._subscribe()
+                    self._subscribed = True
                     tasks.create_task(self._heartbeat())
         except BaseExceptionGroup as ended:
             # The task group reports why the connection ended as a group;
@@ -90,20 +94,20 @@ class WecomChannel:
             raise ChannelUnavailable(f"could not connect: {failure!r}") from None
         finally:
             self._socket = None
+            self._subscribed = False
             for waiter in self._waiting.values():
                 if not waiter.done():
                     waiter.set_exception(ChannelUnavailable("the connection ended"))
 
     async def send(self, to: Recipient, message: OutboundMessage) -> None:
+        if not self._subscribed:
+            raise ChannelUnavailable("not subscribed yet")
         pieces = split_text(message.markdown, frames.MARKDOWN_MAX_BYTES, size=utf8_size)
         for index, piece in enumerate(pieces):
             req_id = f"{message.idempotency_key}-{index}"
             answer = await self._ask(req_id, frames.send_markdown(req_id, to.chat_id, piece))
-            if answer.ok:
-                continue
-            if answer.errcode in _BUSY_ERRCODES:
+            if not answer.ok:
                 raise ChannelUnavailable(f"send: {answer.errcode} {answer.errmsg}")
-            raise ChannelRejected(f"send: {answer.errcode} {answer.errmsg}")
 
     async def _subscribe(self) -> None:
         req_id = uuid.uuid4().hex

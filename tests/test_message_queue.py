@@ -159,8 +159,6 @@ def _endpoint_db(monkeypatch, *, status: SessionStatus, queue: list[QueuedMessag
     session = SimpleNamespace(id=uuid4(), user_id=7, status=status)
     monkeypatch.setattr(endpoint, "_get_or_404", AsyncMock(return_value=session))
     monkeypatch.setattr(endpoint, "list_queued_messages", AsyncMock(return_value=queue))
-    # Creating goes through the service, which reads the queue itself.
-    monkeypatch.setattr(message_queue, "list_queued_messages", endpoint.list_queued_messages)
     return MagicMock(add=MagicMock(), flush=AsyncMock(), commit=AsyncMock(), refresh=AsyncMock())
 
 

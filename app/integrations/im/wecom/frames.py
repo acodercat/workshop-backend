@@ -90,7 +90,7 @@ def read(raw: str | bytes) -> InboundMessage | Response | Superseded | None:
     body = frame.get("body") or {}
     cmd = frame.get("cmd")
     if cmd == _MESSAGE:
-        return _message(req_id, body)
+        return _message(body)
     if cmd == _EVENT:
         event_type = (body.get("event") or {}).get("eventtype")
         return Superseded() if event_type == "disconnected_event" else None
@@ -99,7 +99,7 @@ def read(raw: str | bytes) -> InboundMessage | Response | Superseded | None:
     return None
 
 
-def _message(req_id: str, body: dict[str, Any]) -> InboundMessage | None:
+def _message(body: dict[str, Any]) -> InboundMessage | None:
     message_id = body.get("msgid")
     sender_id = (body.get("from") or {}).get("userid")
     if not message_id or not sender_id:
@@ -113,7 +113,9 @@ def _message(req_id: str, body: dict[str, Any]) -> InboundMessage | None:
         sender_id=str(sender_id),
         direct=direct,
         text=_text(body),
-        reply_context=req_id or None,
+        # Replies go out as messages of their own (``aibot_send_msg``),
+        # which want no token from the message they answer.
+        reply_context=None,
     )
 
 

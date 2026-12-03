@@ -224,11 +224,11 @@ the `websockets` dependency, and migration `c059f96acc1e`. Shared files touched:
 - the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`,
   `app/workers/run.py` (flag-gated), `app/services/redis.py` (`IM_ACCOUNTS_CHANNEL`) and `config.py`
   (`im_gateway_enabled`, `im_credential_encryption_key`);
-- two extractions both the IM inbox and an existing caller use:
-  `app/services/session/message_queue.py#enqueue_queued_message` (the queued-message create endpoint
-  calls it) and `app/services/session/title.py#title_from_first_line` (the schedule dispatcher calls
-  it). A merge that takes metaseq's side of either caller inlines the logic again and leaves the
-  function to the inbox alone — keep the call.
+- `app/services/session/title.py#title_from_first_line`, moved out of the schedule dispatcher so the
+  IM inbox names sessions the same way. A merge that takes metaseq's side of the dispatcher inlines it
+  again and leaves the function to the inbox alone — keep the call;
+- `app/services/file_storage.py#generate_download_url` takes an optional `expires_in`, for the
+  week-long file links sent to chats.
 
 ## Excluding local sign-in (`office`)
 

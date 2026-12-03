@@ -397,25 +397,28 @@ def generate_download_url(
     policy: UploadPolicy,
     file_key: str,
     filename: str,
+    *,
+    expires_in: int = _DOWNLOAD_URL_TTL_SECONDS,
 ) -> tuple[str, int]:
     """Presigned GET URL with Content-Disposition for browser save-as.
 
     ``filename`` is what the browser saves as — typically derived from
     a human-friendly identifier (skill slug, original document name)
     rather than the UUID-suffixed OSS key, which is meaningless to
-    the user.
+    the user. ``expires_in`` is in seconds; a link the page fetches on
+    demand keeps the short default.
     """
     url = get_bucket(policy.bucket_name).sign_url(
         "GET",
         file_key,
-        expires=_DOWNLOAD_URL_TTL_SECONDS,
+        expires=expires_in,
         params={
             "response-content-disposition": (
                 f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
             ),
         },
     )
-    return url, _DOWNLOAD_URL_TTL_SECONDS
+    return url, expires_in
 
 
 def generate_inline_url(policy: UploadPolicy, file_key: str) -> tuple[str, int]:

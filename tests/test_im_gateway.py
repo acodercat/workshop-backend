@@ -10,6 +10,7 @@ import contextlib
 from unittest.mock import AsyncMock
 
 import pytest
+from redis.exceptions import LockError, RedisError
 
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
@@ -105,14 +106,19 @@ def holding(monkeypatch):
         async def __aexit__(self, *_exc) -> bool:
             return False
 
-    async def write(operation, account_id, fault) -> None:
+    async def write(operation, account_id, sealed, fault) -> None:
+        assert sealed == "sealed"
         parts.writes.append((operation.__name__, account_id, fault))
+
+    async def keep_forever(_lease) -> None:
+        await asyncio.Event().wait()
 
     async def sleep(seconds) -> None:
         parts.waits.append(seconds)
 
     monkeypatch.setattr(im_gateway, "_lease", lambda _redis, _account_id: _Lease())
     monkeypatch.setattr(im_gateway, "_write", write)
+    monkeypatch.setattr(im_gateway, "_keep_lease", keep_forever)
     monkeypatch.setattr(im_gateway.asyncio, "sleep", sleep)
     return parts
 
@@ -178,3 +184,86 @@ class TestHold:
         gateway._run_channel.assert_not_awaited()
         assert holding.waits[0] == im_gateway._RECONCILE_SECONDS
         assert holding.writes[:1] != [("record_channel_fault", 5, ImChannelFault.UNAVAILABLE)]
+
+    async def test_a_lost_lease_ends_the_channel_and_is_retried(self, holding, monkeypatch) -> None:
+        # Another host may hold the account now: running on would make two
+        # connections, two feeds and every answer sent twice.
+        lost = iter([im_gateway._LeaseLost(), _Stop()])
+
+        async def keep(_lease) -> None:
+            raise next(lost)
+
+        channel_cancelled = asyncio.Event()
+
+        async def run_channel(_account_id, _sealed) -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                channel_cancelled.set()
+
+        monkeypatch.setattr(im_gateway, "_keep_lease", keep)
+        gateway = im_gateway._Gateway(redis=None)
+        gateway._run_channel = run_channel
+
+        with contextlib.suppress(_Stop):
+            await gateway._hold(5, "sealed")
+
+        assert channel_cancelled.is_set()
+        assert holding.writes[0] == ("record_channel_fault", 5, ImChannelFault.UNAVAILABLE)
+
+
+class _RenewingLock:
+    def __init__(self, *outcomes) -> None:
+        self._outcomes = list(outcomes)
+
+    async def extend(self, _seconds, replace_ttl=False) -> None:
+        outcome = self._outcomes.pop(0)
+        if outcome is not None:
+            raise outcome
+
+
+class TestKeepLease:
+    @pytest.fixture(autouse=True)
+    def _clock(self, monkeypatch) -> list[float]:
+        now = [0.0]
+
+        async def sleep(seconds) -> None:
+            now[0] += seconds
+
+        monkeypatch.setattr(im_gateway.asyncio, "sleep", sleep)
+        monkeypatch.setattr(im_gateway.time, "monotonic", lambda: now[0])
+        return now
+
+    async def test_a_lease_taken_by_another_is_lost(self) -> None:
+        with pytest.raises(im_gateway._LeaseLost):
+            await im_gateway._keep_lease(_RenewingLock(None, LockError("not owned")))
+
+    async def test_a_redis_blip_is_ridden_out(self) -> None:
+        # One failed renewal leaves time on the lease: keep going.
+        lock = _RenewingLock(RedisError("blip"), None, _Stop())
+
+        with pytest.raises(_Stop):
+            await im_gateway._keep_lease(lock)
+
+    async def test_redis_gone_until_the_lease_may_have_run_out_is_lost(self) -> None:
+        lock = _RenewingLock(RedisError("down"), RedisError("down"), RedisError("down"))
+
+        with pytest.raises(im_gateway._LeaseLost):
+            await im_gateway._keep_lease(lock)
+
+
+async def test_until_either_ends_stops_the_other_and_ends_as_the_first() -> None:
+    other_cancelled = asyncio.Event()
+
+    async def ends() -> None:
+        raise ChannelUnavailable("down")
+
+    async def runs() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            other_cancelled.set()
+
+    with pytest.raises(ChannelUnavailable):
+        await im_gateway._until_either_ends(ends(), runs())
+    assert other_cancelled.is_set()

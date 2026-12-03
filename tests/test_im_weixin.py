@@ -10,7 +10,6 @@ import pytest
 
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
-    ChannelRejected,
     ChannelUnavailable,
     Connected,
     InboundMessage,
@@ -308,9 +307,11 @@ class TestSend:
 
         assert len(sending.ilink.bodies("sendmessage")) == 2
 
-    async def test_a_message_wechat_refuses_is_rejected(self) -> None:
+    async def test_a_message_wechat_refuses_may_be_tried_again(self) -> None:
+        # WeChat does not say which refusals are final; the outbox decides
+        # when to stop trying.
         async with _Sending([{"ret": 1001, "errmsg": "no"}]) as channel:
-            with pytest.raises(ChannelRejected):
+            with pytest.raises(ChannelUnavailable):
                 await channel.send(Recipient("user-1", "c"), OutboundMessage("k", "hi"))
 
     async def test_an_expired_session_is_told_apart_from_a_refusal(self) -> None:

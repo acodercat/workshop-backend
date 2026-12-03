@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ImPlatformUnavailableError, ImQrLoginExpiredError
+from app.errors import ImAccountNotFoundError, ImPlatformUnavailableError, ImQrLoginExpiredError
 from app.integrations.im.protocol import (
     ChannelUnavailable,
     Platform,
@@ -30,6 +30,10 @@ from app.integrations.im.protocol import (
 )
 from app.services.im.accounts import ImConnection, connect, get_account
 from app.services.im.platforms import spec_for
+from app.services.redis import LockHeld, short_lock
+
+# Longer than one poll can take: the platform's call, and connecting.
+_POLL_LOCK_SECONDS = 30
 
 # Longer than a code stays scannable: the platform decides when it expires,
 # and says so on the next poll.
@@ -86,10 +90,34 @@ async def poll_qr_login(
     if attempt is None or attempt.user_id != user_id:
         raise ImQrLoginExpiredError("This QR login has ended.")
     if attempt.account_id is not None:
-        # Asked again after it connected: the same answer. The claim code,
-        # if one was issued, went out with the first answer.
-        account = await get_account(db, user_id, attempt.account_id)
-        return ImConnection(account, claim_code=None)
+        return await _connected_again(db, user_id, attempt.account_id)
+    # One poll at a time per attempt — two tabs, or a retried request, must
+    # not both connect the account the platform confirmed once.
+    try:
+        async with short_lock(
+            redis, f"im:qr_login_poll:{login_id}", ttl_seconds=_POLL_LOCK_SECONDS
+        ):
+            return await _poll(db, redis, login_id, attempt)
+    except LockHeld:
+        return QrPending(scanned=True)
+
+
+async def _connected_again(
+    db: AsyncSession, user_id: int, account_id: int
+) -> ImConnection | QrPending:
+    """The answer to a poll after the attempt connected: the same answer.
+    The claim code, if one was issued, went out with the first. Until the
+    poll that connected commits, the account is not there to read — still
+    pending, as far as this poll can tell."""
+    try:
+        return ImConnection(await get_account(db, user_id, account_id), claim_code=None)
+    except ImAccountNotFoundError:
+        return QrPending(scanned=True)
+
+
+async def _poll(
+    db: AsyncSession, redis: aioredis.Redis, login_id: str, attempt: _Attempt
+) -> QrPending | QrExpired | ImConnection:
     try:
         outcome = await spec_for(attempt.platform).connect.poll(attempt.handle)
     except ChannelUnavailable:
@@ -100,7 +128,7 @@ async def poll_qr_login(
         await redis.delete(_key(login_id))
         return outcome
     connection = await connect(
-        db, redis, user_id=user_id, platform=attempt.platform, connected=outcome
+        db, redis, user_id=attempt.user_id, platform=attempt.platform, connected=outcome
     )
     await _store(redis, login_id, replace(attempt, account_id=connection.account.id))
     return connection

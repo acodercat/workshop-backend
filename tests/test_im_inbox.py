@@ -14,9 +14,8 @@ import pytest
 
 from app.errors import (
     ConcurrentTaskLimitError,
+    GenerationInProgressError,
     InsufficientCreditsError,
-    QueuedMessageLimitError,
-    SessionIdleError,
     UnconfiguredTierError,
 )
 from app.integrations.im.protocol import ChannelUnavailable, InboundMessage, Recipient
@@ -88,11 +87,9 @@ def session_calls(monkeypatch) -> SimpleNamespace:
     says otherwise."""
     calls = SimpleNamespace(
         session=SimpleNamespace(id=uuid4()),
-        enqueue=AsyncMock(side_effect=SessionIdleError("idle")),
         send=AsyncMock(),
     )
     monkeypatch.setattr(inbox, "_session_for", AsyncMock(return_value=calls.session))
-    monkeypatch.setattr(inbox, "enqueue_queued_message", calls.enqueue)
     monkeypatch.setattr(inbox, "queue_user_message", calls.send)
     return calls
 
@@ -105,24 +102,18 @@ class TestAct:
     async def test_a_message_to_an_idle_session_starts_a_turn(self, session_calls) -> None:
         notice = await self._act(_account(), _message("  帮我写周报  "))
 
-        assert notice is None
+        # The chat hears the work has started; the answer follows when it ends.
+        assert notice is Notice.STARTED
         sent = session_calls.send.await_args
         assert sent.args[2] is session_calls.session
         assert sent.kwargs["content"] == "帮我写周报"
         # The agent is told the reply goes to a chat.
         assert sent.kwargs["reminders"] == [CHAT_REMINDER]
 
-    async def test_a_message_behind_a_running_turn_joins_the_queue(self, session_calls) -> None:
-        session_calls.enqueue.side_effect = None
-
-        assert await self._act(_account(), _message()) is Notice.QUEUED
-        session_calls.send.assert_not_awaited()
-
     async def test_someone_else_is_not_answered(self, session_calls) -> None:
         # The agent spends its owner's credits on its owner's files.
         assert await self._act(_account(), _message(sender="stranger")) is None
         session_calls.send.assert_not_awaited()
-        session_calls.enqueue.assert_not_awaited()
 
     async def test_a_message_with_no_text_is_told_so(self, session_calls) -> None:
         assert await self._act(_account(), _message("   ")) is Notice.TEXT_ONLY
@@ -153,6 +144,24 @@ class TestAct:
         assert await self._act(account, _message("帮我写周报")) is Notice.UNCLAIMED
         assert account.owner_external_id is None
         session_calls.send.assert_not_awaited()
+
+
+class _CommittingDb:
+    def __init__(self) -> None:
+        self.statement = None
+        self.commits = 0
+
+    async def __aenter__(self) -> "_CommittingDb":
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+    async def execute(self, statement) -> None:
+        self.statement = statement
+
+    async def commit(self) -> None:
+        self.commits += 1
 
 
 class _Db:
@@ -191,9 +200,9 @@ def taking(monkeypatch) -> SimpleNamespace:
 
 class TestTakeMessage:
     async def test_acts_and_commits(self, taking) -> None:
-        taking.act.return_value = Notice.QUEUED
+        taking.act.return_value = Notice.STARTED
 
-        assert await inbox.take_message(FakeRedis(), 5, _message()) is Notice.QUEUED
+        assert await inbox.take_message(FakeRedis(), 5, _message()) is Notice.STARTED
         assert taking.db.commits == 1
 
     async def test_a_redelivered_message_does_nothing(self, taking) -> None:
@@ -218,7 +227,9 @@ class TestTakeMessage:
         [
             (InsufficientCreditsError("no credits"), Notice.INSUFFICIENT_CREDITS),
             (ConcurrentTaskLimitError(3), Notice.TOO_MANY_TASKS),
-            (QueuedMessageLimitError(20), Notice.QUEUE_FULL),
+            # A chat has no queue to show: a message while a turn runs is
+            # turned away, to be sent again when it ends.
+            (GenerationInProgressError("running"), Notice.BUSY),
             (UnconfiguredTierError("no model"), Notice.REFUSED),
         ],
     )
@@ -242,19 +253,54 @@ class TestTakeMessage:
 
 
 class TestInbox:
-    async def test_says_the_notice_in_the_chat_it_came_from(self, monkeypatch) -> None:
-        monkeypatch.setattr(inbox, "take_message", AsyncMock(return_value=Notice.QUEUED))
+    async def test_a_message_the_inbox_fails_on_is_tried_again(self, monkeypatch) -> None:
+        take = AsyncMock(side_effect=[RuntimeError("database gone"), Notice.STARTED])
+        monkeypatch.setattr(inbox, "take_message", take)
+        monkeypatch.setattr(inbox.asyncio, "sleep", AsyncMock())
         say = AsyncMock()
 
-        await inbox.Inbox(5, FakeRedis(), say).receive(_message())
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message())
 
-        say.assert_awaited_once_with(Recipient("chat-1", "ctx-1"), Notice.QUEUED.value)
+        assert take.await_count == 2
+        say.assert_awaited_once()
+
+    async def test_a_message_that_keeps_failing_is_dropped_not_raised(self, monkeypatch) -> None:
+        # Raising would end the channel, and a polled feed would hand the
+        # same message back for ever: the account's later messages wedged.
+        take = AsyncMock(side_effect=RuntimeError("bad message"))
+        monkeypatch.setattr(inbox, "take_message", take)
+        monkeypatch.setattr(inbox.asyncio, "sleep", AsyncMock())
+
+        await inbox.Inbox(5, "sealed", FakeRedis(), AsyncMock()).receive(_message())
+
+        assert take.await_count == inbox._ATTEMPTS
+
+    async def test_the_cursor_is_kept_only_under_the_channels_credential(self, monkeypatch) -> None:
+        # A channel whose credential was replaced must not write over the
+        # new one's position in the feed.
+        db = _CommittingDb()
+        monkeypatch.setattr(inbox, "AsyncSessionLocal", lambda: db)
+
+        await inbox.Inbox(5, "sealed", FakeRedis(), AsyncMock()).checkpoint("c-9")
+
+        sql = compiled_sql(db.statement)
+        assert "im_account.encrypted_credential = 'sealed'" in sql
+        assert "receive_cursor='c-9'" in sql
+        assert db.commits == 1
+
+    async def test_says_the_notice_in_the_chat_it_came_from(self, monkeypatch) -> None:
+        monkeypatch.setattr(inbox, "take_message", AsyncMock(return_value=Notice.STARTED))
+        say = AsyncMock()
+
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message())
+
+        say.assert_awaited_once_with(Recipient("chat-1", "ctx-1"), Notice.STARTED.value)
 
     async def test_says_nothing_when_there_is_nothing_to_say(self, monkeypatch) -> None:
         monkeypatch.setattr(inbox, "take_message", AsyncMock(return_value=None))
         say = AsyncMock()
 
-        await inbox.Inbox(5, FakeRedis(), say).receive(_message())
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message())
 
         say.assert_not_awaited()
 
@@ -262,10 +308,10 @@ class TestInbox:
         self, monkeypatch
     ) -> None:
         # The message is taken either way; the adapter must still acknowledge it.
-        monkeypatch.setattr(inbox, "take_message", AsyncMock(return_value=Notice.QUEUED))
+        monkeypatch.setattr(inbox, "take_message", AsyncMock(return_value=Notice.STARTED))
         say = AsyncMock(side_effect=ChannelUnavailable("down"))
 
-        await inbox.Inbox(5, FakeRedis(), say).receive(_message())
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message())
 
 
 class _SessionDb:

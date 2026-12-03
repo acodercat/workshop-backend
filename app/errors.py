@@ -672,14 +672,6 @@ class ImAccountNotFoundError(AppError):
     error_type = "im_account_not_found"
 
 
-class ImAccountExistsError(AppError):
-    """The caller already has an account connected on this platform. They
-    disconnect it before connecting another."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_type = "im_account_exists"
-
-
 class ImAccountTakenError(AppError):
     """The chat account is connected to a different user here. An account
     answers one person, so the second connection is refused rather than

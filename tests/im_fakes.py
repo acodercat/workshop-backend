@@ -22,7 +22,7 @@ class FakeChannel:
 
 
 class FakeRedis:
-    """Strings, counters and publishing, without expiry."""
+    """Strings, counters, publishing and locks, without expiry."""
 
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
@@ -48,3 +48,23 @@ class FakeRedis:
 
     async def publish(self, channel: str, payload: str) -> None:
         self.published.append((channel, payload))
+
+    def lock(self, key: str, timeout: int | None = None, blocking: bool = True) -> "FakeLock":
+        return FakeLock(self, key)
+
+
+class FakeLock:
+    """A Redis lock over :class:`FakeRedis`: held while its key is set."""
+
+    def __init__(self, redis: FakeRedis, key: str) -> None:
+        self._redis = redis
+        self._key = key
+
+    async def acquire(self) -> bool:
+        if self._key in self._redis.values:
+            return False
+        self._redis.values[self._key] = "held"
+        return True
+
+    async def release(self) -> None:
+        self._redis.values.pop(self._key, None)

@@ -11,6 +11,7 @@ files' links is I/O and happens in the outbox; the links arrive here made.
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from app.models.session_turn import SessionTurnStatus, TerminationReason
@@ -27,6 +28,10 @@ _ENDINGS = {
     TerminationReason.WORKER_SHUTDOWN: "服务正在重启，任务被中断了，请重新发送。",
     TerminationReason.TIMEOUT: "任务运行超时，已停止。",
 }
+# How long a file link sent to a chat works. A chat keeps its messages, so
+# far longer than a link the page fetches when it is clicked.
+FILE_LINK_LIFETIME = timedelta(days=7)
+
 _FAILED = "任务没能完成，请稍后再试。"
 _DONE = "任务已完成。"
 
@@ -114,7 +119,10 @@ def _question(question: dict[str, Any]) -> str:
 
 
 def _file_links(files: list[DeliveredFile]) -> str:
-    return "\n".join(f"[{file.filename}]({file.url})" for file in files)
+    if not files:
+        return ""
+    links = "\n".join(f"[{file.filename}]({file.url})" for file in files)
+    return f"{links}\n（链接 {FILE_LINK_LIFETIME.days} 天内有效）"
 
 
 def _ending(status: SessionTurnStatus, reason: TerminationReason | None) -> str:

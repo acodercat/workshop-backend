@@ -21,7 +21,7 @@ import redis.asyncio as aioredis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ImAccountExistsError, ImAccountNotFoundError, ImAccountTakenError
+from app.errors import ImAccountNotFoundError, ImAccountTakenError
 from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
 from app.services.im.credentials import seal
@@ -85,15 +85,15 @@ async def connect_account(
 ) -> ImAccount:
     """Record an account the user has just connected.
 
-    Connecting the account they already have on the platform replaces its
-    credential — that is how one whose credential expired is brought back.
-    Its cursor is dropped with the old credential: it was the old one's
-    position in the feed.
+    A user has one account per platform, so connecting another replaces the
+    one they had there, with its chats — that is how an account whose
+    credential expired is brought back when connecting again makes a new one
+    (a WeCom scan creates a new bot). Connecting the same account again
+    replaces only its credential. Either way the cursor goes with the old
+    credential: it was the old one's position in the feed.
 
     Raises:
         ImAccountTakenError: the account is connected to another user.
-        ImAccountExistsError: the user has a different account on this
-            platform.
     """
     holder = (
         await db.execute(
@@ -106,6 +106,10 @@ async def connect_account(
     if holder is not None and holder.user_id != user_id:
         raise ImAccountTakenError("This chat account is connected to another user.")
     account = holder or await _account_on(db, user_id, platform)
+    if account is not None and account.external_account_id != connected.account_id:
+        await db.delete(account)
+        await db.flush()
+        account = None
     if account is None:
         account = ImAccount(
             user_id=user_id,
@@ -115,8 +119,6 @@ async def connect_account(
             encrypted_credential=seal(connected.credential),
         )
         db.add(account)
-    elif account.external_account_id != connected.account_id:
-        raise ImAccountExistsError("Disconnect the account on this platform first.")
     else:
         account.encrypted_credential = seal(connected.credential)
         account.receive_cursor = None
@@ -153,23 +155,32 @@ async def notify_accounts_changed(redis: aioredis.Redis) -> None:
         logger.warning("im accounts: gateway not notified — it reconciles soon", exc_info=True)
 
 
-async def require_reauthorization(db: AsyncSession, account_id: int, fault: ImChannelFault) -> None:
+# The gateway's writes below name the credential the channel was opened
+# with, and change nothing once it has been replaced: what a superseded
+# channel saw is not the account's state any more.
+
+
+async def require_reauthorization(
+    db: AsyncSession, account_id: int, sealed_credential: str, fault: ImChannelFault
+) -> None:
     """The account's credential no longer works: stop holding its channel
     until the user connects it again."""
     await db.execute(
         update(ImAccount)
-        .where(ImAccount.id == account_id)
+        .where(ImAccount.id == account_id, ImAccount.encrypted_credential == sealed_credential)
         .values(status=ImAccountStatus.REAUTH_REQUIRED, channel_fault=fault)
     )
 
 
 async def record_channel_fault(
-    db: AsyncSession, account_id: int, fault: ImChannelFault | None
+    db: AsyncSession, account_id: int, sealed_credential: str, fault: ImChannelFault | None
 ) -> None:
     """Why the account's channel went down, or ``None`` as it is opened
     again."""
     await db.execute(
-        update(ImAccount).where(ImAccount.id == account_id).values(channel_fault=fault)
+        update(ImAccount)
+        .where(ImAccount.id == account_id, ImAccount.encrypted_credential == sealed_credential)
+        .values(channel_fault=fault)
     )
 
 

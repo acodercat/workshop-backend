@@ -11,7 +11,6 @@ from websockets.asyncio.server import ServerConnection, serve
 
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
-    ChannelRejected,
     ChannelSuperseded,
     ChannelUnavailable,
     Connected,
@@ -50,7 +49,8 @@ class TestFrames:
             sender_id="zhang",
             direct=True,
             text="帮我写周报",
-            reply_context="req-in",
+            # Replies go out as messages of their own: no token to keep.
+            reply_context=None,
         )
 
     def test_a_group_message_is_not_direct(self) -> None:
@@ -298,6 +298,15 @@ class _Connected:
         self._server.close()
         await self._server.wait_closed()
 
+    async def ready(self) -> None:
+        """Until the channel has WeCom's answer to its subscription — the
+        stand-in's own signal comes as it sends that answer, before the
+        channel has read it."""
+        await _soon(self.wecom.subscribed.wait())
+        async with asyncio.timeout(5):
+            while not self.channel._subscribed:
+                await asyncio.sleep(0.01)
+
     async def ended(self) -> BaseException | None:
         """How ``run`` ended."""
         async with asyncio.timeout(5):
@@ -322,14 +331,14 @@ async def _soon(awaitable):
 class TestChannel:
     async def test_subscribes_as_the_bot(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
 
             (subscription,) = connected.wecom.sent("aibot_subscribe")
             assert subscription["body"] == CREDENTIAL
 
     async def test_a_message_reaches_the_sink(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
             body = {
                 "msgid": "m-1",
                 "chattype": "single",
@@ -346,7 +355,7 @@ class TestChannel:
 
     async def test_sends_markdown_and_waits_for_wecom_to_take_it(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
 
             await _soon(
                 connected.channel.send(
@@ -362,7 +371,7 @@ class TestChannel:
 
     async def test_a_long_answer_goes_out_as_several_messages(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
             paragraph = "汉" * 5000  # 15000 bytes
 
             await _soon(
@@ -393,7 +402,7 @@ class TestChannel:
                 replied.set()
 
             connected.sink.receive = receive
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
             body = {
                 "msgid": "m-1",
                 "chattype": "single",
@@ -406,23 +415,42 @@ class TestChannel:
 
             await _soon(replied.wait())
 
-    async def test_a_message_wecom_refuses_is_rejected(self) -> None:
+    async def test_a_message_wecom_refuses_may_be_tried_again(self) -> None:
+        # WeCom does not say which refusals are final; the outbox decides
+        # when to stop trying.
         async with _Connected(_Wecom(send_errcode=40008)) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
 
-            with pytest.raises(ChannelRejected):
+            with pytest.raises(ChannelUnavailable):
                 await _soon(
                     connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
                 )
 
     async def test_a_send_while_wecom_is_busy_may_be_tried_again(self) -> None:
         async with _Connected(_Wecom(send_errcode=45009)) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
 
             with pytest.raises(ChannelUnavailable):
                 await _soon(
                     connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
                 )
+
+    async def test_a_send_before_the_subscription_is_answered_is_unavailable(self) -> None:
+        # Sent then, a message would go out as no bot and be refused.
+        wecom = _Wecom()
+        subscribe_seen = asyncio.Event()
+
+        async def never_answer(connection: ServerConnection) -> None:
+            await connection.recv()
+            subscribe_seen.set()
+            await connection.wait_closed()
+
+        wecom.handle = never_answer
+        async with _Connected(wecom, answer_seconds=5) as connected:
+            await _soon(subscribe_seen.wait())
+
+            with pytest.raises(ChannelUnavailable):
+                await connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
 
     async def test_a_send_before_the_connection_is_up_is_unavailable(self) -> None:
         with pytest.raises(ChannelUnavailable):
@@ -436,7 +464,7 @@ class TestChannel:
 
     async def test_being_told_the_bot_subscribed_elsewhere_ends_as_superseded(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
             notice = {
                 "cmd": "aibot_event_callback",
                 "headers": {"req_id": "r"},
@@ -449,7 +477,7 @@ class TestChannel:
 
     async def test_wecom_closing_the_connection_ends_as_unavailable(self) -> None:
         async with _Connected(_Wecom()) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
 
             await connected.wecom.connection.close()
 
@@ -463,7 +491,7 @@ class TestChannel:
 
     async def test_pings_to_keep_the_connection(self) -> None:
         async with _Connected(_Wecom(), ping_seconds=0.05) as connected:
-            await _soon(connected.wecom.subscribed.wait())
+            await connected.ready()
             await asyncio.sleep(0.2)
 
             assert connected.wecom.sent("ping")

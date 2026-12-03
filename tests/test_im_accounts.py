@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from cryptography.fernet import Fernet
 
-from app.errors import ImAccountExistsError, ImAccountTakenError
+from app.errors import ImAccountTakenError
 from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
+from tests.compiled_sql import compiled_sql
 from tests.im_fakes import FakeRedis
 
 
@@ -56,7 +57,12 @@ def _db(*answers) -> MagicMock:
     """Answers each read in turn: the account's holder, then the user's
     account on the platform."""
     results = [SimpleNamespace(scalar_one_or_none=lambda row=row: row) for row in answers]
-    return MagicMock(execute=AsyncMock(side_effect=results), add=MagicMock(), flush=AsyncMock())
+    return MagicMock(
+        execute=AsyncMock(side_effect=results),
+        add=MagicMock(),
+        delete=AsyncMock(),
+        flush=AsyncMock(),
+    )
 
 
 def _connected(account_id: str = "bot-1", owner_id: str | None = "owner-1") -> Connected:
@@ -117,9 +123,17 @@ class TestConnect:
         with pytest.raises(ImAccountTakenError):
             await self._connect(_db(_row(user_id=8)))
 
-    async def test_a_second_account_on_the_platform_is_refused(self) -> None:
-        with pytest.raises(ImAccountExistsError):
-            await self._connect(_db(None, _row(external_account_id="bot-other")))
+    async def test_another_account_on_the_platform_replaces_the_old_one(self) -> None:
+        # One account per platform; a WeCom scan always creates a new bot, so
+        # reconnecting one whose credential expired is connecting another.
+        old = _row(external_account_id="bot-old")
+        db = _db(None, old)
+
+        account = await self._connect(db)
+
+        db.delete.assert_awaited_once_with(old)
+        db.add.assert_called_once_with(account)
+        assert account.external_account_id == "bot-1"
 
 
 def _another(code: str) -> str:
@@ -216,3 +230,27 @@ async def test_a_gateway_that_cannot_be_told_is_not_an_error() -> None:
     redis = MagicMock(publish=AsyncMock(side_effect=ConnectionError("down")))
 
     await accounts.notify_accounts_changed(redis)
+
+
+class _CapturingDb:
+    statement = None
+
+    async def execute(self, statement) -> None:
+        self.statement = statement
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda db: accounts.require_reauthorization(db, 5, "sealed", ImChannelFault.AUTH_EXPIRED),
+        lambda db: accounts.record_channel_fault(db, 5, "sealed", ImChannelFault.UNAVAILABLE),
+    ],
+)
+async def test_the_gateways_writes_name_the_credential_they_ran_under(write) -> None:
+    # A channel whose credential the user has since replaced must not mark
+    # the reconnected account as needing reconnecting.
+    db = _CapturingDb()
+
+    await write(db)
+
+    assert "im_account.encrypted_credential = 'sealed'" in compiled_sql(db.statement)

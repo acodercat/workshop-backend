@@ -2,11 +2,11 @@
 
 Most become a turn: the chat's session is found or opened, and the message
 goes to it through the same ``queue_user_message`` a message typed on the
-page takes — refused, billed and run exactly as that one would be. While a
-turn is running it joins the session's queue instead, as it would on the
-page. A queued message holds no reminders, so the turn it later starts runs
-without the chat's (:mod:`.briefing`); the session's earlier turns already
-carried it.
+page takes — refused, billed and run exactly as that one would be — and the
+chat is told the work has started. While a turn is running the message is
+refused with a word to try again when it ends: a chat has no queue to show
+or reorder, and a message kept waiting there could be held or overtaken
+without the user seeing why.
 
 **Once.** Platforms redeliver, so the message's id is recorded
 (``im_inbound``) in the transaction that acts on it: ``queue_user_message``
@@ -21,8 +21,13 @@ claim code (:mod:`.accounts`).
 Sending a new-session command points the chat at a fresh session with its
 next message. A turn still running in the session it leaves finishes there
 and is not sent to the chat.
+
+**Never wedging the feed.** A message the inbox fails on for a reason of
+its own — not a refusal — is tried a few times and then dropped with a log
+line, so one bad message cannot stop the account's later ones.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -37,9 +42,8 @@ from app.database import AsyncSessionLocal
 from app.errors import (
     AppError,
     ConcurrentTaskLimitError,
+    GenerationInProgressError,
     InsufficientCreditsError,
-    QueuedMessageLimitError,
-    SessionIdleError,
 )
 from app.integrations.im.protocol import ChannelError, InboundMessage, Recipient
 from app.models.im_account import ImAccount, ImAccountStatus
@@ -51,7 +55,6 @@ from app.services.im import accounts
 from app.services.im.briefing import CHAT_REMINDER
 from app.services.im.notices import Notice
 from app.services.session import build_session, queue_user_message
-from app.services.session.message_queue import enqueue_queued_message
 from app.services.session.title import title_from_first_line
 
 logger = logging.getLogger(__name__)
@@ -68,15 +71,22 @@ _NOTHING_DELIVERED = 0
 
 # What the chat is told when the session will not take its message.
 _REFUSALS: dict[type[AppError], Notice] = {
+    GenerationInProgressError: Notice.BUSY,
     InsufficientCreditsError: Notice.INSUFFICIENT_CREDITS,
     ConcurrentTaskLimitError: Notice.TOO_MANY_TASKS,
-    QueuedMessageLimitError: Notice.QUEUE_FULL,
 }
+
+# How often a message the inbox fails on is tried before it is dropped, and
+# the pause before each retry.
+_ATTEMPTS = 3
+_RETRY_SECONDS = 1.0
 
 
 class Inbox:
     """One account's :class:`~app.integrations.im.protocol.InboundSink`.
 
+    ``sealed_credential`` is the credential the account's channel was opened
+    with; the cursor is recorded only while it is still the account's.
     ``say`` sends a line back on the account's channel; it is how the
     service's own notices reach the chat.
     """
@@ -84,15 +94,17 @@ class Inbox:
     def __init__(
         self,
         account_id: int,
+        sealed_credential: str,
         redis: aioredis.Redis,
         say: Callable[[Recipient, str], Awaitable[None]],
     ) -> None:
         self._account_id = account_id
+        self._sealed_credential = sealed_credential
         self._redis = redis
         self._say = say
 
     async def receive(self, message: InboundMessage) -> None:
-        notice = await take_message(self._redis, self._account_id, message)
+        notice = await self._take(message)
         if notice is None:
             return
         try:
@@ -101,11 +113,31 @@ class Inbox:
             # The message is taken either way; only the courtesy is lost.
             logger.warning("im inbox: account %s — notice not sent", self._account_id)
 
+    async def _take(self, message: InboundMessage) -> Notice | None:
+        """``take_message``, tried again on a failure of the inbox's own and
+        given up on after the last attempt."""
+        for attempt in range(1, _ATTEMPTS + 1):
+            try:
+                return await take_message(self._redis, self._account_id, message)
+            except Exception:
+                if attempt == _ATTEMPTS:
+                    logger.exception(
+                        "im inbox: account %s — message %s dropped",
+                        self._account_id,
+                        message.message_id,
+                    )
+                    return None
+                await asyncio.sleep(_RETRY_SECONDS * attempt)
+        return None
+
     async def checkpoint(self, cursor: str) -> None:
         async with AsyncSessionLocal() as db:
             await db.execute(
                 update(ImAccount)
-                .where(ImAccount.id == self._account_id)
+                .where(
+                    ImAccount.id == self._account_id,
+                    ImAccount.encrypted_credential == self._sealed_credential,
+                )
                 .values(receive_cursor=cursor)
             )
             await db.commit()
@@ -189,14 +221,8 @@ async def _act(
         )
         return Notice.NEW_SESSION
     session = await _session_for(db, account, message, text)
-    try:
-        await enqueue_queued_message(db, session, content=text, files=[], skills=[], timezone=None)
-    except SessionIdleError:
-        await queue_user_message(
-            db, redis, session, content=text, files=[], reminders=[CHAT_REMINDER]
-        )
-        return None
-    return Notice.QUEUED
+    await queue_user_message(db, redis, session, content=text, files=[], reminders=[CHAT_REMINDER])
+    return Notice.STARTED
 
 
 async def _session_for(
