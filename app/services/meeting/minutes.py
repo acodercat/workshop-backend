@@ -57,11 +57,14 @@ _LOCALES: dict[MinutesLanguage, TranslationTarget] = {
     "sc": "zh-CN",
     "en": "en-US",
 }
-# Long enough for Meeting to write minutes and for the result to be read
-# back, each at its configured timeout, with a margin.
+# Long enough for the slowest writing, each step at its configured timeout,
+# with a margin: Meeting writing them and the result read back, then — when
+# Meeting fails late and the settings allow it — the model writing them.
 _GENERATION_LOCK_SECONDS = (
     math.ceil(
-        app_settings.meeting_overview_timeout_seconds + app_settings.meeting_request_timeout_seconds
+        app_settings.meeting_overview_timeout_seconds
+        + app_settings.meeting_request_timeout_seconds
+        + app_settings.meeting_llm_timeout_seconds
     )
     + 15
 )

@@ -167,6 +167,9 @@ class Principal:
     session_id: uuid.UUID
 
 
+_UNAUTHENTICATED = "Could not validate credentials"
+
+
 async def _authenticate(
     db: AsyncSession, token: str, provider: MeetingIdentityProvider
 ) -> Principal:
@@ -175,7 +178,34 @@ async def _authenticate(
     A user token is a claim about a row, not a credential in itself: it
     names an ``identity_session`` (``sid``), and is honoured only while
     that row is live *and* the identity provider still stands behind it.
-    The checks, in order:
+    The row is checked by :func:`_live_session`; then the provider's
+    confirmation must be recent enough
+    (:func:`~app.services.identity.sessions.ensure_confirmed`). When it is
+    due, the read transaction is ended first: the provider may take
+    seconds to answer, and a pooled connection must not idle in a
+    transaction for that long.
+    """
+    session, user, subject = await _live_session(db, token)
+    if identity_sessions.is_due(session.checked_at, now=datetime.now(UTC)):
+        await db.commit()
+    try:
+        await identity_sessions.ensure_confirmed(
+            session_id=session.id,
+            subject=subject,
+            checked_at=session.checked_at,
+            verified_at=session.verified_at,
+            provider=provider,
+        )
+    except identity_sessions.SessionEnded:
+        raise UserAuthenticationError(_UNAUTHENTICATED) from None
+    return Principal(user=user, session_id=session.id)
+
+
+async def _live_session(
+    db: AsyncSession, token: str
+) -> tuple[models.IdentitySession, models.User, str]:
+    """The session an access token names, its user and the provider's
+    subject — as far as this database can tell. The checks, in order:
 
     1. Signature and expiry.
     2. No ``scope`` — share-view and staff tokens carry one and have no
@@ -185,16 +215,11 @@ async def _authenticate(
        user is signed out, from one device or all of them.
     4. The account is ``ACTIVE``, so a status flip takes effect on the
        next request.
-    5. The provider's confirmation is recent enough
-       (:func:`~app.services.identity.sessions.ensure_confirmed`). When it
-       is due, the read transaction is ended first: the provider may take
-       seconds to answer, and a pooled connection must not idle in a
-       transaction for that long.
 
-    Every failure of 1–4 is the same opaque 401, so nothing here tells a
-    forged token from a revoked session or a disabled account.
+    Every failure is the same opaque 401, so nothing here tells a forged
+    token from a revoked session or a disabled account.
     """
-    unauthenticated = UserAuthenticationError("Could not validate credentials")
+    unauthenticated = UserAuthenticationError(_UNAUTHENTICATED)
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
     except InvalidTokenError as exc:
@@ -231,8 +256,7 @@ async def _authenticate(
         raise unauthenticated
     session, user, subject = row
 
-    now = datetime.now(UTC)
-    if not identity_sessions.is_live(session, now=now):
+    if not identity_sessions.is_live(session, now=datetime.now(UTC)):
         raise unauthenticated
     if user.username != username:
         raise unauthenticated
@@ -240,20 +264,7 @@ async def _authenticate(
         # Same opaque 401 as a bad token so a lockout never leaks account
         # state; the row is already loaded, so this is a free check.
         raise unauthenticated
-
-    if identity_sessions.is_due(session.checked_at, now=now):
-        await db.commit()
-    try:
-        await identity_sessions.ensure_confirmed(
-            session_id=session.id,
-            subject=subject,
-            checked_at=session.checked_at,
-            verified_at=session.verified_at,
-            provider=provider,
-        )
-    except identity_sessions.SessionEnded:
-        raise unauthenticated from None
-    return Principal(user=user, session_id=session.id)
+    return session, user, subject
 
 
 async def authenticate_session(
@@ -272,6 +283,22 @@ async def authenticate_session(
     principal = await _authenticate(db, token, provider)
     set_rate_limit_principal(request, "user", principal.user.id)
     return principal
+
+
+async def authenticate_for_sign_out(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    token: str = Depends(oauth2_scheme),
+) -> Principal:
+    """FastAPI dependency for signing out: :func:`authenticate_session`
+    without asking the provider.
+
+    Ending a session must work while the provider is unreachable, and
+    nothing is gained by confirming a session that is about to end.
+    """
+    session, user, _ = await _live_session(db, token)
+    set_rate_limit_principal(request, "user", user.id)
+    return Principal(user=user, session_id=session.id)
 
 
 async def authenticate_and_get_user(

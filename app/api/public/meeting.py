@@ -104,10 +104,17 @@ async def delete_from_recycle_bin(
     db: AsyncSession = Depends(get_db),
 ) -> RecycleBinDeletionResult:
     """Permanently delete meetings from the recycle bin, and what this
-    deployment kept about them."""
-    deleted = await hosted.delete_from_recycle_bin(ctx, ids=body.ids, page=body.page)
-    await topics.forget(db, ctx.user_id, [to_remote_id(meeting_id) for meeting_id in body.ids])
-    return RecycleBinDeletionResult(deleted=deleted)
+    deployment kept about them — of each one Meeting did delete, even when
+    it fails part-way."""
+    deleted: list[str] = []
+    try:
+        async for remote_id in hosted.delete_from_recycle_bin(ctx, ids=body.ids, page=body.page):
+            deleted.append(remote_id)
+    finally:
+        if deleted:
+            await topics.forget(db, ctx.user_id, deleted)
+            await db.commit()
+    return RecycleBinDeletionResult(deleted=len(deleted))
 
 
 @router.get("/meetings/{meeting_id}")

@@ -179,11 +179,15 @@ async def test_recycle_bin_deletion_needs_every_id_still_in_the_bin() -> None:
     fake.list_pages = {0: {"total": 1, "meeting_infos": [{"meeting_id": "a", "trash": 1}]}}
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingChangedError):
-            await hosted.delete_from_recycle_bin(ctx, ids=["meeting-a", "meeting-b"], page=1)
+            await _deleted(ctx, ["meeting-a", "meeting-b"])
         assert fake.deleted == []
-        assert await hosted.delete_from_recycle_bin(ctx, ids=["meeting-a"], page=1) == 1
+        assert await _deleted(ctx, ["meeting-a"]) == ["a"]
 
     assert fake.deleted == ["a"]
+
+
+async def _deleted(ctx, ids: list[str]) -> list[str]:
+    return [remote_id async for remote_id in hosted.delete_from_recycle_bin(ctx, ids=ids, page=1)]
 
 
 async def test_a_rotated_passport_is_handed_to_the_owner() -> None:

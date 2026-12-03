@@ -49,9 +49,11 @@ class VerificationCodeRequest(_IdentifierBody):
     invite_code: _InviteCodeText | None = None
 
     @model_validator(mode="after")
-    def _a_registration_is_invited(self) -> Self:
+    def _only_a_registration_is_invited(self) -> Self:
         if self.purpose == "register" and self.invite_code is None:
             raise ValueError("invite_code is required for a registration code")
+        if self.purpose == "recover" and self.invite_code is not None:
+            raise ValueError("invite_code is only for a registration code")
         return self
 
 

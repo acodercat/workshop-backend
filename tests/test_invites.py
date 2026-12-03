@@ -83,8 +83,12 @@ def test_a_registration_code_needs_the_invite_it_will_redeem() -> None:
     VerificationCodeRequest(email="a@example.com", purpose="register", invite_code="X")
 
 
-def test_a_recovery_code_needs_no_invite() -> None:
+def test_a_recovery_code_takes_no_invite() -> None:
     VerificationCodeRequest(email="a@example.com", purpose="recover")
+    # The endpoint checks whatever invite it is given; a recovery has none
+    # to check.
+    with pytest.raises(ValidationError):
+        VerificationCodeRequest(email="a@example.com", purpose="recover", invite_code="X")
 
 
 def test_a_registration_needs_an_invite_code() -> None:

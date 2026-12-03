@@ -123,13 +123,17 @@ async def set_trashed(ctx: MeetingContext, remote_id: str, enabled: bool) -> Non
         await ctx.meetings.set_trash(ctx.actor, remote_id, enabled)
 
 
-async def delete_from_recycle_bin(ctx: MeetingContext, *, ids: list[str], page: int) -> int:
-    """Permanently delete meetings the user picked from the recycle bin.
+async def delete_from_recycle_bin(
+    ctx: MeetingContext, *, ids: list[str], page: int
+) -> AsyncIterator[str]:
+    """Permanently delete meetings the user picked from the recycle bin,
+    yielding each one's remote id as it goes.
 
     Every id must still be on the page it was picked from and still in the
     bin — the list may have changed since — or nothing is deleted. Meeting
     deletes one meeting per call and has no batch, so a failure part-way
-    leaves the earlier ones deleted; the error says so by being raised.
+    leaves the earlier ones deleted: what was yielded before the error is
+    what is gone.
     """
     trash = await list_meetings(ctx, view="recycleBin", page=page)
     in_bin = {item.id for item in trash.items if item.trashed}
@@ -137,8 +141,9 @@ async def delete_from_recycle_bin(ctx: MeetingContext, *, ids: list[str], page: 
         raise MeetingChangedError("The recycle bin changed; reload and select again.")
     async with meeting_errors(ctx):
         for meeting_id in ids:
-            await ctx.meetings.delete(ctx.actor, to_remote_id(meeting_id))
-    return len(ids)
+            remote_id = to_remote_id(meeting_id)
+            await ctx.meetings.delete(ctx.actor, remote_id)
+            yield remote_id
 
 
 async def audio_url(ctx: MeetingContext, remote_id: str) -> str:

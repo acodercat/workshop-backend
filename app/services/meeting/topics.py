@@ -199,14 +199,14 @@ async def read_topics(db: AsyncSession, user_id: int, remote_id: str) -> TopicLi
 
 
 async def forget(db: AsyncSession, user_id: int, remote_ids: Sequence[str]) -> None:
-    """Drop the user's analyses of meetings that are gone."""
+    """Drop the user's analyses of meetings that are gone. The caller
+    commits."""
     await db.execute(
         delete(MeetingTopicAnalysis).where(
             MeetingTopicAnalysis.user_id == user_id,
             MeetingTopicAnalysis.meeting_id.in_(remote_ids),
         )
     )
-    await db.commit()
 
 
 async def _store(

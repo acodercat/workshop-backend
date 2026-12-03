@@ -340,7 +340,7 @@ def _session_row(*, revoked: bool = False, expired: bool = False, status=UserSta
         checked_at=now,
         verified_at=now,
     )
-    user = SimpleNamespace(username="axon_1", status=status)
+    user = SimpleNamespace(id=1, username="axon_1", status=status)
     return (session, user, _SUBJECT)
 
 
@@ -414,3 +414,23 @@ async def test_a_provider_outage_reaches_the_client_as_itself(monkeypatch) -> No
 
     with pytest.raises(IdentityProviderUnavailableError):
         await auth._authenticate(_db(_session_row()), _token(), MagicMock())
+
+
+async def test_signing_out_does_not_wait_on_the_provider(monkeypatch) -> None:
+    # An outage past grace refuses every other request, but must not keep
+    # the user from ending their own session.
+    monkeypatch.setattr(
+        sessions,
+        "ensure_confirmed",
+        AsyncMock(side_effect=IdentityProviderUnavailableError("down")),
+    )
+    row = _session_row()
+
+    principal = await auth.authenticate_for_sign_out(MagicMock(), _db(row), _token())
+
+    assert principal.session_id == row[0].id
+
+
+async def test_signing_out_still_needs_a_live_session() -> None:
+    with pytest.raises(UserAuthenticationError):
+        await auth.authenticate_for_sign_out(MagicMock(), _db(_session_row(revoked=True)), _token())

@@ -17,7 +17,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_identity_provider
-from app.auth import Principal, authenticate_session
+from app.auth import Principal, authenticate_for_sign_out
 from app.rate_limit import limiter
 from app.schemas.auth import (
     AccessTokenResponse,
@@ -65,7 +65,7 @@ async def login_for_access_token(
 async def logout(
     db: AsyncSession = Depends(get_db),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
-    principal: Principal = Depends(authenticate_session),
+    principal: Principal = Depends(authenticate_for_sign_out),
 ):
     """Sign out: revoke this session, then the provider's side of it.
 
@@ -90,7 +90,7 @@ async def create_verification_code(
     code is stored here. A registration code is only sent for an invite
     code that could be redeemed now.
     """
-    # Present exactly on a registration code — the schema requires it there.
+    # Present exactly on a registration code (the schema's rule).
     if body.invite_code is not None:
         await _check_invite(db, body.invite_code)
     await provider.send_verification_code(email=body.email, purpose=body.purpose)
