@@ -88,9 +88,9 @@ async def add(db: AsyncSession, project: Project, body: FileSource) -> ProjectFi
         file_key=source.file_key,
         filename=source.filename,
         mime_type=source.mime_type,
-        origin=ProjectFileOrigin.SESSION_FILE
-        if source.origin_session_id
-        else ProjectFileOrigin.UPLOAD,
+        origin=ProjectFileOrigin.UPLOAD
+        if source.origin_session_id is None
+        else ProjectFileOrigin.SESSION_FILE,
         origin_session_id=source.origin_session_id,
     )
     await _assert_headroom(db, project.id, file.filename)

@@ -108,15 +108,20 @@ class SourcedFile:
 async def resolve_source(db: AsyncSession, source: FileSource, *, user_id: int) -> SourcedFile:
     """The file ``source`` names, with its ownership checked.
 
-    A session file's name is the one it was bound under — an agent's output
-    may have none, or a longer one than a kept file's column holds.
+    A session file keeps the name it was bound under — read from its key
+    when it has none, and shortened when longer than a kept file's column.
     """
     if source.upload is not None:
         upload = source.upload
         # A key nobody holds passes: it is a fresh upload, knowable only by
         # whoever minted it.
         await assert_files_owned_by(db, user_id=user_id, file_keys=[upload.file_key])
-        return SourcedFile(upload.file_key, upload.filename, upload.mime_type, None)
+        return SourcedFile(
+            file_key=upload.file_key,
+            filename=upload.filename,
+            mime_type=upload.mime_type,
+            origin_session_id=None,
+        )
     assert source.session_file is not None  # FileSource admits exactly one source
     bound = await owned_session_file(
         db,
@@ -125,10 +130,10 @@ async def resolve_source(db: AsyncSession, source: FileSource, *, user_id: int) 
         file_key=source.session_file.file_key,
     )
     return SourcedFile(
-        bound.file_key,
-        fit_filename(bound.filename or filename_from_key(bound.file_key)),
-        bound.mime_type,
-        bound.session_id,
+        file_key=bound.file_key,
+        filename=fit_filename(bound.filename or filename_from_key(bound.file_key)),
+        mime_type=bound.mime_type,
+        origin_session_id=bound.session_id,
     )
 
 

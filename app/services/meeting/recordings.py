@@ -365,9 +365,10 @@ async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> str | No
     row = await owned(db, user_id, recording_id, for_update=True)
     if row.status != RecordingStatus.FAILED:
         raise RecordingConflictError("Only a failed recording can be dismissed.")
+    media_key = row.media_key
     await db.delete(row)
     await db.flush()
-    return row.media_key
+    return media_key
 
 
 async def release_upload(media_key: str) -> None:

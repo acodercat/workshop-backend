@@ -158,13 +158,13 @@ def _columns(draft: TemplateDraft) -> dict[str, Any]:
 
 
 async def _view(db: AsyncSession, user_id: int, row: MeetingTemplate) -> SummaryTemplate:
-    await db.flush()
     return _personal(row, await _default_id(db, user_id, [row]))
 
 
 async def create(db: AsyncSession, user_id: int, draft: TemplateDraft) -> SummaryTemplate:
     row = MeetingTemplate(user_id=user_id, version=1, **_columns(draft))
     db.add(row)
+    await db.flush()
     return await _view(db, user_id, row)
 
 
@@ -178,6 +178,7 @@ async def update_template(
         setattr(row, key, value)
     row.version += 1
     row.updated_at = datetime.now(UTC)
+    await db.flush()
     return await _view(db, user_id, row)
 
 

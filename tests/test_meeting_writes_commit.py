@@ -62,10 +62,9 @@ _WRITES: list[tuple[Any, str, Callable[[Any], Awaitable[Any]]]] = [
     ("module", "name", "call"), _WRITES, ids=[f"{m.__name__}.{n}" for m, n, _ in _WRITES]
 )
 async def test_the_endpoint_commits(monkeypatch, module, name, call) -> None:
-    monkeypatch.setattr(module, name, AsyncMock(return_value=None))
+    # "" fits every write's answer, and is no upload for a dismissal to release.
+    monkeypatch.setattr(module, name, AsyncMock(return_value=""))
     monkeypatch.setattr(meeting, "read_capped_body", AsyncMock(return_value=b"\x00\x00"))
-    monkeypatch.setattr(meeting, "LineTranslation", MagicMock())
-    monkeypatch.setattr(meeting, "RecordingCreated", MagicMock())
     db = AsyncMock()
 
     await call(db)

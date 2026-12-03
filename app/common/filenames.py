@@ -38,19 +38,22 @@ def validate_input_filename(filename: object) -> str:
     return filename
 
 
-# A filename column's length: a common filesystem's limit on one name.
-MAX_FILENAME_LENGTH = 255
+# A filename column's length (``String(255)``): a common filesystem's limit
+# on one name.
+_MAX_FILENAME_LENGTH = 255
 
 
-def fit_filename(filename: str, limit: int = MAX_FILENAME_LENGTH) -> str:
-    """``filename`` cut to ``limit`` characters, keeping its extension, so
-    the shortened name still opens as the same kind of file."""
-    if len(filename) <= limit:
+def fit_filename(filename: str) -> str:
+    """``filename`` cut to a filename column's length, keeping its
+    extension, so the shortened name still opens as the same kind of file.
+    A name with no extension, or a "extension" too long to be one, is cut
+    like any other text."""
+    if len(filename) <= _MAX_FILENAME_LENGTH:
         return filename
     stem, dot, extension = filename.rpartition(".")
-    if not dot or not stem or len(extension) >= limit // 2:
-        return filename[:limit]
-    return f"{stem[: limit - len(extension) - 1]}.{extension}"
+    if not dot or not stem or len(extension) >= _MAX_FILENAME_LENGTH // 2:
+        return filename[:_MAX_FILENAME_LENGTH]
+    return f"{stem[: _MAX_FILENAME_LENGTH - len(extension) - 1]}.{extension}"
 
 
 _OUTPUT_INDEX_PREFIX = re.compile(r"^\d+_")

@@ -23,8 +23,8 @@ def coalesce(*values: Any) -> Any:
 
 
 def raw_text(row: Row, *keys: str) -> str:
-    """The first of ``keys`` holding non-blank text, exactly as sent; else
-    ``""``."""
+    """The first of ``keys`` holding non-blank text, exactly as sent — a
+    meeting's title and minutes are shown as Meeting has them; else ``""``."""
     for key in keys:
         text = _scalar_text(row.get(key))
         if text is not None and text.strip():

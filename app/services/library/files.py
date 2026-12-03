@@ -78,9 +78,9 @@ async def add(db: AsyncSession, user_id: int, body: FileSource) -> LibraryFile:
         file_key=source.file_key,
         filename=source.filename,
         mime_type=source.mime_type,
-        origin=LibraryFileOrigin.SESSION_FILE
-        if source.origin_session_id
-        else LibraryFileOrigin.UPLOAD,
+        origin=LibraryFileOrigin.UPLOAD
+        if source.origin_session_id is None
+        else LibraryFileOrigin.SESSION_FILE,
         origin_session_id=source.origin_session_id,
     )
     (file.size_bytes,) = await file_storage.confirmed_sizes(
