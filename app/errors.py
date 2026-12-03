@@ -660,33 +660,6 @@ class LibraryFileNameConflictError(AppError):
     error_type = "library_file_name_conflict"
 
 
-# ── Contacts ────────────────────────────────────────────────────────────────
-
-
-class ContactNotFoundError(AppError):
-    """No live contact with that id among the caller's. One answer for a
-    deleted contact, someone else's and one that never existed, so ids are
-    not leaked."""
-
-    status_code = status.HTTP_404_NOT_FOUND
-    error_type = "contact_not_found"
-
-
-class ContactDuplicateError(AppError):
-    """A new contact shares a phone number or an email address with
-    contacts the caller already has. ``details.matches`` names them, so the
-    client can open one instead or create the contact anyway."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_type = "contact_duplicate"
-
-    def __init__(self, matches: list[dict[str, object]]) -> None:
-        super().__init__(
-            "A contact with this phone number or email address already exists.",
-            details={"matches": matches},
-        )
-
-
 # ── Skills ──────────────────────────────────────────────────────────────────
 
 

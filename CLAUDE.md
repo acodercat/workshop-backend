@@ -371,14 +371,6 @@ The files a user chose to keep, as against the ones that pile up in sessions: up
 - **A message attaches a library file by its key**, as an ordinary `FileRef` (`LibraryFileResponse.file_key`): the library adds nothing to sending, queueing or the worker. Binding it to the session checks the key is the caller's through this table, and the message keeps the file as it was sent — a later rename, removal or replacement in the library does not reach it.
 - Errors: `library_file_not_found`, `library_file_name_conflict`.
 
-### Contacts (`app/api/public/contact.py`, `app/services/contact/`, `contact` table)
-
-The people a user keeps a record of (人脉库): name, organization, job title, website, phone numbers, email addresses, how they met, private notes. Listed by name with a search over every field that identifies someone, read, created, replaced whole (`PUT`), soft-deleted. Private to the user; not linked to meetings, and the agent is not told about contacts yet.
-
-- **A name is not an identity**: nothing is unique. Creating a contact that shares a phone number or an email address with a live one is refused with 409 `contact_duplicate`, `details.matches` naming those contacts, unless the body sets `allow_duplicate` (the user said it is someone else). A read before the write, not a constraint — it is advice, and two people may share an office number. Replacing never checks.
-- **Numbers and addresses are stored canonical** (`ContactInput`): a phone number as its digits with any leading `+` (`app/common/phone.py#normalize_phone`), an email lowercased (`NormalizedEmail`), each once, at most `CONTACT_VALUES_MAX` of each. So the duplicate check is an array overlap, and a search typed like a number matches phones by its digits (`9123 4567` finds `+85291234567`; `phone_query`) — one with anything else in it, such as `张伟2`, never looks at phones.
-- Every write goes through `contact.contacts`; the endpoints only relay. Errors: `contact_not_found`, `contact_duplicate`.
-
 ### Daily check-in (`app/api/public/check_in.py`, `app/services/check_in.py`, `check_in` table)
 
 One credit reward per user per business-day (`settings.checkin_timezone`, Asia/Shanghai). `check_in` is append-only audit (`UNIQUE(user_id, check_in_date)` is the DB-enforced at-most-one-per-day invariant), `check_in_date` a `DATE` computed by the service in the business tz (not a UTC `now()` default). The reward amount is **not** stored on the row — it lives in the paired `CHECKIN` `credit_ledger` row (money lives in the ledger, same posture as `invite_redemption`), reached via `ledger_id`; the credit grant is idempotent behind that. `streak_day` is a write-time snapshot of the consecutive-day count so the "已连续签到 N 天" display never needs a gaps-and-islands scan. Config: `checkin_reward_credits`, `checkin_timezone`.

@@ -18,7 +18,6 @@ from fastapi import APIRouter
 from app.api.public import (
     auth,
     check_in,
-    contact,
     credits,
     feedback,
     library,
@@ -38,7 +37,6 @@ public_router = APIRouter()
 
 public_router.include_router(auth.router)
 public_router.include_router(check_in.router)
-public_router.include_router(contact.router)
 public_router.include_router(credits.router)
 public_router.include_router(feedback.router)
 public_router.include_router(library.router)

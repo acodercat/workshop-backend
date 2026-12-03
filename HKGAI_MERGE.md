@@ -214,15 +214,6 @@ A user's library of kept files exists only on this branch: `app/api/public/libra
   three tables and fail if it does.
 - `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`: the registrations.
 
-## Contacts (`office`)
-
-A user's contacts (人脉库) exist only on this branch: `app/api/public/contact.py`,
-`app/services/contact/`, `app/common/phone.py`, `app/models/contact.py`, `app/schemas/contact.py`,
-`tests/test_contacts.py`, and migration `63f437579997` (on top of the library's `4d9c816e0a12`).
-Shared files touched: the registrations in `app/api/public/router.py`, `app/models/__init__.py`
-and `app/errors.py`, and `app/common/search.py#ilike_contains`, which takes an expression as well
-as a column.
-
 ## Excluding local sign-in (`office`)
 
 Customers sign in through Meeting (`app/services/identity/`); metaseq still

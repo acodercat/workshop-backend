@@ -84,7 +84,7 @@ PORT=3315 ./serve.sh restart
 
 - `.env.production` 里有 `BACKEND_API_URL=http://localhost:8015`。Next.js 只在启动时读 env，改了 env 就要 restart。
 - `PORT=3315` 必须带上。`serve.sh` 默认是 3301，那是 axon-frontend 的端口。
-- 验证：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3315/` 返回 200，`/api/contacts` 返回 401。另外用浏览器打开 `office-test.hkgai.net` 看一眼。
+- 验证：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3315/` 返回 200，`/api/sessions` 返回 401。另外用浏览器打开 `office-test.hkgai.net` 看一眼。
 
 ## 更新 worker（只在 agent-worker 有改动时）
 
@@ -107,7 +107,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-03）
 
-- 共享库 `hkgai_office` 在 `3b3482677d9b`（人脉库表 `63f437579997` 和 archiver 索引已经由本地新代码迁移过）。
-- 服务器后端：`office@49ce5a8`（2026-12-01），落后本地 10 个提交，而且本地的这些提交**还没推送**。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一张表、一个索引），但下次部署之前，要先把后端推上去。
-- 服务器前端：`office-andy-skin@fb04413`（2026-12-01）。本地和同事现在都在 `office` 分支（`30821de`）上开发。服务器要不要切到 `office`，等用户决定。
+- 共享库 `hkgai_office` 在 `3b3482677d9b`（archiver 索引已经由本地新代码迁移过）。
+- 服务器后端：`office@49ce5a8`（2026-12-01），落后本地，而且本地的这些提交**还没推送**。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一个索引），但下次部署之前，要先把后端推上去。
+- 服务器前端：`office-andy-skin@fb04413`（2026-12-01）。本地和同事现在都在 `office` 分支上开发。服务器要不要切到 `office`，等用户决定。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。

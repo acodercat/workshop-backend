@@ -6,7 +6,7 @@ so it holds only recordings being made. The table is small, so it is built
 in the ordinary transaction.
 
 Revision ID: 3b3482677d9b
-Revises: 63f437579997
+Revises: 4d9c816e0a12
 Create Date: 2026-12-03
 
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "3b3482677d9b"
-down_revision: Union[str, Sequence[str], None] = "63f437579997"
+down_revision: Union[str, Sequence[str], None] = "4d9c816e0a12"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
