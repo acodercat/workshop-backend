@@ -6,10 +6,10 @@ Everything else in :mod:`app.services.im` reaches a platform through
 :func:`spec_for` and so never names one.
 """
 
-from app.integrations.im import wecom
+from app.integrations.im import wecom, weixin
 from app.integrations.im.protocol import Platform, PlatformSpec
 
-_SPECS: tuple[PlatformSpec, ...] = (wecom.SPEC,)
+_SPECS: tuple[PlatformSpec, ...] = (weixin.SPEC, wecom.SPEC)
 
 _BY_PLATFORM = {spec.platform: spec for spec in _SPECS}
 
