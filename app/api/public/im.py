@@ -5,6 +5,7 @@ An account is connected by scanning a QR code with the platform's app
 (``/im/qr-logins``, polled until the user confirms there). The rules — one
 account per platform, who an account answers, claim codes — live in
 :mod:`app.services.im.accounts`.
+
 Every change tells the IM gateway after it commits, so the account's
 channel opens or closes at once.
 """

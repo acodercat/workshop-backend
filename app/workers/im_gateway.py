@@ -200,6 +200,9 @@ class _Gateway:
                 logger.info("im gateway: account %s channel down — %s", account_id, failure)
             except Exception:
                 logger.exception("im gateway: account %s channel failed", account_id)
+            else:
+                # A channel never ends on its own, so the account is gone.
+                return
             await _write(
                 accounts.record_channel_fault,
                 account_id,

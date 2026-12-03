@@ -1,10 +1,9 @@
 """A chat account a user has connected, to reach their agent from.
 
 One row per account on a platform — a WeChat bot or a WeCom bot the user
-scanned in. The row holds what the platform's
-adapter needs to open the account's channel (``encrypted_credential``, and
-``receive_cursor`` for a platform that is polled) and who the account
-answers to.
+scanned in. The row holds what the platform's adapter needs to open the
+account's channel (``encrypted_credential``, and ``receive_cursor`` for a
+platform that is polled) and who the account answers to.
 
 **It answers one person.** ``owner_external_id`` is the platform's id for
 the user who connected the account, and a message from anyone else is
@@ -81,7 +80,7 @@ class ImAccount(Base):
     external_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     owner_external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Fernet ciphertext of the adapter's credential, as JSON
-    # (``app.services.im.accounts``). Under its own key.
+    # (``app.services.im.credentials``). Under its own key.
     encrypted_credential: Mapped[str] = mapped_column(Text, nullable=False)
     # Where a polled platform's feed was read up to; the adapter's own
     # token. NULL for a platform that pushes, and before the first poll.

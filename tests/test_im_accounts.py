@@ -83,10 +83,15 @@ def _row(**overrides) -> SimpleNamespace:
 
 
 class TestConnect:
-    async def _connect(self, db, connected=None):
-        return await accounts.connect_account(
-            db, user_id=7, platform=Platform.WECOM, connected=connected or _connected()
+    async def _connect(self, db, connected=None, redis=None):
+        connection = await accounts.connect(
+            db,
+            redis or FakeRedis(),
+            user_id=7,
+            platform=Platform.WECOM,
+            connected=connected or _connected(),
         )
+        return connection.account
 
     async def test_a_first_connection_adds_the_account_with_its_owner(self) -> None:
         db = _db(None, None)
@@ -126,12 +131,16 @@ class TestConnect:
     async def test_another_account_on_the_platform_replaces_the_old_one(self) -> None:
         # One account per platform; a WeCom scan always creates a new bot, so
         # reconnecting one whose credential expired is connecting another.
-        old = _row(external_account_id="bot-old")
+        old = _row(id=4, external_account_id="bot-old")
         db = _db(None, old)
+        redis = FakeRedis()
+        await accounts.issue_claim_code(redis, 4)
 
-        account = await self._connect(db)
+        account = await self._connect(db, redis=redis)
 
         db.delete.assert_awaited_once_with(old)
+        # Its claim code goes with it, as on a disconnect.
+        assert not [key for key in redis.values if key.endswith(":4")]
         db.add.assert_called_once_with(account)
         assert account.external_account_id == "bot-1"
 

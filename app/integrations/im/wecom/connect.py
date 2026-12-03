@@ -78,7 +78,8 @@ class WecomConnect:
             async with httpx.AsyncClient(transport=self._transport, timeout=_CALL_SECONDS) as http:
                 response = await http.get(f"{_BASE_URL}/{call}", params=params)
                 response.raise_for_status()
-                data = response.json().get("data")
-        except (httpx.HTTPError, ValueError, AttributeError) as failure:
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as failure:
             raise ChannelUnavailable(f"WeCom {call}: {failure!r}") from None
+        data = payload.get("data") if isinstance(payload, dict) else None
         return data if isinstance(data, dict) else {}

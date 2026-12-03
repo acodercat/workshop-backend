@@ -161,6 +161,17 @@ class TestHold:
         assert holding.writes[0] == ("record_channel_fault", 5, ImChannelFault.SUPERSEDED)
         assert holding.waits[0] == im_gateway._SUPERSEDED_WAIT_SECONDS
 
+    async def test_an_account_gone_ends_its_task_without_a_fault(self, holding) -> None:
+        # Disconnected between reconciling and opening: nothing to retry.
+        gateway = im_gateway._Gateway(redis=None)
+        gateway._run_channel = AsyncMock(return_value=None)
+
+        await gateway._hold(5, "sealed")
+
+        gateway._run_channel.assert_awaited_once()
+        assert holding.writes == []
+        assert holding.waits == []
+
     async def test_an_unexpected_failure_is_one_accounts_trouble(self, holding) -> None:
         await _hold([RuntimeError("adapter bug")])
 

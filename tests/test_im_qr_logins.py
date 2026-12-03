@@ -1,7 +1,9 @@
 """Connecting an account by QR code: the attempt's record in Redis, and
 what each poll does with it."""
 
+import contextlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -118,6 +120,28 @@ class TestPoll:
         # The platform is not asked again, nor the account connected twice.
         assert platform.scanner.polled == ["qr-1"]
         platform.connect.assert_awaited_once()
+
+    async def test_a_poll_that_waited_for_the_lock_sees_the_connection(
+        self, platform, monkeypatch
+    ) -> None:
+        # The poll ahead of this one connected the account while this one
+        # waited for the lock: it must not ask the platform or connect again.
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+        attempt = await qr_logins._read(redis, login_id)
+
+        @contextlib.asynccontextmanager
+        async def taken_after_the_poll_ahead(_redis, _key, *, ttl_seconds):
+            await qr_logins._store(redis, login_id, replace(attempt, account_id=5))
+            yield
+
+        monkeypatch.setattr(qr_logins, "short_lock", taken_after_the_poll_ahead)
+
+        again = await qr_logins.poll_qr_login("db", redis, 7, login_id)
+
+        assert again.account == "account 5"
+        assert platform.scanner.polled == []
+        platform.connect.assert_not_awaited()
 
     async def test_an_expired_attempt_ends(self, platform) -> None:
         redis = FakeRedis()

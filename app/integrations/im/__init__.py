@@ -3,7 +3,7 @@ adapter per platform.
 
 - :mod:`.protocol` — the platform-neutral contract: the messages that cross
   it, what a connected account must do (:class:`~.protocol.ChatChannel`),
-  how an account is connected, and the four ways a platform can fail.
+  how an account is connected, and the three ways a platform can fail.
 - :mod:`.text` — turning Markdown into what a platform can show, and
   cutting a long answer to a platform's size limit. Shared by the adapters.
 

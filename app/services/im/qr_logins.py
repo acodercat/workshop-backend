@@ -86,17 +86,19 @@ async def poll_qr_login(
         ImQrLoginExpiredError: no live attempt of the user's has this id.
         ImPlatformUnavailableError: the platform could not be reached.
     """
-    attempt = await _read(redis, login_id)
-    if attempt is None or attempt.user_id != user_id:
-        raise ImQrLoginExpiredError("This QR login has ended.")
-    if attempt.account_id is not None:
-        return await _connected_again(db, user_id, attempt.account_id)
     # One poll at a time per attempt — two tabs, or a retried request, must
-    # not both connect the account the platform confirmed once.
+    # not both connect the account the platform confirmed once. The attempt
+    # is read under the lock, so a poll that waited for it sees what the one
+    # before it did.
     try:
         async with short_lock(
             redis, f"im:qr_login_poll:{login_id}", ttl_seconds=_POLL_LOCK_SECONDS
         ):
+            attempt = await _read(redis, login_id)
+            if attempt is None or attempt.user_id != user_id:
+                raise ImQrLoginExpiredError("This QR login has ended.")
+            if attempt.account_id is not None:
+                return await _connected_again(db, user_id, attempt.account_id)
             return await _poll(db, redis, login_id, attempt)
     except LockHeld:
         return QrPending(scanned=True)

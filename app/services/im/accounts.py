@@ -73,17 +73,7 @@ async def connect(
     connected: Connected,
 ) -> ImConnection:
     """Record an account the user has just connected, with a claim code if
-    it has no owner yet. See :func:`connect_account` for what is refused."""
-    account = await connect_account(db, user_id=user_id, platform=platform, connected=connected)
-    if account.owner_external_id is not None:
-        return ImConnection(account, claim_code=None)
-    return ImConnection(account, claim_code=await issue_claim_code(redis, account.id))
-
-
-async def connect_account(
-    db: AsyncSession, *, user_id: int, platform: Platform, connected: Connected
-) -> ImAccount:
-    """Record an account the user has just connected.
+    it has no owner yet.
 
     A user has one account per platform, so connecting another replaces the
     one they had there, with its chats — that is how an account whose
@@ -95,6 +85,22 @@ async def connect_account(
     Raises:
         ImAccountTakenError: the account is connected to another user.
     """
+    account = await _connect_account(
+        db, redis, user_id=user_id, platform=platform, connected=connected
+    )
+    if account.owner_external_id is not None:
+        return ImConnection(account, claim_code=None)
+    return ImConnection(account, claim_code=await issue_claim_code(redis, account.id))
+
+
+async def _connect_account(
+    db: AsyncSession,
+    redis: aioredis.Redis,
+    *,
+    user_id: int,
+    platform: Platform,
+    connected: Connected,
+) -> ImAccount:
     holder = (
         await db.execute(
             select(ImAccount).where(
@@ -107,8 +113,7 @@ async def connect_account(
         raise ImAccountTakenError("This chat account is connected to another user.")
     account = holder or await _account_on(db, user_id, platform)
     if account is not None and account.external_account_id != connected.account_id:
-        await db.delete(account)
-        await db.flush()
+        await _forget(db, redis, account)
         account = None
     if account is None:
         account = ImAccount(
@@ -141,6 +146,10 @@ async def _account_on(db: AsyncSession, user_id: int, platform: Platform) -> ImA
 
 async def disconnect_account(db: AsyncSession, redis: aioredis.Redis, account: ImAccount) -> None:
     """Forget the account: its credential, its chats, its claim code."""
+    await _forget(db, redis, account)
+
+
+async def _forget(db: AsyncSession, redis: aioredis.Redis, account: ImAccount) -> None:
     await redis.delete(_claim_key(account.id), _claim_attempts_key(account.id))
     await db.delete(account)
     await db.flush()
