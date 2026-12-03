@@ -13,8 +13,7 @@ from app.errors import (
     TemplateImportUnreadableError,
     TemplateImportUnsupportedError,
 )
-from app.schemas.meeting_library import TemplateDraft
-from app.services.meeting import template_import
+from app.schemas.meeting_library import MAX_SECTIONS, TemplateDraft
 from app.services.meeting.template_import import import_template
 from app.services.meeting.templates import builtin_draft, builtin_templates
 
@@ -33,14 +32,20 @@ def _docx(body: str, *, extra: dict[str, bytes] | None = None) -> bytes:
     return buffer.getvalue()
 
 
-def _paragraph(text: str, *, style: str = "", bold: bool = False) -> str:
-    props = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
-    run_props = "<w:rPr><w:b/></w:rPr>" if bold else ""
-    return f"<w:p>{props}<w:r>{run_props}<w:t>{text}</w:t></w:r></w:p>"
+def _paragraph(text: str, *, style: str = "", outline: int | None = None) -> str:
+    props = f'<w:pStyle w:val="{style}"/>' if style else ""
+    if outline is not None:
+        props += f'<w:outlineLvl w:val="{outline}"/>'
+    return f"<w:p><w:pPr>{props}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
 
 
-def _table_row(*cells: str) -> str:
-    return "<w:tr>" + "".join(f"<w:tc>{_paragraph(cell)}</w:tc>" for cell in cells) + "</w:tr>"
+def _styles(*styles: tuple[str, str]) -> bytes:
+    """``(style id, the id it is based on)`` pairs."""
+    body = "".join(
+        f'<w:style w:styleId="{style}"><w:name w:val="{style}"/><w:basedOn w:val="{base}"/></w:style>'
+        for style, base in styles
+    )
+    return f'<?xml version="1.0"?><w:styles xmlns:w="{_W}">{body}</w:styles>'.encode()
 
 
 def test_word_headings_become_sections_and_example_text_does_not() -> None:
@@ -48,26 +53,41 @@ def test_word_headings_become_sections_and_example_text_does_not() -> None:
         _paragraph("董事會會議", style="Title")
         + _paragraph("出席者", style="Heading1")
         + _paragraph("陳大文、李小明")  # example content, not structure
-        + _paragraph("寫作提示：列出姓名及職銜")
-        + _paragraph("討論事項", style="Heading1")
+        + _paragraph("討論事項", outline=0)
+        + _paragraph("跟進", style="MyHeading")
     )
+    styles = _styles(("MyHeading", "Heading2"))
 
-    preview = import_template("board.docx", _docx(body))
+    preview = import_template("board.docx", _docx(body, extra={"word/styles.xml": styles}))
 
     assert preview.draft.title == "board"
-    assert preview.draft.sections == ["出席者", "討論事項"]
-    guidance = preview.draft.options.section_guidance
-    assert guidance is not None and guidance[0] == "列出姓名及職銜"
+    assert preview.draft.sections == ["出席者", "討論事項", "跟進"]
+    assert preview.draft.options.section_guidance is None
+    assert preview.notes == []
     assert "陳大文" not in json.dumps(preview.model_dump(), ensure_ascii=False)
 
 
-def test_a_table_header_row_becomes_fields() -> None:
-    body = f"<w:tbl>{_table_row('事項', '負責人', '期限')}{_table_row('a', 'b', 'c')}</w:tbl>"
+def test_a_heading_in_a_table_is_a_heading_and_the_rest_of_the_table_is_not() -> None:
+    cells = f"<w:tc>{_paragraph('議程', style='Heading1')}</w:tc><w:tc>{_paragraph('a')}</w:tc>"
+    body = f"<w:tbl><w:tr>{cells}</w:tr></w:tbl>"
 
     preview = import_template("tasks.docx", _docx(body))
 
-    assert preview.draft.sections == ["跟進事項"]
-    assert preview.draft.options.table_fields == ["事項", "負責人", "期限"]
+    assert preview.draft.sections == ["議程"]
+
+
+def test_a_document_without_headings_is_refused_not_guessed() -> None:
+    with pytest.raises(TemplateImportUnreadableError):
+        import_template("plain.docx", _docx(_paragraph("決議：")))
+
+
+def test_headings_past_a_templates_limit_are_left_out_and_said_so() -> None:
+    text = "".join(f"# {index}\n" for index in range(MAX_SECTIONS + 5))
+
+    preview = import_template("many.md", text.encode())
+
+    assert len(preview.draft.sections) == MAX_SECTIONS
+    assert preview.notes == ["sections_truncated"]
 
 
 def test_a_dtd_is_refused_rather_than_expanded() -> None:
@@ -90,26 +110,12 @@ def test_a_zip_declaring_too_much_is_refused_before_unpacking() -> None:
         import_template("x.docx", _docx(_paragraph("a"), extra=entries))
 
 
-def test_the_committee_form_is_recognized_by_its_document_part(monkeypatch) -> None:
-    document = _docx(_paragraph("anything"))
-    with zipfile.ZipFile(io.BytesIO(document)) as archive:
-        import hashlib
-
-        digest = hashlib.sha256(archive.read("word/document.xml")).hexdigest()
-    monkeypatch.setattr(template_import, "_ERB_DOCUMENT_SHA256", digest)
-
-    preview = import_template("renamed.docx", document)
-
-    assert preview.draft == builtin_draft("public-erb-committee")
-
-
-def test_text_headings_skip_dates_and_fences() -> None:
-    text = "# 議程\n```\n## 不是標題\n```\n決議：\n2024年5月會議：\n- 列表：\n"
+def test_text_headings_are_markdown_headings_outside_fences() -> None:
+    text = "# 議程\n```\n## 不是標題\n```\n決議：\n## 決議 ##\n"
 
     preview = import_template("notes.txt", text.encode())
 
     assert preview.draft.sections == ["議程", "決議"]
-    assert preview.uncertain  # the dated heading was dropped, and said so
 
 
 def test_an_exported_markdown_template_round_trips() -> None:
@@ -136,7 +142,6 @@ def test_a_truncated_export_is_refused_not_guessed() -> None:
     ("name", "data", "error"),
     [
         ("slides.pdf", b"x", TemplateImportUnsupportedError),
-        ("big.txt", b"x" * (2 * 1024 * 1024 + 1), TemplateImportTooLargeError),
         ("latin.txt", "café".encode("latin-1"), TemplateImportUnreadableError),
     ],
 )

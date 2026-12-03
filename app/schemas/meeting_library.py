@@ -81,11 +81,16 @@ class DefaultTemplate(BaseModel):
     template_id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
+TemplateImportNote = Literal["sections_truncated"]
+
+
 class TemplatePreview(BaseModel):
     """A template read out of an uploaded document, for the user to review
-    before saving. ``uncertain`` lists what the reader had to guess. Only
-    the document's structure is taken, never its example content, which
-    would otherwise be written into minutes."""
+    before saving. Only the document's structure is taken, never its
+    example content, which would otherwise be written into minutes.
+    ``notes`` says what of the structure had to be left out:
+    ``sections_truncated`` — more headings than a template holds sections,
+    of which the first are kept."""
 
     draft: TemplateDraft
-    uncertain: list[str]
+    notes: list[TemplateImportNote]
