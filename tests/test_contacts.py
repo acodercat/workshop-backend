@@ -8,11 +8,11 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
+from app.common.phone import normalize_phone, phone_query
 from app.errors import ContactDuplicateError, ContactNotFoundError
 from app.models.contact import Contact
 from app.schemas.contact import CONTACT_VALUES_MAX, ContactCreate, ContactInput
 from app.services.contact import contacts
-from app.services.contact.matching import distinct, normalize_phone, phone_query
 
 
 def _sql(statement) -> str:
@@ -84,9 +84,6 @@ class TestMatching:
         self, search: str, digits: str | None
     ) -> None:
         assert phone_query(search) == digits
-
-    def test_repeats_are_dropped_in_order(self) -> None:
-        assert distinct(["b", "a", "b"]) == ["b", "a"]
 
 
 class TestInput:

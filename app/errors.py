@@ -1157,6 +1157,11 @@ class ScheduleCompletedError(AppError):
 # The workspace acts as the user at the Meeting service, so most of these
 # name something Meeting did or said; the ones that do not are conflicts
 # between two edits of the same record.
+#
+# Meeting is also the identity provider, but that role has its own errors
+# (``IdentityProvider*`` above): an outage while signing in or confirming a
+# session is a 503 that must never read as signed out, while one here is a
+# 502 from the meeting a page was reading.
 
 
 class MeetingServiceUnavailableError(AppError):
@@ -1285,6 +1290,14 @@ class MeetingTemplateNotFoundError(AppError):
     error_type = "meeting_template_not_found"
 
 
+class MeetingTemplateChangedError(AppError):
+    """A template changed since the editor read it — another tab, another
+    device. Reload, then edit again."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_template_changed"
+
+
 class TemplateImportUnsupportedError(AppError):
     """Only ``.docx``, ``.md`` and ``.txt`` documents can be read as templates."""
 
@@ -1318,16 +1331,10 @@ class RecordingTooLargeError(AppError):
 
 
 class RecordingWindowInvalidError(AppError):
+    """An audio window that is not whole 16-bit samples."""
+
     status_code = status.HTTP_400_BAD_REQUEST
     error_type = "recording_window_invalid"
-
-
-class LibraryChangedError(AppError):
-    """A template changed since the editor read it — another
-    tab, another device. Reload, then edit again."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_type = "library_changed"
 
 
 class RecordingNotFoundError(AppError):

@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 from app.common.email import NormalizedEmail
-from app.services.contact.matching import distinct, normalize_phone
+from app.common.phone import normalize_phone
 
 # The most phone numbers, and the most email addresses, one contact holds.
 CONTACT_VALUES_MAX = 10
@@ -36,7 +36,7 @@ class ContactInput(BaseModel):
     ``PUT`` replaces the contact with this, so a field left out is cleared.
 
     Phone numbers and email addresses are stored in the form duplicates are
-    found by (``app/services/contact/matching.py``), each once.
+    found by (``app/common/phone.py``), each once.
     """
 
     name: str = Field(min_length=1, max_length=100)
@@ -73,7 +73,7 @@ class ContactInput(BaseModel):
     @field_validator("phones", "emails")
     @classmethod
     def _each_once(cls, values: list[str]) -> list[str]:
-        return distinct(values)
+        return list(dict.fromkeys(values))
 
 
 class ContactCreate(ContactInput):

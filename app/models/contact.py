@@ -10,7 +10,7 @@ is unique. What does single a person out is a phone number or an email
 address, and creating a contact with one the user already holds is
 refused unless the user says it is a different person
 (``app/services/contact/contacts.py``). ``phones`` and ``emails`` are
-stored in the form that comparison reads (``app/services/contact/matching.py``).
+stored in the form that comparison reads (``app/common/phone.py``).
 """
 
 from datetime import datetime

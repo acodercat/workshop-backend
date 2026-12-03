@@ -356,7 +356,7 @@ class Settings(BaseSettings):
         default="5/5minute",
         description="Per-IP share-unlock attempts (password brute-force guard)",
     )
-    rate_limit_register_code: str = Field(
+    rate_limit_verification_code: str = Field(
         default="3/minute;20/hour",
         description=(
             "Per-IP limit on asking the identity provider to send a "
@@ -366,7 +366,7 @@ class Settings(BaseSettings):
             "throttling. slowapi enforces every ';'-separated limit."
         ),
     )
-    rate_limit_register: str = Field(
+    rate_limit_account_request: str = Field(
         default="20/hour",
         description="Per-IP registration and password-reset attempts",
     )
@@ -378,8 +378,8 @@ class Settings(BaseSettings):
         "rate_limit_message_create",
         "rate_limit_upload_url",
         "rate_limit_share_unlock",
-        "rate_limit_register_code",
-        "rate_limit_register",
+        "rate_limit_verification_code",
+        "rate_limit_account_request",
     )
     @classmethod
     def _a_rate_limit(cls, rate: str) -> str:

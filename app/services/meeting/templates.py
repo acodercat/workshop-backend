@@ -17,7 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import LibraryChangedError, MeetingTemplateNotFoundError
+from app.errors import MeetingTemplateChangedError, MeetingTemplateNotFoundError
 from app.models.meeting_library import MeetingLibraryPreference, MeetingTemplate
 from app.schemas.meeting_library import (
     SummaryTemplate,
@@ -173,7 +173,7 @@ async def update_template(
 ) -> SummaryTemplate:
     row = await _owned(db, user_id, template_id, for_update=True)
     if row.version != body.expected_version:
-        raise LibraryChangedError("The template changed since it was read.")
+        raise MeetingTemplateChangedError("The template changed since it was read.")
     for key, value in _columns(body).items():
         setattr(row, key, value)
     row.version += 1

@@ -1,6 +1,7 @@
 """Sign-in and sign-out orchestration: what happens in which order."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -70,9 +71,7 @@ async def test_only_a_new_account_is_welcomed(monkeypatch, created) -> None:
         "resolve_user",
         AsyncMock(return_value=(_user(), SimpleNamespace(id=1), created)),
     )
-    monkeypatch.setattr(
-        signin, "open_session", AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
-    )
+    monkeypatch.setattr(signin, "open_session", AsyncMock(return_value=_opened_session()))
     welcome = AsyncMock()
     monkeypatch.setattr(signin, "grant_welcome_credits", welcome)
     provider = MagicMock(authenticate=AsyncMock(return_value=_GRANT))
@@ -116,3 +115,7 @@ async def test_signing_out_twice_does_not_call_the_provider_again(monkeypatch) -
     await signin.sign_out(AsyncMock(), provider, session_id=uuid.uuid4())
 
     provider.revoke.assert_not_awaited()
+
+
+def _opened_session() -> SimpleNamespace:
+    return SimpleNamespace(id=uuid.uuid4(), expires_at=datetime.now(UTC) + timedelta(hours=1))

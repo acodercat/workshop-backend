@@ -111,9 +111,9 @@ async def stream_summary(
         async with short_lock(
             ctx.redis, f"meeting_live_summary:{row.id}", ttl_seconds=_LOCK_SECONDS
         ):
-            async with AsyncSessionLocal() as db:
-                previous = await recordings.latest_live_summary(db, row.id)
-                lines = await _new_lines(db, row.id)
+            async with AsyncSessionLocal() as reading:
+                previous = await recordings.latest_live_summary(reading, row.id)
+                lines = await _new_lines(reading, row.id)
             if not lines:
                 if previous is None:
                     raise MeetingNoTranscriptError("Nothing has been said yet.")

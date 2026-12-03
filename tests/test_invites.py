@@ -25,7 +25,8 @@ from app.models.user import UserStatus
 from app.rate_limit import limiter
 from app.schemas.auth import RegisterRequest, VerificationCodeRequest
 from app.services import credits, invite
-from app.services.identity import provisioning, signin
+from app.services.credits import grants
+from app.services.identity import signin
 from app.services.identity.provider import ExternalIdentity, ProviderGrant
 
 _GRANT = ProviderGrant(
@@ -113,9 +114,7 @@ def signing_in(monkeypatch):
         monkeypatch.setattr(
             signin, "resolve_user", AsyncMock(return_value=(user, SimpleNamespace(), created))
         )
-        monkeypatch.setattr(
-            signin, "open_session", AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
-        )
+        monkeypatch.setattr(signin, "open_session", AsyncMock(return_value=_opened_session()))
         monkeypatch.setattr(signin, "grant_welcome_credits", AsyncMock())
         reward = AsyncMock()
         monkeypatch.setattr(signin, "grant_referral_reward", reward)
@@ -186,12 +185,12 @@ async def test_an_existing_account_redeems_nothing(monkeypatch, signing_in) -> N
 
 
 async def test_the_reward_is_paid_once_per_invitee(monkeypatch) -> None:
-    monkeypatch.setattr(provisioning.settings, "invite_referral_reward_credits", 500)
+    monkeypatch.setattr(grants.settings, "invite_referral_reward_credits", 500)
     apply = AsyncMock()
-    monkeypatch.setattr(provisioning.credits, "apply_referral_reward", apply)
+    monkeypatch.setattr(grants, "apply_referral_reward", apply)
     db = AsyncMock()
 
-    await provisioning.grant_referral_reward(db, referrer_user_id=3, invitee_user_id=7)
+    await grants.grant_referral_reward(db, referrer_user_id=3, invitee_user_id=7)
 
     assert apply.await_args.kwargs["idempotency_key"] == "referral-7"
     assert apply.await_args.kwargs["referrer_user_id"] == 3
@@ -199,34 +198,32 @@ async def test_the_reward_is_paid_once_per_invitee(monkeypatch) -> None:
 
 
 async def test_a_reward_already_paid_is_not_an_error(monkeypatch) -> None:
-    monkeypatch.setattr(provisioning.settings, "invite_referral_reward_credits", 500)
+    monkeypatch.setattr(grants.settings, "invite_referral_reward_credits", 500)
     monkeypatch.setattr(
-        provisioning.credits,
+        grants,
         "apply_referral_reward",
         AsyncMock(side_effect=credits.ReferralRewardAlreadyApplied("dup")),
     )
 
-    await provisioning.grant_referral_reward(AsyncMock(), referrer_user_id=3, invitee_user_id=7)
+    await grants.grant_referral_reward(AsyncMock(), referrer_user_id=3, invitee_user_id=7)
 
 
 async def test_a_failed_reward_leaves_the_session_usable(monkeypatch) -> None:
-    monkeypatch.setattr(provisioning.settings, "invite_referral_reward_credits", 500)
-    monkeypatch.setattr(
-        provisioning.credits, "apply_referral_reward", AsyncMock(side_effect=RuntimeError("db"))
-    )
+    monkeypatch.setattr(grants.settings, "invite_referral_reward_credits", 500)
+    monkeypatch.setattr(grants, "apply_referral_reward", AsyncMock(side_effect=RuntimeError("db")))
     db = AsyncMock()
 
-    await provisioning.grant_referral_reward(db, referrer_user_id=3, invitee_user_id=7)
+    await grants.grant_referral_reward(db, referrer_user_id=3, invitee_user_id=7)
 
     db.rollback.assert_awaited_once()
 
 
 async def test_no_reward_is_paid_when_it_is_switched_off(monkeypatch) -> None:
-    monkeypatch.setattr(provisioning.settings, "invite_referral_reward_credits", 0)
+    monkeypatch.setattr(grants.settings, "invite_referral_reward_credits", 0)
     apply = AsyncMock()
-    monkeypatch.setattr(provisioning.credits, "apply_referral_reward", apply)
+    monkeypatch.setattr(grants, "apply_referral_reward", apply)
 
-    await provisioning.grant_referral_reward(AsyncMock(), referrer_user_id=3, invitee_user_id=7)
+    await grants.grant_referral_reward(AsyncMock(), referrer_user_id=3, invitee_user_id=7)
 
     apply.assert_not_awaited()
 
@@ -316,3 +313,7 @@ def test_a_registration_hands_its_invite_to_the_sign_in(monkeypatch, registratio
     # The app's code is redeemed here, never shown to the provider.
     assert "invite_code" not in registration.provider.register.await_args.kwargs
     assert sign_in.await_args.kwargs["invite_code"] == "ABCD2345"
+
+
+def _opened_session() -> SimpleNamespace:
+    return SimpleNamespace(id=uuid.uuid4(), expires_at=datetime.now(UTC) + timedelta(hours=1))

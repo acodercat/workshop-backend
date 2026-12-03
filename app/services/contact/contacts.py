@@ -16,11 +16,11 @@ from sqlalchemy import ColumnElement, Select, String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.common.phone import phone_query
 from app.common.search import ilike_contains
 from app.errors import ContactDuplicateError, ContactNotFoundError
 from app.models.contact import Contact
 from app.schemas.contact import ContactCreate, ContactInput
-from app.services.contact.matching import phone_query
 
 
 def live(user_id: int, *, search: str | None = None) -> Select[tuple[Contact]]:

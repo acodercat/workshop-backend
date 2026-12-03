@@ -1,10 +1,11 @@
-"""The canonical form of phone numbers, and what it is compared with.
+"""The canonical form of a phone number, and what a search is compared
+with.
 
-Two contacts are the same person by a phone number or an email address
-they share, never by name. Both are stored in one canonical form, so that
-comparison is a plain array overlap in SQL, and a search typed like a
-number is matched by its digits (``app/services/contact/contacts.py``).
-Pure, so the rules are pinned by tests without a database.
+A contact's numbers are stored in this form (``app/schemas/contact.py``),
+so two contacts sharing a number is a plain array overlap in SQL, and a
+search typed like a number is matched by its digits
+(``app/services/contact/contacts.py``). The email counterpart is
+:mod:`app.common.email`.
 """
 
 import re
@@ -38,8 +39,3 @@ def phone_query(search: str) -> str | None:
     if not _TYPED_LIKE_A_NUMBER.fullmatch(search.strip()):
         return None
     return _NOT_A_DIAL_DIGIT.sub("", search) or None
-
-
-def distinct(values: list[str]) -> list[str]:
-    """``values`` without repeats, in the order first given."""
-    return list(dict.fromkeys(values))

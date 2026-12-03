@@ -22,6 +22,7 @@ from app.errors import StaffAuthenticationError, UserAuthenticationError
 from app.rate_limit import set_rate_limit_principal
 from app.services.identity import sessions as identity_sessions
 from app.services.identity.provider import MeetingIdentityProvider
+from app.services.identity.tokens import is_user_active
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -76,28 +77,6 @@ async def _password_matches(password: str, password_hash: str | None) -> bool:
         await verify_password(password, await asyncio.to_thread(_absent_account_hash))
         return False
     return await verify_password(password, password_hash)
-
-
-def is_user_active(user: models.User) -> bool:
-    """Whether the account may sign in and hold a session right now.
-
-    Checked at sign-in *and* on every authenticated request, so a flip to
-    ``DISABLED`` / ``SUSPENDED`` takes effect on the next call. What a
-    refusal looks like is the caller's:
-    sign-in says it plainly (the provider has just vouched for the caller),
-    a request with a token gets the same opaque 401 as a bad one. Mirrors
-    :func:`is_staff_active`.
-    """
-    return user.status is models.UserStatus.ACTIVE
-
-
-def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
-    """Encode a JWT access token. Defaults to the configured expiration."""
-    to_encode = data.copy()
-    if expires_delta is None:
-        expires_delta = timedelta(minutes=settings.access_token_expire_minutes)
-    to_encode["exp"] = datetime.now(UTC) + expires_delta
-    return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
 
 
 #

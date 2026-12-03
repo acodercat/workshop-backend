@@ -167,9 +167,10 @@ def _stream_with_model(
 
 
 async def stream_minutes(
-    ctx: MeetingContext, db: AsyncSession, remote_id: str, *, language: MinutesLanguage
+    ctx: MeetingContext, db: AsyncSession, remote_id: str, *, preferred: MinutesLanguage
 ) -> AsyncGenerator[GenerationEvent[Minutes], None]:
-    """The meeting's minutes, written first if it has none.
+    """The meeting's minutes — in ``preferred`` if it has them in several —
+    written first if it has none, in Traditional Chinese.
 
     Writing takes minutes and is not cheap, so it is done once per record
     revision however many requests ask: the first takes a lock and writes;
@@ -183,7 +184,7 @@ async def stream_minutes(
     not the text streamed on the way.
     """
     record = await hosted.read(ctx, remote_id)
-    saved = _saved(record, language)
+    saved = _saved(record, preferred)
     if saved is not None:
         yield Started()
         yield Finished(saved)
@@ -234,17 +235,17 @@ async def stream_minutes(
             async for event in events:
                 yield event
     except LockHeld:
-        yield Finished(await _await_other_writer(ctx, remote_id, key, language))
+        yield Finished(await _await_other_writer(ctx, remote_id, key, preferred))
 
 
 async def _await_other_writer(
-    ctx: MeetingContext, remote_id: str, key: str, language: MinutesLanguage
+    ctx: MeetingContext, remote_id: str, key: str, preferred: MinutesLanguage
 ) -> Minutes:
     """Wait for the request writing these minutes, then read what it stored.
     Bounded by the lock's TTL."""
     while await lock_held(ctx.redis, key):
         await asyncio.sleep(_GENERATION_POLL_SECONDS)
-    saved = _saved(await hosted.read(ctx, remote_id), language)
+    saved = _saved(await hosted.read(ctx, remote_id), preferred)
     if saved is None:
         # The other writer was the model, whose minutes are not stored, or
         # it failed. Either way there is nothing to read; asking again

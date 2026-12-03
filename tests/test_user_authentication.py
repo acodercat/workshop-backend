@@ -6,6 +6,7 @@ indistinguishable from the others.
 """
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 from fastapi import Depends, FastAPI
@@ -15,6 +16,7 @@ from app import auth
 from app.api.dependencies import get_db, get_identity_provider
 from app.exception_handlers import install_error_handlers
 from app.models.user import User
+from app.services.identity.tokens import create_access_token
 
 
 def _client() -> TestClient:
@@ -55,6 +57,8 @@ def test_a_share_view_token_is_refused_on_the_user_path() -> None:
 def test_a_valid_token_naming_no_session_is_refused() -> None:
     # One dead-session case pins the envelope; every way a session can be
     # dead is in ``tests/test_identity_sessions.py``.
-    token = auth.create_access_token({"sub": "mina", "sid": str(uuid.uuid4())})
+    token = create_access_token(
+        username="mina", session_id=uuid.uuid4(), expires_at=datetime.now(UTC) + timedelta(hours=1)
+    )
 
     _assert_refused(_client().get("/whoami", headers={"Authorization": f"Bearer {token}"}))

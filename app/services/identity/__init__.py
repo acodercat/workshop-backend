@@ -17,9 +17,9 @@ Sub-modules, in the order a sign-in passes through them:
   it with the provider while it lives, revoking it, and handing its
   credential to the one caller that acts with it.
 - :mod:`.credentials` — sealing the provider's credential for that row.
+- :mod:`.tokens` — the access token a session is held by, and whether an
+  account may hold one.
 - :mod:`.signin` — the orchestration the endpoints call.
 
-Nothing is re-exported here. :mod:`app.auth` imports :mod:`.sessions` and
-:mod:`.signin` imports :mod:`app.auth`; a package ``__init__`` that pulled
-in :mod:`.signin` would close that loop at import time.
+Nothing is re-exported here; callers import the module they use.
 """

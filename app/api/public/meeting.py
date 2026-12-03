@@ -39,6 +39,7 @@ from app.schemas.meeting import (
     MeetingRename,
     MeetingView,
     MinutesDraftRequest,
+    MinutesRequest,
     MinutesUpdate,
     RecordingCreated,
     RecordingDetail,
@@ -170,7 +171,7 @@ async def save_minutes(
 
 @router.post("/meetings/{meeting_id}/minutes")
 async def get_minutes(
-    body: GenerationRequest,
+    body: MinutesRequest,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -179,7 +180,7 @@ async def get_minutes(
     a POST: it can write to the record. Streamed as they are written
     (:mod:`app.api.generation_stream`); ``done`` carries :class:`Minutes`."""
     return await generation_response(
-        minutes.stream_minutes(ctx, db, remote_id, language=body.language)
+        minutes.stream_minutes(ctx, db, remote_id, preferred=body.language)
     )
 
 

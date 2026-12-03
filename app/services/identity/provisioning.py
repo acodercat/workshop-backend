@@ -7,8 +7,6 @@ OWNER membership tying them together. The invariant "every user has
 exactly one personal org" is established here and nowhere else.
 """
 
-import logging
-
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,11 +17,6 @@ from app.models.organization import (
     OrganizationMemberRole,
 )
 from app.models.user import User, UserStatus
-from app.services import credits
-from app.services.credits.rates import micro_from_credits
-from config import settings
-
-logger = logging.getLogger(__name__)
 
 # ``user.name`` is ``String(255)``; a provider's display name is not ours
 # to bound, so it is cut to fit rather than allowed to fail the sign-in.
@@ -75,78 +68,6 @@ async def provision_user(db: AsyncSession, *, name: str, email: str | None) -> U
     user.organization_id = organization.id
     await db.flush()
     return user
-
-
-async def grant_welcome_credits(db: AsyncSession, *, user_id: int) -> None:
-    """Credit a newly provisioned account. Best-effort, in its own transaction.
-
-    Call **after** the provisioning transaction has committed, never inside
-    it: ``apply_topup`` rolls the session back itself on a duplicate
-    ``idempotency_key``, which composed into the provisioning transaction
-    would take the new account with it. And a failure here is no reason
-    to refuse a sign-in the provider has already approved — the user gets
-    in with a zero balance and an operator tops them up.
-
-    ``welcome-{user_id}`` makes a retry a no-op, so being called twice for
-    one account (two first sign-ins racing) grants once.
-    """
-    welcome_credits = settings.credit_welcome_grant_credits
-    if welcome_credits <= 0:
-        return
-    try:
-        await credits.apply_topup(
-            db,
-            user_id=user_id,
-            amount_micro=micro_from_credits(welcome_credits),
-            idempotency_key=f"welcome-{user_id}",
-            reason="welcome grant",
-            source="welcome_grant",
-        )
-        await db.commit()
-    except credits.TopupAlreadyApplied:
-        pass
-    except Exception:
-        # Leave the session usable for whatever the caller does next.
-        await db.rollback()
-        logger.exception(
-            "welcome grant failed for user %s — account created; manual topup required",
-            user_id,
-        )
-
-
-async def grant_referral_reward(
-    db: AsyncSession, *, referrer_user_id: int, invitee_user_id: int
-) -> None:
-    """Pay the owner of the referral code a new account registered with.
-
-    Same posture as :func:`grant_welcome_credits`, for the same reasons:
-    after the provisioning commit, in its own transaction, best-effort —
-    the invitee is in either way, and a missed reward is an operator's
-    manual grant. ``referral-{invitee}`` is unique by construction, so a
-    retry pays once.
-    """
-    reward_credits = settings.invite_referral_reward_credits
-    if reward_credits <= 0:
-        return
-    try:
-        await credits.apply_referral_reward(
-            db,
-            referrer_user_id=referrer_user_id,
-            invitee_user_id=invitee_user_id,
-            amount_micro=micro_from_credits(reward_credits),
-            idempotency_key=f"referral-{invitee_user_id}",
-        )
-        await db.commit()
-    except credits.ReferralRewardAlreadyApplied:
-        pass
-    except Exception:
-        await db.rollback()
-        logger.exception(
-            "referral reward failed: referrer=%s invitee=%s — account created; "
-            "manual grant required",
-            referrer_user_id,
-            invitee_user_id,
-        )
 
 
 async def _reserve_next_user_id(db: AsyncSession) -> int:

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import jwt
 import pytest
 
 from app import auth
@@ -317,9 +318,18 @@ def test_a_damaged_credential_is_unreadable(sealed) -> None:
 
 
 def _token(**claims) -> str:
-    payload = {"sub": "axon_1", "sid": str(uuid.uuid4()), **claims}
-    return auth.create_access_token(
-        {key: value for key, value in payload.items() if value is not None}
+    """A user token with ``claims`` changed — ``None`` leaves one out —
+    signed as the app signs, so a malformed one gets past the signature."""
+    payload = {
+        "sub": "axon_1",
+        "sid": str(uuid.uuid4()),
+        "exp": datetime.now(UTC) + timedelta(hours=1),
+        **claims,
+    }
+    return jwt.encode(
+        {key: value for key, value in payload.items() if value is not None},
+        settings.secret_key,
+        algorithm=settings.algorithm,
     )
 
 
@@ -376,7 +386,7 @@ async def test_a_dead_session_is_an_opaque_401(monkeypatch, row) -> None:
     "token",
     [
         # Minted before sessions existed: names no session, so honours none.
-        auth.create_access_token({"sub": "axon_1"}),
+        _token(sid=None),
         _token(sid="not-a-uuid"),
         _token(sub=None),
     ],

@@ -77,7 +77,7 @@ async def logout(
 
 
 @router.post("/auth/verification-codes", status_code=status.HTTP_204_NO_CONTENT)
-@limiter.limit(settings.rate_limit_register_code)
+@limiter.limit(settings.rate_limit_verification_code)
 async def create_verification_code(
     request: Request,
     body: VerificationCodeRequest,
@@ -101,7 +101,7 @@ async def create_verification_code(
     response_model=LoggedInResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit(settings.rate_limit_register)
+@limiter.limit(settings.rate_limit_account_request)
 async def create_user(
     request: Request,
     body: RegisterRequest,
@@ -140,7 +140,7 @@ async def create_user(
 
 
 @router.post("/auth/password-resets", status_code=status.HTTP_204_NO_CONTENT)
-@limiter.limit(settings.rate_limit_register)
+@limiter.limit(settings.rate_limit_account_request)
 async def reset_password(
     request: Request,
     body: PasswordResetRequest,

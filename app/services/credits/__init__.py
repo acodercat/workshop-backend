@@ -8,7 +8,8 @@ PAYG credit ledger sitting in front of the LLM turn pipeline:
   fenced transaction as its terminal status flip;
   :func:`refund_reservation` zeros the hold on crash / cancel.
 - :func:`apply_topup` grants credits someone paid for or was given —
-  the welcome grant and operator grants.
+  the welcome grant and operator grants. What a new account is given
+  for joining is :mod:`app.services.credits.grants`.
 - :func:`apply_adjust` is the signed correction primitive;
   :func:`apply_adjust_to` sets the balance to a target through it.
 - :func:`get_balance` + :func:`list_transactions` are the read surface.

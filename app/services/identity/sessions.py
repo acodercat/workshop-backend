@@ -19,8 +19,6 @@ into doing that without making the provider a dependency of every request:
   uncommitted would hold its row lock for the length of the provider's
   timeout, and every other request on that session would queue behind it
   instead of losing the claim and moving on.
-
-This module must not import :mod:`app.auth` — it is imported by it.
 """
 
 import logging

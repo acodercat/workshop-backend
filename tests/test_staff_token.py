@@ -11,6 +11,7 @@ the other's tests would not see.
 asyncio_mode = "auto" (see pyproject.toml), so no ``@pytest.mark.asyncio``.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -19,6 +20,7 @@ import pytest
 from app import auth
 from app.errors import StaffAuthenticationError, UserAuthenticationError
 from app.models.staff import Staff, StaffStatus
+from app.services.identity.tokens import create_access_token
 from config import settings
 
 
@@ -68,7 +70,11 @@ def test_expiry_honours_the_admin_specific_ttl() -> None:
 
 def test_customer_token_is_not_a_staff_token() -> None:
     # A customer access token carries no ``scope`` at all.
-    customer = auth.create_access_token({"sub": "axon_1"})
+    customer = create_access_token(
+        username="axon_1",
+        session_id=uuid.uuid4(),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
 
     assert auth.decode_staff_token(customer) is None
 

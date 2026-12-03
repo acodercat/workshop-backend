@@ -186,6 +186,12 @@ class MeetingRecording(Base):
             "lease_until",
             postgresql_where=text("status = 'ARCHIVING'"),
         ),
+        # The archiver's sweep for live recordings gone quiet.
+        Index(
+            "ix_meeting_recording_live",
+            "updated_at",
+            postgresql_where=text("status = 'RECORDING'"),
+        ),
     )
 
 

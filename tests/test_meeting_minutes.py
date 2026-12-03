@@ -154,7 +154,7 @@ async def test_system_only_never_asks_meeting(monkeypatch) -> None:
 
 async def test_minutes_already_stored_are_not_regenerated() -> None:
     async with meeting_context_for(FakeMeeting()) as ctx:
-        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="sc"))
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="sc"))
 
     assert isinstance(events[0], Started)
     result = events[-1]
@@ -177,7 +177,7 @@ async def test_meeting_writes_minutes_and_the_result_is_what_it_stored(monkeypat
     _source(monkeypatch, MinutesSource.MEETING)
     fake = _WritingMeeting(_WRITTEN, stored="新紀要（已存）")
     async with meeting_context_for(fake) as ctx:
-        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
     assert [event.text for event in events if isinstance(event, TextChunk)] == ["新", "紀要"]
     result = events[-1]
@@ -189,7 +189,7 @@ async def test_a_stream_cut_short_still_answers_with_what_meeting_stored(monkeyp
     _source(monkeypatch, MinutesSource.MEETING)
     fake = _WritingMeeting(_CUT_SHORT, stored="完整的紀要")
     async with meeting_context_for(fake) as ctx:
-        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
     result = events[-1]
     assert isinstance(result, Finished)
@@ -218,7 +218,7 @@ async def test_system_source_writes_minutes_with_the_model(monkeypatch) -> None:
     fake = _TranslatingMeeting(httpx.Response(500))
     fake.record["list"][0]["overview_tc"] = ""
     async with meeting_context_for(fake) as ctx:
-        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
     result = events[-1]
     assert isinstance(result, Finished)
@@ -231,7 +231,7 @@ async def test_system_source_writes_minutes_with_the_model(monkeypatch) -> None:
 async def test_a_client_leaving_mid_way_releases_the_lock(monkeypatch) -> None:
     _source(monkeypatch, MinutesSource.MEETING)
     async with meeting_context_for(_WritingMeeting(_WRITTEN)) as ctx:
-        stream = minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc")
+        stream = minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc")
         assert isinstance(await anext(stream), Started)
         assert isinstance(await anext(stream), TextChunk)
         assert ctx.redis.values  # type: ignore[attr-defined]
@@ -254,7 +254,7 @@ async def test_a_concurrent_writer_is_waited_for_not_duplicated(monkeypatch) -> 
             del ctx.redis.values[key]  # type: ignore[attr-defined]
 
         monkeypatch.setattr(minutes.asyncio, "sleep", other_writer_finishes)
-        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", language="tc"))
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
     assert isinstance(events[0], Started)
     result = events[-1]

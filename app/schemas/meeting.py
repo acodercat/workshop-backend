@@ -14,7 +14,6 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from app.integrations.meeting.records import MeetingStatus
 from app.models.meeting_recording import (
     CaptionTarget,
     RecordingError,
@@ -25,6 +24,9 @@ from app.schemas.meeting_library import TemplateDraft
 
 # A meeting Meeting hosts is ``meeting-<Meeting's id>`` here.
 HOSTED_PREFIX = "meeting-"
+
+# Whether Meeting has finished recognizing a meeting.
+MeetingStatus = Literal["processing", "complete", "failed"]
 
 
 def to_hosted_id(remote_id: str) -> str:
@@ -141,8 +143,15 @@ class TranscriptLineUpdate(_Revisioned):
 
 
 class GenerationRequest(BaseModel):
-    """The language a generation — minutes, topics, a live summary — is
-    written in."""
+    """The language a generation — topics, a live summary — is written in."""
+
+    language: MinutesLanguage
+
+
+class MinutesRequest(BaseModel):
+    """Which of a meeting's stored minutes to answer with, when it has them
+    in several languages. Minutes not yet written are written in Meeting's
+    own, Traditional Chinese, whatever this says."""
 
     language: MinutesLanguage
 

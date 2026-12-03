@@ -16,15 +16,15 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import create_access_token, is_user_active
 from app.errors import AccountInactiveError, IdentityProviderUnavailableError
 from app.integrations.meeting.transport import MeetingSession
 from app.models.user import User
+from app.services.credits.grants import grant_referral_reward, grant_welcome_credits
 from app.services.identity.credentials import CredentialUnreadable, unseal
 from app.services.identity.federation import resolve_user
 from app.services.identity.provider import MeetingIdentityProvider
-from app.services.identity.provisioning import grant_referral_reward, grant_welcome_credits
 from app.services.identity.sessions import open_session, revoke_session
+from app.services.identity.tokens import create_access_token, is_user_active
 from app.services.invite import INVITE_REFUSALS, redeem_invite
 from config import settings
 
@@ -59,7 +59,7 @@ async def sign_in(
        access token is minted naming it. Token and row share one lifetime.
     5. Only after all of that commits are a new account's welcome grant and
        its referrer's reward attempted (see
-       :func:`~.provisioning.grant_welcome_credits` for why they cannot ride
+       :func:`~app.services.credits.grants.grant_welcome_credits` for why they cannot ride
        in the same transaction).
 
     If anything after step 1 fails, the session the provider just opened
@@ -82,7 +82,7 @@ async def sign_in(
         )
         user.last_login_at = datetime.now(UTC)
         access_token = create_access_token(
-            data={"sub": user.username, "sid": str(session.id)}, expires_delta=lifetime
+            username=user.username, session_id=session.id, expires_at=session.expires_at
         )
         user_id = user.id
         await db.commit()

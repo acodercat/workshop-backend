@@ -58,6 +58,7 @@ for _key, _value in _TEST_DEFAULTS.items():
 import secrets  # noqa: E402
 import uuid  # noqa: E402
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock  # noqa: E402
 
 import httpx  # noqa: E402
@@ -203,9 +204,9 @@ def _open_session(user: dict) -> str:
     test's few seconds; its credential is a placeholder for that reason.
     Rows go with the user (``ON DELETE CASCADE``).
     """
-    from app.auth import create_access_token
     from app.integrations.meeting.transport import MeetingSession
     from app.services.identity.credentials import seal
+    from app.services.identity.tokens import create_access_token
 
     session_id = uuid.uuid4()
     with psycopg.connect(_psycopg_uri()) as conn:
@@ -227,7 +228,11 @@ def _open_session(user: dict) -> str:
                 ),
             )
         conn.commit()
-    return create_access_token({"sub": user["username"], "sid": str(session_id)})
+    return create_access_token(
+        username=user["username"],
+        session_id=session_id,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
 
 
 @pytest.fixture
