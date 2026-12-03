@@ -1,0 +1,113 @@
+# Office 部署手册
+
+给之后做部署的 AI 会话看：office 的后端、前端、worker 分别在哪、怎么更新、哪些规矩不能破。
+命令照抄即可；凡是写着「当前状态」的地方都带日期，动手前先按「核对现状」重新确认。
+
+## 拓扑
+
+| 组件 | 位置 | 分支 | 端口 / 进程 | 日志 |
+|---|---|---|---|---|
+| 后端（服务器） | `159.138.155.17:/root/ai-computer/office-backend`（`ssh 159.138.155.17`，root） | `office` | uvicorn `app.public_main:app` `0.0.0.0:8015`，2 个 worker；后台进程 `python -m app.workers.run` | `logs/uvicorn.log`、`logs/background.log`、`logs/app.log`、`logs/error.log` |
+| 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | 见「当前状态」 | `next start`，`127.0.0.1:3315` | `frontend.log` |
+| nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M` | — |
+| Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
+| 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
+| 前端（本地开发） | `hkgai/frontend/office`（独立 clone） | `office` | `next dev` `:3366`；`.env.local` 指向 `http://localhost:8015` | — |
+
+**共享数据**：本地后端、服务器后端、sandbox worker 用**同一个** Postgres 库 `hkgai_office` 和同一个 Redis（db 3）。
+- 后端 `.env` 的 `db_uri` 指向 `192.168.8.71:5432/hkgai_office`（本地与服务器相同，本地需要连着内网 / VPN）。
+- Redis：服务器后端用 `127.0.0.1:6380/3`；本地后端用 `159.138.155.17:6380/3`；sandbox 经 `10.33.4.105` 访问同一套 Postgres / Redis。
+- 账号密码只在各自的 `.env` 里。**不要打印 `.env` 的值**，查看时只看键名，或者把 `://user:pass@` 打码。
+
+同一台服务器上还有别的部署，**一律不要碰**：`ai-computer/axon-backend`（:8005）、`ai-computer/axon-frontend`（:3301）、`ai-computer/open-backend`（:8007、:8008）、`ai-computer/hkgai-workshop-website`（:3000）、`/root/EPD-api`。`scripts/deploy.sh` 只认本目录的进程（`own_pids`），所以在 `office-backend` 里运行它不会动到别的部署；但手工 `kill`、`pkill` 会。
+
+## 不能破的规矩
+
+1. **一个库，多个后端。** 本地和服务器的后端读写同一个库，所以两边必须是同一个提交、同一个 alembic head。
+   - 新迁移只跑一次，由新代码来跑。
+   - 库升级以后，旧代码执行 `alembic upgrade head` 会报 `Can't locate revision ...`。所以只要本地新代码跑过迁移，服务器就要尽快部署同一个提交。
+2. **`identity_credential_encryption_key` 三处一致**：本地后端、服务器后端、sandbox worker。这把钥匙一换，所有人都会被登出，worker 也读不了会议。
+3. **推送前先 `git fetch`。** 同事也往前端 `office` 推代码，只做 fast-forward，不 force push。
+4. **部署要用户点头。** 推送、迁移、重启服务器都是对外的动作，每次都要先确认。
+
+## 核对现状（每次部署前）
+
+```bash
+# 本地：要部署的提交已经推上去了
+git -C hkgai/backend-office fetch -q && git -C hkgai/backend-office status -sb | head -1
+git -C hkgai/frontend/office fetch -q && git -C hkgai/frontend/office status -sb | head -1
+
+# 服务器：各自在哪个分支和提交，后端进程是否在
+ssh 159.138.155.17 'cd /root/ai-computer/office-backend && git branch --show-current && git log -1 --oneline && PORT=8015 bash scripts/deploy.sh status;
+  cd /root/ai-computer/office-frontend && git branch --show-current && git log -1 --oneline && PORT=3315 ./serve.sh status'
+
+# 共享库在哪个迁移版本（本地查，用本地新代码）
+cd hkgai/backend-office && uv run --no-sync alembic current
+```
+
+## 部署后端
+
+先确认本地 `office` 已推送，本地检查通过（ruff、ruff format、mypy、pytest）。
+
+```bash
+ssh 159.138.155.17
+cd /root/ai-computer/office-backend
+git pull --ff-only
+PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy   # 停 web + 后台 → uv sync --locked → alembic upgrade head → 起 web + 后台
+PORT=8015 bash scripts/deploy.sh status
+```
+
+- `PORT` / `WORKERS` 必须带上，脚本的默认值是 8005 / 6，那是另一个部署的端口。
+- 迁移若已由本地新代码跑过，`alembic upgrade head` 什么都不做。
+- 配置项改名时，先检查服务器的 `.env` 有没有覆盖旧名字，有的话一起改。只看键名：`grep -oE '^[a-z_]+=' .env`。
+
+验证：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8015/api/v1/sessions   # 401 = 起来了（要登录）
+tail -n 50 logs/uvicorn.log logs/background.log
+.venv/bin/alembic current                                                     # 与本地 head 一致
+```
+
+## 部署前端
+
+```bash
+ssh 159.138.155.17
+cd /root/ai-computer/office-frontend
+git fetch
+git checkout <分支>          # 见「当前状态」：切换分支是产品决定，先问用户
+git pull --ff-only
+npm ci                       # package-lock.json 变了才需要；npm ci 会顺带跑 postinstall
+npm run build
+PORT=3315 ./serve.sh restart
+```
+
+- `.env.production` 里有 `BACKEND_API_URL=http://localhost:8015`。Next.js 只在启动时读 env，改了 env 就要 restart。
+- `PORT=3315` 必须带上。`serve.sh` 默认是 3301，那是 axon-frontend 的端口。
+- 验证：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3315/` 返回 200，`/api/contacts` 返回 401。另外用浏览器打开 `office-test.hkgai.net` 看一眼。
+
+## 更新 worker（只在 agent-worker 有改动时）
+
+```bash
+# 经 HKGAI-H800 跳转，密码登录；本机没有 sshpass，用 SSH_ASKPASS + ControlMaster（socket 放短路径，如 /tmp/claude-1000/sbx）
+cd ~/sandbox/agent-workers/office
+git -C agent-worker pull --ff-only && git -C axon pull --ff-only
+cd agent-worker && ~/.local/bin/uv sync --frozen && ./scripts/restart_all.sh
+```
+
+worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`，`identity_credential_encryption_key` 必须和后端一致。
+
+## 排查
+
+- **页面样式错乱，但代码没问题**：dev 服务器的 Turbopack 缓存没跟上。删 `.next` 再重启。目录移动或改名以后也要删。
+- **`Can't locate revision '<id>'`**：库比代码新，说明这份代码落后了，部署新代码即可。不要去改 `alembic_version` 表。
+- **接口 401**：没登录或会话失效，正常。**503 `identity_provider_unavailable`**：Meeting 连不上，不是登出。
+- **流式输出卡住**：先查 nginx 那两个 SSE location 的 `proxy_buffering off`。
+- **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
+
+## 当前状态（2026-12-03）
+
+- 共享库 `hkgai_office` 在 `3b3482677d9b`（人脉库表 `63f437579997` 和 archiver 索引已经由本地新代码迁移过）。
+- 服务器后端：`office@49ce5a8`（2026-12-01），落后本地 10 个提交，而且本地的这些提交**还没推送**。它的 `alembic current` 已经报 `Can't locate revision '3b3482677d9b'`。运行没有问题（只是多了一张表、一个索引），但下次部署之前，要先把后端推上去。
+- 服务器前端：`office-andy-skin@fb04413`（2026-12-01）。本地和同事现在都在 `office` 分支（`30821de`）上开发。服务器要不要切到 `office`，等用户决定。
+- 服务器没有部署 office 的管理后台（`app.admin_main`）。
