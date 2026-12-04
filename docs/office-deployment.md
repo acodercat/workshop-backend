@@ -110,8 +110,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 ## 当前状态（2026-12-04）
 
 - 共享库 `hkgai_office` 在 `bcbb629e1968`，本地与服务器的代码都认得它。
-- 服务器后端：`office@2307d35`（2026-12-04 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）。
-- 服务器前端：`office@ca06124`（2026-12-04 部署）。其他分支不再维护。
+- 服务器后端：`office@1d3cb54`（2026-12-04 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）。
+- 服务器前端：`office@50dc226`（2026-12-04 部署）。其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
@@ -120,5 +120,6 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - WhatsApp 在服务器上线（2026-12-04）：
   - 桥是 `deploy/whatsapp-bridge` 里的容器 `whatsapp-bridge-whatsapp-bridge-1`（WAHA `gows-2026.11.1`），只监听 `127.0.0.1:3080`；它的 API key 的哈希在该目录的 `.env`，key 本身在后端 `.env` 的 `im_whatsapp_bridge_api_key`；
   - 部署后验证过：后端经桥向 WhatsApp 要到了真实的二维码，放弃后桥上不留会话；
-  - **还没有用真实账号扫码**：能不能连上（部分账号会被要求通行密钥，那种连不了）、「给自己发消息」能不能被认出、答复能不能发回，都没有实测。认不出的消息一律丢弃，不会回到别人的对话里；
+  - 真实账号实测过的：扫码能连上（那个账号没有被要求通行密钥；被要求的连不了）；桥重建后会话自己恢复；事件里消息所在的对话写在 `from` 上、`to` 为空，识别已按此修正。**修正后还没有实测**：给自己发的消息能否起任务、答复能否发回、解绑后手机上的关联设备是否消失；
+  - 桥配了设备名 `HKGAI Office`（客户端类型 Chrome），只对之后新关联的设备生效；
   - 本地没有配桥，所以本地页面上没有 WhatsApp。
