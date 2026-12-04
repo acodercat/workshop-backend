@@ -17,6 +17,12 @@ services:
     environment:
       WHATSAPP_DEFAULT_ENGINE: GOWS
       WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY in .env — see README.md}
+      # How a linked device shows on the user's phone, under Linked devices.
+      # WhatsApp lets a device present itself only as one of its known
+      # clients, so the name is ours and the client is a browser's. Taken at
+      # the moment of linking: a device linked earlier keeps what it had.
+      WAHA_CLIENT_DEVICE_NAME: HKGAI Office
+      WAHA_CLIENT_BROWSER_NAME: Chrome
       # No web UI and no API explorer: nothing here is for a browser.
       WAHA_DASHBOARD_ENABLED: "false"
       WHATSAPP_SWAGGER_ENABLED: "false"
