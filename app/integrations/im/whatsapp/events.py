@@ -34,13 +34,13 @@ class Account:
     """The linked account, as the bridge names it.
 
     ``account_id`` is its id (``<number>@c.us``). WhatsApp also addresses
-    an account by a second, number-less id (its LID), and the bridge names
-    the account's own chat by that one: ``chat_ids`` holds every id that is
-    this account's.
+    an account by a second, number-less id (its LID). ``ids`` holds every
+    id that is this account's; its own chat goes by one of them — the LID,
+    as the bridge names it.
     """
 
     account_id: str
-    chat_ids: frozenset[str]
+    ids: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ def account_of(me: Any) -> Account | None:
     if not isinstance(me, dict) or not me.get("id"):
         return None
     ids = {str(me[field]) for field in ("id", "lid") if me.get(field)}
-    return Account(account_id=str(me["id"]), chat_ids=frozenset(ids))
+    return Account(account_id=str(me["id"]), ids=frozenset(ids))
 
 
 def read(raw: str | bytes, account: Account | None) -> InboundMessage | SessionState | None:
@@ -108,7 +108,7 @@ def _own_message(payload: dict[str, Any], account: Account) -> InboundMessage | 
         not message_id
         or payload.get("fromMe") is not True
         or payload.get("source") == _SENT_BY_US
-        or chat_id not in account.chat_ids
+        or chat_id not in account.ids
     ):
         return None
     return InboundMessage(

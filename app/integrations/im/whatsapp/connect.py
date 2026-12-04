@@ -51,10 +51,10 @@ class WhatsappConnect:
         try:
             await self._bridge.create_session(name)
             return QrChallenge(qr_content=await self._first_code(name), handle=name)
-        except BridgeError as failure:
+        except (BridgeError, TimeoutError) as failure:
             with contextlib.suppress(BridgeError):
                 await self._bridge.forget_session(name)
-            raise ChannelUnavailable(f"no QR code from the bridge: {failure}") from None
+            raise ChannelUnavailable(f"no QR code from the bridge: {failure!r}") from None
 
     async def poll(self, handle: str) -> QrPending | QrExpired | Connected:
         try:
@@ -88,11 +88,9 @@ class WhatsappConnect:
 
     async def _first_code(self, name: str) -> str:
         """The session's first QR code, once it has connected to WhatsApp
-        far enough to be given one."""
-        try:
-            async with asyncio.timeout(_FIRST_CODE_SECONDS):
-                while (code := await self._bridge.qr_content(name)) is None:
-                    await asyncio.sleep(_FIRST_CODE_PAUSE_SECONDS)
-        except TimeoutError:
-            raise BridgeError("first QR code", "the session offered none in time") from None
+        far enough to be given one. Raises :class:`TimeoutError` when it
+        offers none in time."""
+        async with asyncio.timeout(_FIRST_CODE_SECONDS):
+            while (code := await self._bridge.qr_content(name)) is None:
+                await asyncio.sleep(_FIRST_CODE_PAUSE_SECONDS)
         return code

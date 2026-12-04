@@ -74,7 +74,7 @@ class WhatsappChannel:
     async def send(self, to: Recipient, message: OutboundMessage) -> None:
         if self._account is None:
             raise ChannelUnavailable("not connected")
-        if to.chat_id not in self._account.chat_ids:
+        if to.chat_id not in self._account.ids:
             # Never into anyone else's conversation, whatever asked for it.
             raise ChannelUnavailable("not the account's own chat")
         for piece in split_text(plain_text(message.markdown), _TEXT_MAX_CHARS):
