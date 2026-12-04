@@ -88,6 +88,84 @@ PORT=3315 ./serve.sh restart
 - `PORT=3315` 必须带上。`serve.sh` 默认是 3301，那是 axon-frontend 的端口。
 - 验证：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3315/` 返回 200，`/api/sessions` 返回 401。另外用浏览器打开 `office-test.hkgai.net` 看一眼。
 
+## 部署 WhatsApp 桥
+
+WhatsApp 不由后端直接连，而是经过一个单独的服务：WAHA 容器（GOWS 引擎），我们叫它「桥」。它替每个用户保持着 WhatsApp 的连接和密钥，后端只是它的客户端。配置在仓库的 `deploy/whatsapp-bridge/`，英文说明在同目录的 `README.md`。
+
+**只在服务器上部署一份。** 没有配桥的部署（比如本地）页面上不出现 WhatsApp，不影响别的功能。
+
+### 首次部署
+
+先部署后端，让服务器上有 `deploy/whatsapp-bridge/` 这个目录，然后：
+
+```bash
+ssh 159.138.155.17
+cd /root/ai-computer/office-backend/deploy/whatsapp-bridge
+
+# 生成一把 key：后端拿原文，桥只存它的 SHA-512。不要把 key 打印到屏幕或日志里。
+umask 077
+KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
+HASH=$(python3 -c "import hashlib,sys; print(hashlib.sha512(sys.argv[1].encode()).hexdigest())" "$KEY")
+echo "WAHA_API_KEY=sha512:$HASH" > .env
+
+# 把地址和 key 写进后端的 .env（先备份）
+cd /root/ai-computer/office-backend
+cp -p .env .env.bak-$(date +%Y%m%d)-whatsapp
+printf 'im_whatsapp_bridge_url=http://127.0.0.1:3080\nim_whatsapp_bridge_api_key=%s\n' "$KEY" >> .env
+
+# 起桥（第一次要拉镜像，约 750MB），再重启后端让它读到新配置
+cd deploy/whatsapp-bridge && docker compose up -d
+cd /root/ai-computer/office-backend && PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy
+```
+
+前端不需要为它单独做什么：页面上有哪些平台是后端说了算。
+
+### 验证
+
+```bash
+cd /root/ai-computer/office-backend
+K=$(grep '^im_whatsapp_bridge_api_key=' .env | cut -d= -f2-)
+
+ss -ltn | grep ':3080 '                                             # 只应监听 127.0.0.1:3080
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/api/sessions          # 401：不带 key 被拒
+curl -s -H "X-Api-Key: $K" http://127.0.0.1:3080/api/server/version                  # 版本号，engine 是 GOWS
+curl -s -H "X-Api-Key: $K" 'http://127.0.0.1:3080/api/sessions?all=true'             # 每个已关联的账号一个会话
+```
+
+要确认后端真的能经桥拿到二维码，用后端自己的代码试一次（建一个会话、取到码、再删掉，不留东西）：
+
+```bash
+PYTHONPATH=. .venv/bin/python - <<'PY'
+import asyncio
+from app.integrations.im.protocol import Platform
+from app.services.im import platforms
+
+async def main():
+    connect = platforms.spec_for(Platform.WHATSAPP).connect
+    challenge = await connect.begin()
+    print("拿到二维码，长度", len(challenge.qr_content))
+    await connect.abandon(challenge.handle)
+
+asyncio.run(main())
+PY
+```
+
+最后用真实账号在 `office-test.hkgai.net` 的「IM 机器人」页扫码，在 WhatsApp 里给自己发一条消息。
+
+### 改配置或升级
+
+- 改 `compose.yaml`（比如设备名）或升级镜像版本后：`git pull`，再在 `deploy/whatsapp-bridge` 里 `docker compose up -d`。容器会重建，中断十几秒；已关联的会话在 `sessions/` 里，不会丢，网关会自动把通道重新连上。
+- **镜像版本是固定的**（`compose.yaml` 里的 `devlikeapro/waha:gows-<版本>`）。升级就是改这个版本号。WhatsApp 的协议会变，新版本等于换了一套实现，升级前先看 WAHA 的更新日志，升级后按上面的步骤验证一遍。
+- 设备名（手机「已关联的设备」里显示的名字）只在关联的那一刻取，已经关联的设备不会跟着变。
+
+### 要知道的
+
+- **`sessions/` 就是所有用户的 WhatsApp 关联。** 里面是每个关联设备的密钥，不进 git。丢了，每个人都要重新扫码。和数据库一起备份。
+- **只发布在本机回环地址上。** WAHA 自己会监听容器的所有网卡，没有选项可关，`compose.yaml` 把它只映射到 `127.0.0.1`。不要用主机网络模式跑它。
+- **桥能看到用户的全部聊天。** 关联设备会收到账号的所有消息。会话建的时候关掉了消息、联系人的存储，后端只取用户「给自己发消息」的那一个对话，其余当场丢弃，但消息确实经过这个进程。
+- **停掉桥**（`docker compose down`）会让所有 WhatsApp 账号的通道断开，页面上显示正在重试；桥回来后网关自己接上。
+- **key 要换的话**：按「首次部署」重新生成，同时改桥的 `.env` 和后端的 `.env`，然后重建桥、重启后端。已关联的会话不受影响。
+
 ## 更新 worker（只在 agent-worker 有改动时）
 
 ```bash
@@ -105,6 +183,9 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **`Can't locate revision '<id>'`**：库比代码新，说明这份代码落后了，部署新代码即可。不要去改 `alembic_version` 表。
 - **接口 401**：没登录或会话失效，正常。**503 `identity_provider_unavailable`**：Meeting 连不上，不是登出。
 - **流式输出卡住**：先查 nginx 那两个 SSE location 的 `proxy_buffering off`。
+- **WhatsApp 扫码时一直转圈或提示平台连不上**：先看桥是否在跑（`docker ps | grep whatsapp-bridge`），再按「部署 WhatsApp 桥 → 验证」逐条试。桥的日志：在 `deploy/whatsapp-bridge` 里 `docker compose logs --tail 100`。
+- **WhatsApp 扫了码但提示二维码过期**：可能是这个账号被 WhatsApp 要求通行密钥，这种账号目前连不了。
+- **WhatsApp 连上了，给自己发消息没反应**：看 `logs/background.log` 里有没有 `im gateway: account <id> channel down`；没有的话，是消息没被认成用户自己的对话，规则在 `app/integrations/im/whatsapp/events.py`。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
 ## 当前状态（2026-12-04）
