@@ -129,6 +129,7 @@ class TestTheWireCarriesItOnTheSession:
             created_at=now,
             updated_at=now,
             pinned_at=None,
+            im_platform=None,
         )
 
         assert "connectors" not in SessionResponse.model_fields

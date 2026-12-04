@@ -14,6 +14,7 @@ from app.api.public import im as endpoint
 from app.integrations.im.protocol import Platform, QrExpired, QrPending
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.schemas.im import ImQrLoginCreate
+from app.schemas.session import SessionResponse
 from app.services.im.accounts import ImConnection
 
 USER = SimpleNamespace(id=7)
@@ -165,3 +166,24 @@ async def test_disconnecting_commits_then_tells_the_gateway(monkeypatch, order) 
     get.assert_awaited_once_with(db, 7, 5)
     disconnect.assert_awaited_once_with(db, "redis", account)
     assert events == ["commit", "notify"]
+
+
+def test_a_session_row_says_which_chat_platform_it_came_from() -> None:
+    # The sidebar lists a chat's sessions under its platform, not with the
+    # tasks started on the page.
+    now = datetime.now(UTC)
+    row = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000001",
+        user_id=7,
+        title="周报",
+        status="IDLE",
+        tier="STANDARD",
+        agent_type="FULL",
+        project_id=None,
+        created_at=now,
+        updated_at=now,
+        pinned_at=None,
+        im_platform=Platform.WEIXIN,
+    )
+
+    assert SessionResponse.model_validate(row).model_dump(mode="json")["im_platform"] == "WEIXIN"

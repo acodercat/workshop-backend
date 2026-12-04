@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 from app.common.filenames import validate_input_filename
 from app.common.timezones import is_known_timezone
+from app.integrations.im.protocol import Platform
 from app.models.session import AgentType, SessionStatus, Tier
 from app.schemas.message_feedback import FeedbackResponse
 from config import settings
@@ -101,6 +102,8 @@ class SessionResponse(BaseModel):
     updated_at: datetime
     # When the owner pinned the session; ``None`` = not pinned.
     pinned_at: datetime | None
+    # The chat platform the session was opened from; ``None`` = the page.
+    im_platform: Platform | None
 
     model_config = {"from_attributes": True}
 

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.integrations.im.protocol import Platform
 
 
 class SessionStatus(StrEnum):
@@ -196,6 +197,13 @@ class Session(Base):
     # than a flag, so pinned sessions keep the order they were pinned in.
     # Pinning keeps ``updated_at`` — see ``app/services/session/pinning.py``.
     pinned_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # The chat platform the session was opened from (``app/services/im``);
+    # NULL for one opened on the page. Written once, when the chat's first
+    # message opens it, and kept when the chat moves on or is disconnected:
+    # it says where the session came from, not where it is answered.
+    im_platform: Mapped[Platform | None] = mapped_column(
+        SAEnum(Platform, name="im_platform", create_type=False), nullable=True
+    )
     # Soft-delete tombstone. NULL = live; non-NULL = deleted (row kept
     # for billing/audit, invisible to the user). Only ever tested
     # ``IS NULL``. Like every timestamp column in this schema, tz-aware

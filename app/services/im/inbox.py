@@ -240,7 +240,7 @@ async def _session_for(
         )
     ).scalar_one_or_none()
     if conversation is None:
-        session = await _open_session(db, account.user_id, text)
+        session = await _open_session(db, account, text)
         conversation = ImConversation(
             account_id=account.id,
             external_chat_id=message.chat_id,
@@ -250,17 +250,17 @@ async def _session_for(
         db.add(conversation)
     else:
         session = await _live_session(db, conversation.session_id) or await _reopen(
-            db, account.user_id, conversation, text
+            db, account, conversation, text
         )
     conversation.reply_context = message.reply_context
     return session
 
 
 async def _reopen(
-    db: AsyncSession, user_id: int, conversation: ImConversation, text: str
+    db: AsyncSession, account: ImAccount, conversation: ImConversation, text: str
 ) -> Session:
     """Point a chat whose session was deleted at a new one."""
-    session = await _open_session(db, user_id, text)
+    session = await _open_session(db, account, text)
     conversation.session_id = session.id
     conversation.delivered_turn_id = _NOTHING_DELIVERED
     return session
@@ -276,12 +276,13 @@ async def _live_session(db: AsyncSession, session_id: uuid.UUID) -> Session | No
     ).scalar_one_or_none()
 
 
-async def _open_session(db: AsyncSession, user_id: int, first_message: str) -> Session:
+async def _open_session(db: AsyncSession, account: ImAccount, first_message: str) -> Session:
     """A new session for a chat, as the page's defaults would make it,
-    named by the message that opens it."""
-    return await build_session(
+    named by the message that opens it and marked with the platform it came
+    from."""
+    session = await build_session(
         db,
-        user_id=user_id,
+        user_id=account.user_id,
         title=title_from_first_line(first_message) or None,
         tier=Tier.STANDARD,
         agent_type=AgentType.FULL,
@@ -289,6 +290,8 @@ async def _open_session(db: AsyncSession, user_id: int, first_message: str) -> S
         connector_ids=[],
         project_id=None,
     )
+    session.im_platform = account.platform
+    return session
 
 
 async def sweep_inbound(db: AsyncSession) -> None:

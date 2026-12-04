@@ -107,8 +107,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-03）
 
-- 共享库 `hkgai_office` 在 `c059f96acc1e`（archiver 索引和 IM 的三张表已经由本地新代码迁移过）。
-- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision`。运行没有问题（只是多了一个索引和三张它用不到的表），部署新代码即可。
+- 共享库 `hkgai_office` 在 `ec7e789ba8dc`（archiver 索引、IM 的三张表和 `session.im_platform` 列已经由本地新代码迁移过）。
+- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision`。运行没有问题（只是多了一个索引、三张表和一列，它都用不到），部署新代码即可。
 - 服务器前端：还在 `office-andy-skin@fb04413`（2026-12-01）。前端已定以 `office` 分支为准（2026-12-03），下次部署前端时切过去；`office-andy-skin` 等其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人（2026-12-03 合入 `office` 并推送，服务器尚未部署）：共享库已经执行了迁移 `c059f96acc1e`。部署时要做三件事：

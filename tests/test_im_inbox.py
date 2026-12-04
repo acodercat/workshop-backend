@@ -18,7 +18,12 @@ from app.errors import (
     InsufficientCreditsError,
     UnconfiguredTierError,
 )
-from app.integrations.im.protocol import ChannelUnavailable, InboundMessage, Recipient
+from app.integrations.im.protocol import (
+    ChannelUnavailable,
+    InboundMessage,
+    Platform,
+    Recipient,
+)
 from app.services.im import inbox
 from app.services.im.briefing import CHAT_REMINDER
 from app.services.im.notices import Notice
@@ -42,7 +47,7 @@ def _message(
 
 
 def _account(owner: str | None = OWNER) -> SimpleNamespace:
-    return SimpleNamespace(id=5, user_id=7, owner_external_id=owner)
+    return SimpleNamespace(id=5, user_id=7, platform=Platform.WECOM, owner_external_id=owner)
 
 
 class _CapturingDb:
@@ -347,6 +352,8 @@ class TestSessionFor:
         assert session is self.opened
         assert self.build.await_args.kwargs["user_id"] == 7
         assert self.build.await_args.kwargs["title"] == "帮我写周报"
+        # It says where it came from, for the sidebar's channels.
+        assert self.opened.im_platform is Platform.WECOM
         (conversation,) = db.added
         assert conversation.session_id == self.opened.id
         assert conversation.external_chat_id == "chat-1"
@@ -380,5 +387,6 @@ class TestSessionFor:
         )
 
         assert session is self.opened
+        assert self.opened.im_platform is Platform.WECOM
         assert conversation.session_id == self.opened.id
         assert conversation.delivered_turn_id == 0
