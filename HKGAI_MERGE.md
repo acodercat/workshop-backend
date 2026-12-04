@@ -203,7 +203,7 @@ side there reintroduces a column this database does not have.
 A user's library of kept files exists only on this branch: `app/api/public/library.py`,
 `app/services/library/`, `app/models/library_file.py`, `app/schemas/library.py`,
 `tests/test_library_files.py`, and migration `4d9c816e0a12` (rooted at this branch's head
-`08eaedf50589`). It touches shared code in two places, both in files metaseq also edits:
+`08eaedf50589`). It touches shared code in three places, all in files metaseq also edits:
 
 - `app/services/session/files.py`: `owned_session_file` and `resolve_source` (moved here
   from `app/services/project/files.py`, which now calls them, with its `ProjectFileCreate`
@@ -212,6 +212,9 @@ A user's library of kept files exists only on this branch: `app/api/public/libra
   takes metaseq's side of either function drops the library from the ownership check or the
   quota — `tests/test_session_file_binding.py` and `tests/test_session_file_quota.py` count the
   three tables and fail if it does.
+- `app/api/public/session.py#list_files` and `app/schemas/file.py#SessionFileResponse`: each row's
+  `library_file_id`, which the frontend's save toggle reads. A merge that takes metaseq's side drops
+  it — `tests/test_session_file_listing.py` fails if it does.
 - `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`: the registrations.
 
 ## IM accounts (`office`)

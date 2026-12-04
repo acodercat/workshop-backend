@@ -106,3 +106,6 @@ class SessionFileResponse(BaseModel):
     # source filter in the library. INTERNAL never reaches here; the
     # endpoint filters it out.
     origin: SessionFileOrigin
+    # The caller's library file for the same object; ``None`` = not saved to
+    # their library. What the page's save toggle shows and removes.
+    library_file_id: int | None

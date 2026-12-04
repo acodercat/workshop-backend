@@ -369,6 +369,7 @@ The files a user chose to keep, as against the ones that pile up in sessions: up
 - **Saving a file** (`library.files.add`) checks the source's ownership as a project file's add does — an upload through `assert_files_owned_by`, a session file through `owned_session_file` (404 for the session, 403 for the binding; shared with `project.files`) — stores OSS's size, writes the row, and only then clears the orphan tag, so every refusal comes before the one step that cannot be taken back.
 - **`library_file` references the object; nothing is copied**, and it is a key-holding table: `assert_files_owned_by` reads it (deleted rows included) and the upload quota counts its live rows, per object.
 - **A message attaches a library file by its key**, as an ordinary `FileRef` (`LibraryFileResponse.file_key`): the library adds nothing to sending, queueing or the worker. Binding it to the session checks the key is the caller's through this table, and the message keeps the file as it was sent — a later rename, removal or replacement in the library does not reach it.
+- **The session files listing says what is saved.** `GET /sessions/files` gives each row `library_file_id` — the caller's live library row for the same object, or null — so the page's save toggle shows and removes what the server has, not what the page happened to load.
 - Errors: `library_file_not_found`, `library_file_name_conflict`.
 
 ### IM accounts (`app/api/public/im.py`, `app/services/im/`, `app/integrations/im/`, `app/workers/im_gateway.py`, `im_account` table)

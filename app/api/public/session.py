@@ -53,6 +53,7 @@ from app.errors import (
     SessionIdleError,
     SessionNotFoundError,
 )
+from app.models.library_file import LibraryFile
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.message_feedback import MessageFeedback
@@ -457,7 +458,8 @@ async def list_files(
     ``deliverable``), ``kind`` (a file-type bucket classified from
     ``mime_type`` / ``filename`` via :func:`file_kind_case`), and
     ``search`` (substring match on filename or session title). ``filename``
-    falls back to a key-derived name for any row not yet backfilled.
+    falls back to a key-derived name for any row not yet backfilled. Each row
+    says whether the caller has saved that file to their library.
     """
     if kind != "all" and kind not in FILE_KINDS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unknown kind: {kind!r}")
@@ -521,9 +523,21 @@ async def list_files(
         )
         .subquery()
     )
+    # The caller's library row for the same object, if they saved it there —
+    # a library file references its object by key, as a session's does. One
+    # object can be saved under two names; either row answers "is it saved".
+    library_file_id = (
+        select(func.min(LibraryFile.id))
+        .where(
+            LibraryFile.user_id == current_user.id,
+            LibraryFile.file_key == deduped.c.file_key,
+            LibraryFile.deleted_at.is_(None),
+        )
+        .scalar_subquery()
+    )
     # ``DISTINCT ON`` dictates its own leading sort, so the page's order has
     # to be applied outside it.
-    listing = select(deduped).order_by(
+    listing = select(deduped, library_file_id.label("library_file_id")).order_by(
         deduped.c.created_at.desc(),
         # Secondary sort on id keeps paging stable when timestamps tie.
         deduped.c.id.desc(),
@@ -548,6 +562,7 @@ async def list_files(
                 session_title=row.title,
                 created_at=row.created_at,
                 origin=row.origin,
+                library_file_id=row.library_file_id,
             )
             for row in rows
         ],
