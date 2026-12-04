@@ -64,6 +64,16 @@ class Settings(BaseSettings):
             Fernet(key.encode())  # refuses anything but a Fernet key, at boot rather than first use
         return key
 
+    @field_validator("im_whatsapp_bridge_url")
+    @classmethod
+    def _an_http_address_when_set(cls, url: str) -> str:
+        # At boot rather than first use: the WebSocket address is derived
+        # from this one, and a malformed one would surface in a log line
+        # along with the key it carries.
+        if url and not url.startswith(("http://", "https://")):
+            raise ValueError("im_whatsapp_bridge_url must start with http:// or https://")
+        return url
+
     @field_validator("identity_credential_encryption_key")
     @classmethod
     def _a_fernet_key(cls, key: str) -> str:
@@ -273,6 +283,17 @@ class Settings(BaseSettings):
     im_credential_encryption_key: str = Field(
         default="",
         description="Fernet key for encrypting IM account credentials at rest",
+    )
+    # The WhatsApp bridge — a WAHA server (``deploy/whatsapp-bridge``) that
+    # holds users' linked devices. WhatsApp is offered only where both are
+    # set, so a deployment without the bridge simply has no such platform.
+    im_whatsapp_bridge_url: str = Field(
+        default="",
+        description="Base URL of the WhatsApp bridge (WAHA), e.g. http://127.0.0.1:3080",
+    )
+    im_whatsapp_bridge_api_key: str = Field(
+        default="",
+        description="API key the WhatsApp bridge accepts",
     )
     # How stale the provider's word about a live session may get. Every
     # ``interval`` a request re-asks Meeting whether the session still

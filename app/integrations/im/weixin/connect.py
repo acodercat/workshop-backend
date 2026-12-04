@@ -54,6 +54,9 @@ class WeixinConnect:
             raise ChannelUnavailable(f"WeChat did not answer: {failure!r}") from None
         return _outcome(status)
 
+    async def abandon(self, handle: str) -> None:
+        """WeChat keeps nothing for an unscanned code."""
+
     async def _status(self, http: httpx.AsyncClient, base_url: str, qrcode: str) -> dict:
         return await api.qrcode_status(http, base_url, qrcode, wait_seconds=_POLL_WAIT_SECONDS)
 

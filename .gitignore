@@ -25,3 +25,6 @@ huifu_keys/
 # Recovered session logs — operator notes that quote credentials and internal
 # audit detail verbatim; they stay local.
 review-audit-*.md
+
+# The WhatsApp bridge's linked-device keys (deploy/whatsapp-bridge/README.md).
+deploy/whatsapp-bridge/sessions/

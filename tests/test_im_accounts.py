@@ -7,7 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from app.errors import ImAccountTakenError
-from app.integrations.im.protocol import Connected, Platform
+from app.integrations.im.protocol import ChannelUnavailable, Connected, Platform
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
 from tests.compiled_sql import compiled_sql
@@ -72,6 +72,7 @@ def _connected(account_id: str = "bot-1", owner_id: str | None = "owner-1") -> C
 def _row(**overrides) -> SimpleNamespace:
     row = {
         "user_id": 7,
+        "platform": Platform.WECOM,
         "external_account_id": "bot-1",
         "owner_external_id": "claimed",
         "encrypted_credential": "old",
@@ -83,15 +84,17 @@ def _row(**overrides) -> SimpleNamespace:
 
 
 class TestConnect:
-    async def _connect(self, db, connected=None, redis=None):
-        connection = await accounts.connect(
+    async def _connection(self, db, connected=None, redis=None):
+        return await accounts.connect(
             db,
             redis or FakeRedis(),
             user_id=7,
             platform=Platform.WECOM,
             connected=connected or _connected(),
         )
-        return connection.account
+
+    async def _connect(self, db, connected=None, redis=None):
+        return (await self._connection(db, connected, redis)).account
 
     async def test_a_first_connection_adds_the_account_with_its_owner(self) -> None:
         db = _db(None, None)
@@ -102,6 +105,20 @@ class TestConnect:
         assert account.external_account_id == "bot-1"
         assert account.owner_external_id == "owner-1"
         assert credentials.unseal(account.encrypted_credential) == {"token": "new"}
+
+    async def test_a_first_connection_puts_no_credential_out_of_use(self) -> None:
+        assert (await self._connection(_db(None, None))).replaced is None
+
+    async def test_the_credential_a_connection_replaces_is_handed_back(self) -> None:
+        # For the platform to be let go of: of the account's own before, and
+        # of the account another one takes the place of.
+        again = await self._connection(_db(_row(encrypted_credential="mine-before")))
+        another = await self._connection(
+            _db(None, _row(id=4, external_account_id="bot-old", encrypted_credential="the-old-one"))
+        )
+
+        assert again.replaced == accounts.StaleCredential(Platform.WECOM, "mine-before")
+        assert another.replaced == accounts.StaleCredential(Platform.WECOM, "the-old-one")
 
     async def test_an_account_whose_owner_is_unknown_waits_to_be_claimed(self) -> None:
         account = await self._connect(_db(None, None), _connected(owner_id=None))
@@ -263,3 +280,55 @@ async def test_the_gateways_writes_name_the_credential_they_ran_under(write) -> 
     await write(db)
 
     assert "im_account.encrypted_credential = 'sealed'" in compiled_sql(db.statement)
+
+
+class TestRelease:
+    @pytest.fixture
+    def released(self, monkeypatch) -> list:
+        """What the platform was asked to let go of."""
+        seen: list = []
+
+        async def release(credential) -> None:
+            seen.append(credential)
+
+        monkeypatch.setattr(
+            accounts, "spec_for", lambda _platform: SimpleNamespace(release=release)
+        )
+        return seen
+
+    async def test_the_platform_lets_go_of_the_opened_credential(self, released) -> None:
+        stale = accounts.StaleCredential(Platform.WECOM, credentials.seal({"session": "s-1"}))
+
+        await accounts.release(stale)
+
+        assert released == [{"session": "s-1"}]
+
+    async def test_nothing_put_out_of_use_is_nothing_to_release(self, released) -> None:
+        await accounts.release(None)
+
+        assert released == []
+
+    async def test_a_disconnected_accounts_credential_is_handed_back(self) -> None:
+        row = _row(id=5, encrypted_credential="sealed")
+
+        stale = await accounts.disconnect_account(_db(), FakeRedis(), row)
+
+        assert stale == accounts.StaleCredential(Platform.WECOM, "sealed")
+
+    async def test_a_platform_that_cannot_be_told_is_not_an_error(self, monkeypatch) -> None:
+        # The account is gone on our side either way.
+        async def out_of_reach(_credential) -> None:
+            raise ChannelUnavailable("down")
+
+        monkeypatch.setattr(
+            accounts, "spec_for", lambda _platform: SimpleNamespace(release=out_of_reach)
+        )
+
+        await accounts.release(
+            accounts.StaleCredential(Platform.WECOM, credentials.seal({"session": "s-1"}))
+        )
+
+    async def test_a_credential_that_will_not_open_is_not_an_error(self, released) -> None:
+        await accounts.release(accounts.StaleCredential(Platform.WECOM, "not-a-sealed-value"))
+
+        assert released == []

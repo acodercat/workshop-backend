@@ -221,12 +221,13 @@ A user's library of kept files exists only on this branch: `app/api/public/libra
 
 Chat accounts a user reaches their agent from exist only on this branch: `app/integrations/im/`,
 `app/services/im/`, `app/workers/im_gateway.py`, `app/api/public/im.py`, `app/schemas/im.py`,
-`app/models/im_{account,conversation,inbound}.py`, `tests/im_fakes.py`, `tests/test_im_*.py`,
-the `websockets` dependency, and migration `c059f96acc1e`. Shared files touched:
+`app/models/im_{account,conversation,inbound}.py`, `deploy/whatsapp-bridge/`, `tests/im_fakes.py`, `tests/test_im_*.py`,
+the `websockets` dependency, and migrations `c059f96acc1e`, `ec7e789ba8dc` and `bcbb629e1968`. Shared files touched:
 
 - the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`,
   `app/workers/run.py` (flag-gated), `app/services/redis.py` (`IM_ACCOUNTS_CHANNEL`) and `config.py`
-  (`im_gateway_enabled`, `im_credential_encryption_key`);
+  (`im_gateway_enabled`, `im_credential_encryption_key`, `im_whatsapp_bridge_url`,
+  `im_whatsapp_bridge_api_key`);
 - `session.im_platform` (model, migration `ec7e789ba8dc`) and `SessionResponse.im_platform`: the chat
   platform a session was opened from, which the frontend's sidebar groups by. A merge that takes
   metaseq's side of `app/models/session.py` or `app/schemas/session.py` drops them — keep both;

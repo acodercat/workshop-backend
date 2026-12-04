@@ -71,6 +71,9 @@ class WecomConnect:
             owner_id=None,
         )
 
+    async def abandon(self, handle: str) -> None:
+        """WeCom keeps nothing for an unscanned code."""
+
     async def _get(self, call: str, params: dict[str, str]) -> dict[str, Any]:
         """One call's ``data``. A failure to reach WeCom or to read its
         answer is the platform being unavailable."""

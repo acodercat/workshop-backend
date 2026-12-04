@@ -15,8 +15,13 @@ the one read), so what the API accepts may change without notice — which is
 why everything about it stays inside this package.
 """
 
-from app.integrations.im.protocol import Platform, PlatformSpec
+from app.integrations.im.protocol import Platform, PlatformSpec, nothing_to_release
 from app.integrations.im.weixin.channel import WeixinChannel
 from app.integrations.im.weixin.connect import WeixinConnect
 
-SPEC = PlatformSpec(platform=Platform.WEIXIN, connect=WeixinConnect(), open_channel=WeixinChannel)
+SPEC = PlatformSpec(
+    platform=Platform.WEIXIN,
+    connect=WeixinConnect(),
+    open_channel=WeixinChannel,
+    release=nothing_to_release,
+)

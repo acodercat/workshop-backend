@@ -15,7 +15,7 @@ Two tokens are opaque to everyone but the adapter that issued them:
   when the channel is next opened; one that is pushed to never reports any.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -31,6 +31,7 @@ class Platform(StrEnum):
 
     WEIXIN = "WEIXIN"
     WECOM = "WECOM"
+    WHATSAPP = "WHATSAPP"
 
 
 # ── Messages ────────────────────────────────────────────────────────────────
@@ -157,9 +158,12 @@ class QrChallenge:
 @dataclass(frozen=True)
 class QrPending:
     """Not confirmed yet. ``scanned``: the user has scanned and has yet to
-    confirm in the app."""
+    confirm in the app. ``qr_content``: a code that replaces the one being
+    shown, from a platform whose code changes while the user is getting to
+    it; ``None`` when there is none newer — the one shown stands."""
 
     scanned: bool
+    qr_content: str | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +181,18 @@ class QrConnect(Protocol):
         seconds for a change before answering :class:`QrPending`."""
         ...
 
+    async def abandon(self, handle: str) -> None:
+        """Let go of an attempt that will not become an account — walked
+        away from, or scanned and then refused — so the platform keeps
+        nothing for it. One already over is fine. Raises
+        :class:`ChannelUnavailable` when the platform cannot be told."""
+        ...
+
+
+async def nothing_to_release(_credential: Credential) -> None:
+    """:attr:`PlatformSpec.release` for a platform that keeps nothing of an
+    account beyond the credential itself."""
+
 
 @dataclass(frozen=True)
 class PlatformSpec:
@@ -187,3 +203,7 @@ class PlatformSpec:
     # Open a channel for an account: its credential, and the cursor its
     # last channel reported (``None`` when it never has).
     open_channel: Callable[[Credential, str | None], ChatChannel]
+    # Give up what the platform holds for an account the user disconnected
+    # or connected anew — a session kept on their behalf, a linked device.
+    # Raises :class:`ChannelUnavailable` when the platform cannot be told.
+    release: Callable[[Credential], Awaitable[None]]

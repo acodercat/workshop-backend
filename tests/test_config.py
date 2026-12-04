@@ -25,3 +25,15 @@ def test_a_malformed_rate_limit_is_refused(field):
 def test_each_default_rate_limit_is_accepted(field):
     default = Settings.model_fields[field].default
     assert getattr(Settings(**{field: default}), field) == default
+
+
+def test_a_bridge_address_without_a_scheme_is_refused():
+    # The WebSocket address is derived from it; a malformed one would turn
+    # up in a log line along with the key it carries.
+    with pytest.raises(ValidationError, match="im_whatsapp_bridge_url"):
+        Settings(im_whatsapp_bridge_url="127.0.0.1:3080")
+
+
+@pytest.mark.parametrize("url", ["", "http://127.0.0.1:3080", "https://bridge.internal"])
+def test_no_bridge_or_one_at_an_http_address_is_accepted(url):
+    assert Settings(im_whatsapp_bridge_url=url).im_whatsapp_bridge_url == url

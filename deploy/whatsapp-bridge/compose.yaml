@@ -1,0 +1,25 @@
+# The WhatsApp bridge: a WAHA server (https://waha.devlike.pro, Apache-2.0)
+# on its GOWS engine, which speaks WhatsApp's linked-device protocol so the
+# backend does not have to. See README.md beside this file.
+#
+# The backend reaches it at http://127.0.0.1:3080 with the API key whose
+# SHA-512 is in .env here (WAHA_API_KEY=sha512:<hex>).
+
+services:
+  whatsapp-bridge:
+    # Pinned: a new tag is a new protocol implementation, taken on purpose.
+    image: devlikeapro/waha:gows-2026.11.1
+    restart: unless-stopped
+    # WAHA listens on every interface it has; the host's loopback is the
+    # only one it is published on.
+    ports:
+      - "127.0.0.1:3080:3000"
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY in .env — see README.md}
+      # No web UI and no API explorer: nothing here is for a browser.
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+    volumes:
+      # The linked devices' keys. Losing this unlinks every account.
+      - ./sessions:/app/.sessions

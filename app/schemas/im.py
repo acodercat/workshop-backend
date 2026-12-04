@@ -94,7 +94,10 @@ class ImQrLoginResponse(BaseModel):
 
 
 class ImQrLoginStatusResponse(BaseModel):
-    """Where a QR login stands. ``connection`` once it is ``connected``."""
+    """Where a QR login stands. ``connection`` once it is ``connected``.
+    ``qr_content`` while it waits, from a platform that has replaced the
+    code since the login began: the page draws this one instead."""
 
     status: Literal["pending", "scanned", "expired", "connected"]
     connection: ImConnectionResponse | None = None
+    qr_content: str | None = None

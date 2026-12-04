@@ -7,6 +7,7 @@ the way a test says, and waiting is replaced so a retry is immediate.
 
 import asyncio
 import contextlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -16,10 +17,12 @@ from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelSuperseded,
     ChannelUnavailable,
+    Platform,
 )
 from app.models.im_account import ImChannelFault
 from app.services.im.credentials import CredentialUnreadable
 from app.workers import im_gateway
+from tests.compiled_sql import compiled_sql
 
 
 class _Tasks:
@@ -305,3 +308,28 @@ async def test_until_either_ends_stops_the_other_and_ends_as_the_first() -> None
     with pytest.raises(ChannelUnavailable):
         await im_gateway._until_either_ends(ends(), runs())
     assert other_cancelled.is_set()
+
+
+async def test_only_accounts_on_offered_platforms_are_held(monkeypatch) -> None:
+    # The deployments share one database; an account on a platform only
+    # another of them has an adapter for is that one's to hold.
+    statements: list = []
+
+    class _Db:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc) -> None:
+            return None
+
+        async def execute(self, statement):
+            statements.append(statement)
+            return SimpleNamespace(all=lambda: [(5, "sealed")])
+
+    monkeypatch.setattr(im_gateway, "AsyncSessionLocal", _Db)
+    monkeypatch.setattr(
+        im_gateway, "offered_specs", lambda: (SimpleNamespace(platform=Platform.WEIXIN),)
+    )
+
+    assert await im_gateway._active_accounts() == {5: "sealed"}
+    assert "im_account.platform IN ('WEIXIN')" in compiled_sql(statements[0])

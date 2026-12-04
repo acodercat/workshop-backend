@@ -15,7 +15,7 @@ from app.integrations.im.protocol import Platform, QrExpired, QrPending
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.schemas.im import ImQrLoginCreate
 from app.schemas.session import SessionResponse
-from app.services.im.accounts import ImConnection
+from app.services.im.accounts import ImConnection, StaleCredential
 
 USER = SimpleNamespace(id=7)
 
@@ -44,7 +44,12 @@ def order(monkeypatch) -> tuple[MagicMock, list[str]]:
     async def notify(_redis) -> None:
         events.append("notify")
 
+    async def release(stale) -> None:
+        if stale is not None:
+            events.append(f"release {stale.sealed_credential}")
+
     monkeypatch.setattr(endpoint.accounts, "notify_accounts_changed", notify)
+    monkeypatch.setattr(endpoint.accounts, "release", release)
     return db, events
 
 
@@ -113,6 +118,31 @@ class TestQrLoginStatus:
         assert answer.connection is None
         assert events == []
 
+    async def test_a_code_the_platform_replaced_reaches_the_page(self, monkeypatch, order) -> None:
+        db, _events = order
+
+        waiting = await self._read(monkeypatch, QrPending(scanned=False, qr_content="code-2"), db)
+        standing = await self._read(monkeypatch, QrPending(scanned=False), db)
+
+        assert waiting.qr_content == "code-2"
+        # A platform whose first code stands says nothing: the page keeps it.
+        assert standing.qr_content is None
+
+    async def test_the_credential_a_connection_replaced_is_released_last(
+        self, monkeypatch, order
+    ) -> None:
+        # After the commit: until then the old credential is still the row's.
+        db, events = order
+        connection = ImConnection(
+            _account(owner_external_id="u-1"),
+            claim_code=None,
+            replaced=StaleCredential(Platform.WECOM, "old-sealed"),
+        )
+
+        await self._read(monkeypatch, connection, db)
+
+        assert events == ["commit", "notify", "release old-sealed"]
+
     async def test_a_connected_login_is_committed_then_the_gateway_told(
         self, monkeypatch, order
     ) -> None:
@@ -152,11 +182,20 @@ async def test_a_claim_code_is_issued_for_the_callers_own_account(monkeypatch) -
     assert answer.expires_in == endpoint.accounts.CLAIM_CODE_TTL_SECONDS
 
 
-async def test_disconnecting_commits_then_tells_the_gateway(monkeypatch, order) -> None:
+async def test_a_qr_login_the_caller_walked_away_from_is_cancelled_as_theirs(monkeypatch) -> None:
+    cancel = AsyncMock()
+    monkeypatch.setattr(endpoint.qr_logins, "cancel_qr_login", cancel)
+
+    await endpoint.cancel_im_qr_login(login_id="L", redis="redis", current_user=USER)
+
+    cancel.assert_awaited_once_with("redis", 7, "L")
+
+
+async def test_disconnecting_commits_tells_the_gateway_then_releases(monkeypatch, order) -> None:
     db, events = order
     account = _account()
     get = AsyncMock(return_value=account)
-    disconnect = AsyncMock()
+    disconnect = AsyncMock(return_value=StaleCredential(Platform.WECOM, "sealed"))
     monkeypatch.setattr(endpoint.accounts, "get_account", get)
     monkeypatch.setattr(endpoint.accounts, "disconnect_account", disconnect)
 
@@ -165,7 +204,8 @@ async def test_disconnecting_commits_then_tells_the_gateway(monkeypatch, order) 
     # Looked up among the caller's own: someone else's is not found.
     get.assert_awaited_once_with(db, 7, 5)
     disconnect.assert_awaited_once_with(db, "redis", account)
-    assert events == ["commit", "notify"]
+    # The platform is let go of last, once the account is gone for good.
+    assert events == ["commit", "notify", "release sealed"]
 
 
 def test_a_session_row_says_which_chat_platform_it_came_from() -> None:

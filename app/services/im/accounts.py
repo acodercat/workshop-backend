@@ -9,7 +9,9 @@ handful of wrong guesses — six digits are only as strong as the number of
 tries allowed against them.
 
 Functions here flush; the caller commits, then tells the gateway
-(:func:`notify_accounts_changed`) so the account's channel follows at once.
+(:func:`notify_accounts_changed`) so the account's channel follows at once,
+and lets the platform go of any credential the change left unused
+(:func:`release`).
 """
 
 import hmac
@@ -22,9 +24,10 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ImAccountNotFoundError, ImAccountTakenError
-from app.integrations.im.protocol import Connected, Platform
+from app.integrations.im.protocol import ChannelError, Connected, Platform
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
-from app.services.im.credentials import seal
+from app.services.im.credentials import CredentialUnreadable, seal, unseal
+from app.services.im.platforms import spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -56,12 +59,23 @@ async def get_account(db: AsyncSession, user_id: int, account_id: int) -> ImAcco
 
 
 @dataclass(frozen=True)
+class StaleCredential:
+    """A credential no account uses any more — its account was disconnected
+    or connected anew — which its platform may still hold something for."""
+
+    platform: Platform
+    sealed_credential: str
+
+
+@dataclass(frozen=True)
 class ImConnection:
-    """An account just connected, and the code its owner claims it with
-    when connecting did not say who that is."""
+    """An account just connected: the code its owner claims it with when
+    connecting did not say who that is, and the credential the connection
+    put out of use, if it replaced one."""
 
     account: ImAccount
     claim_code: str | None
+    replaced: StaleCredential | None = None
 
 
 async def connect(
@@ -85,12 +99,13 @@ async def connect(
     Raises:
         ImAccountTakenError: the account is connected to another user.
     """
-    account = await _connect_account(
+    account, replaced = await _connect_account(
         db, redis, user_id=user_id, platform=platform, connected=connected
     )
-    if account.owner_external_id is not None:
-        return ImConnection(account, claim_code=None)
-    return ImConnection(account, claim_code=await issue_claim_code(redis, account.id))
+    claim_code = (
+        None if account.owner_external_id is not None else await issue_claim_code(redis, account.id)
+    )
+    return ImConnection(account, claim_code=claim_code, replaced=replaced)
 
 
 async def _connect_account(
@@ -100,7 +115,9 @@ async def _connect_account(
     user_id: int,
     platform: Platform,
     connected: Connected,
-) -> ImAccount:
+) -> tuple[ImAccount, StaleCredential | None]:
+    """The account as now connected, and the credential that put out of
+    use: the one of the account it replaced, or its own before."""
     holder = (
         await db.execute(
             select(ImAccount).where(
@@ -112,8 +129,9 @@ async def _connect_account(
     if holder is not None and holder.user_id != user_id:
         raise ImAccountTakenError("This chat account is connected to another user.")
     account = holder or await _account_on(db, user_id, platform)
+    replaced = None
     if account is not None and account.external_account_id != connected.account_id:
-        await _forget(db, redis, account)
+        replaced = await _forget(db, redis, account)
         account = None
     if account is None:
         account = ImAccount(
@@ -125,6 +143,7 @@ async def _connect_account(
         )
         db.add(account)
     else:
+        replaced = StaleCredential(platform, account.encrypted_credential)
         account.encrypted_credential = seal(connected.credential)
         account.receive_cursor = None
         account.status = ImAccountStatus.ACTIVE
@@ -133,7 +152,7 @@ async def _connect_account(
         # one it does not tell us leaves the claim standing.
         account.owner_external_id = connected.owner_id or account.owner_external_id
     await db.flush()
-    return account
+    return account, replaced
 
 
 async def _account_on(db: AsyncSession, user_id: int, platform: Platform) -> ImAccount | None:
@@ -144,15 +163,35 @@ async def _account_on(db: AsyncSession, user_id: int, platform: Platform) -> ImA
     ).scalar_one_or_none()
 
 
-async def disconnect_account(db: AsyncSession, redis: aioredis.Redis, account: ImAccount) -> None:
-    """Forget the account: its credential, its chats, its claim code."""
-    await _forget(db, redis, account)
+async def disconnect_account(
+    db: AsyncSession, redis: aioredis.Redis, account: ImAccount
+) -> StaleCredential:
+    """Forget the account: its credential, its chats, its claim code.
+    Returns the credential, for the platform to be let go of."""
+    return await _forget(db, redis, account)
 
 
-async def _forget(db: AsyncSession, redis: aioredis.Redis, account: ImAccount) -> None:
+async def _forget(db: AsyncSession, redis: aioredis.Redis, account: ImAccount) -> StaleCredential:
+    stale = StaleCredential(account.platform, account.encrypted_credential)
     await redis.delete(_claim_key(account.id), _claim_attempts_key(account.id))
     await db.delete(account)
     await db.flush()
+    return stale
+
+
+async def release(stale: StaleCredential | None) -> None:
+    """Have the platform give up what it holds for a credential no account
+    uses any more. After the commit, and never raising: the account is gone
+    on our side either way, so a platform that cannot be told, or a
+    credential that will not open, is left with a log line."""
+    if stale is None:
+        return
+    try:
+        await spec_for(stale.platform).release(unseal(stale.sealed_credential))
+    except (ChannelError, CredentialUnreadable):
+        logger.warning(
+            "im accounts: a %s credential was not released", stale.platform, exc_info=True
+        )
 
 
 async def notify_accounts_changed(redis: aioredis.Redis) -> None:

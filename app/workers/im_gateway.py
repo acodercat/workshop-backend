@@ -65,7 +65,7 @@ from app.services.im import accounts
 from app.services.im.credentials import CredentialUnreadable, unseal
 from app.services.im.inbox import Inbox, sweep_inbound
 from app.services.im.outbox import Outbox
-from app.services.im.platforms import spec_for
+from app.services.im.platforms import offered_specs, spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL, SETTLE_NOTIFY_CHANNEL
 from app.workers.pubsub import subscribe_forever
 
@@ -263,11 +263,14 @@ async def run_forever(redis: aioredis.Redis) -> None:
 
 async def _active_accounts() -> dict[int, str]:
     """The accounts whose channel should be held, with the sealed
-    credential each is to be opened with."""
+    credential each is to be opened with: the active ones, on the platforms
+    this deployment has an adapter for. The deployments share one database,
+    and an account on a platform only another offers is that one's to hold."""
     async with AsyncSessionLocal() as db:
         rows = await db.execute(
             select(ImAccount.id, ImAccount.encrypted_credential).where(
-                ImAccount.status == ImAccountStatus.ACTIVE
+                ImAccount.status == ImAccountStatus.ACTIVE,
+                ImAccount.platform.in_([spec.platform for spec in offered_specs()]),
             )
         )
         return {account_id: sealed for account_id, sealed in rows.all()}

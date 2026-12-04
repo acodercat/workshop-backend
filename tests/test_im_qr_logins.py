@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.errors import ImPlatformUnavailableError, ImQrLoginExpiredError
+from app.errors import ImAccountTakenError, ImPlatformUnavailableError, ImQrLoginExpiredError
 from app.integrations.im.protocol import (
     ChannelUnavailable,
     Connected,
@@ -19,6 +19,7 @@ from app.integrations.im.protocol import (
     QrPending,
 )
 from app.services.im import qr_logins
+from app.services.im.platforms import PlatformNotOffered
 from tests.im_fakes import FakeRedis
 
 
@@ -26,15 +27,19 @@ class _Scanner:
     """A QR-connected platform whose polls answer as a test says."""
 
     def __init__(self, *outcomes) -> None:
-        self._outcomes = list(outcomes)
+        self.outcomes = list(outcomes)
         self.polled: list[str] = []
+        self.abandoned: list[str] = []
 
     async def begin(self) -> QrChallenge:
         return QrChallenge(qr_content="https://scan/qr-1", handle="qr-1")
 
+    async def abandon(self, handle: str) -> None:
+        self.abandoned.append(handle)
+
     async def poll(self, handle: str):
         self.polled.append(handle)
-        outcome = self._outcomes.pop(0)
+        outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -79,11 +84,81 @@ class TestBegin:
             await _begin(FakeRedis())
 
 
+class TestCancel:
+    async def test_an_unfinished_attempt_is_ended_and_the_platform_lets_go(self, platform) -> None:
+        # A platform may hold a session for the code, and a linked device
+        # once it is scanned: a closed dialog must not leave either behind.
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+
+        await qr_logins.cancel_qr_login(redis, 7, login_id)
+
+        assert platform.scanner.abandoned == ["qr-1"]
+        assert f"im:qr_login:{login_id}" not in redis.values
+
+    async def test_an_attempt_that_connected_is_not_abandoned(self, platform) -> None:
+        # Its handle is an account's now.
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+        platform.scanner.outcomes = [Connected({"token": "t"}, "bot-1", "u-1")]
+        await qr_logins.poll_qr_login("db", redis, 7, login_id)
+
+        await qr_logins.cancel_qr_login(redis, 7, login_id)
+
+        assert platform.scanner.abandoned == []
+        assert f"im:qr_login:{login_id}" in redis.values
+
+    async def test_someone_elses_attempt_is_left_alone(self, platform) -> None:
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+
+        await qr_logins.cancel_qr_login(redis, 8, login_id)
+
+        assert platform.scanner.abandoned == []
+        assert f"im:qr_login:{login_id}" in redis.values
+
+    async def test_an_attempt_already_over_is_nothing_to_cancel(self, platform) -> None:
+        await qr_logins.cancel_qr_login(FakeRedis(), 7, "nope")
+
+        assert platform.scanner.abandoned == []
+
+    async def test_an_attempt_a_poll_is_acting_on_is_left_to_it(self, platform) -> None:
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+        redis.values[f"im:qr_login_poll:{login_id}"] = "held"
+
+        await qr_logins.cancel_qr_login(redis, 7, login_id)
+
+        assert platform.scanner.abandoned == []
+
+    async def test_a_platform_that_cannot_be_told_still_ends_the_attempt(self, platform) -> None:
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+        platform.scanner.abandon = AsyncMock(side_effect=ChannelUnavailable("down"))
+
+        await qr_logins.cancel_qr_login(redis, 7, login_id)
+
+        assert f"im:qr_login:{login_id}" not in redis.values
+
+
+class TestNotOffered:
+    async def test_a_platform_this_deployment_does_not_offer_is_unavailable(
+        self, monkeypatch
+    ) -> None:
+        def not_offered(platform):
+            raise PlatformNotOffered(platform)
+
+        monkeypatch.setattr(qr_logins, "spec_for", not_offered)
+
+        with pytest.raises(ImPlatformUnavailableError):
+            await qr_logins.begin_qr_login(FakeRedis(), 7, Platform.WHATSAPP)
+
+
 class TestPoll:
     async def test_a_pending_attempt_stays_to_be_polled_again(self, platform) -> None:
         redis = FakeRedis()
         login_id = await _begin(redis)
-        platform.scanner._outcomes = [QrPending(scanned=True)]
+        platform.scanner.outcomes = [QrPending(scanned=True)]
 
         assert await qr_logins.poll_qr_login(None, redis, 7, login_id) == QrPending(scanned=True)
         assert platform.scanner.polled == ["qr-1"]
@@ -93,7 +168,7 @@ class TestPoll:
         redis = FakeRedis()
         login_id = await _begin(redis)
         connected = Connected(credential={"token": "t"}, account_id="bot-1", owner_id="u-1")
-        platform.scanner._outcomes = [connected]
+        platform.scanner.outcomes = [connected]
 
         connection = await qr_logins.poll_qr_login("db", redis, 7, login_id)
 
@@ -109,7 +184,7 @@ class TestPoll:
         # must not report the login as ended.
         redis = FakeRedis()
         login_id = await _begin(redis)
-        platform.scanner._outcomes = [Connected({"token": "t"}, "bot-1", "u-1")]
+        platform.scanner.outcomes = [Connected({"token": "t"}, "bot-1", "u-1")]
         await qr_logins.poll_qr_login("db", redis, 7, login_id)
 
         again = await qr_logins.poll_qr_login("db", redis, 7, login_id)
@@ -143,10 +218,24 @@ class TestPoll:
         assert platform.scanner.polled == []
         platform.connect.assert_not_awaited()
 
+    async def test_a_scan_that_cannot_become_an_account_is_abandoned(self, platform) -> None:
+        # The phone linked, and the account turned out to be another user's:
+        # the platform must not keep a device linked for nobody.
+        redis = FakeRedis()
+        login_id = await _begin(redis)
+        platform.scanner.outcomes = [Connected({"token": "t"}, "bot-1", "u-1")]
+        platform.connect.side_effect = ImAccountTakenError("taken")
+
+        with pytest.raises(ImAccountTakenError):
+            await qr_logins.poll_qr_login("db", redis, 7, login_id)
+
+        assert platform.scanner.abandoned == ["qr-1"]
+        assert f"im:qr_login:{login_id}" not in redis.values
+
     async def test_an_expired_attempt_ends(self, platform) -> None:
         redis = FakeRedis()
         login_id = await _begin(redis)
-        platform.scanner._outcomes = [QrExpired()]
+        platform.scanner.outcomes = [QrExpired()]
 
         assert await qr_logins.poll_qr_login(None, redis, 7, login_id) == QrExpired()
         assert f"im:qr_login:{login_id}" not in redis.values
@@ -168,7 +257,7 @@ class TestPoll:
     async def test_a_platform_out_of_reach_leaves_the_attempt(self, platform) -> None:
         redis = FakeRedis()
         login_id = await _begin(redis)
-        platform.scanner._outcomes = [ChannelUnavailable("down")]
+        platform.scanner.outcomes = [ChannelUnavailable("down")]
 
         with pytest.raises(ImPlatformUnavailableError):
             await qr_logins.poll_qr_login(None, redis, 7, login_id)

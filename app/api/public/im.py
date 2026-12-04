@@ -2,12 +2,14 @@
 from.
 
 An account is connected by scanning a QR code with the platform's app
-(``/im/qr-logins``, polled until the user confirms there). The rules — one
+(``/im/qr-logins``, polled until the user confirms there, deleted when
+they walk away). The rules — one
 account per platform, who an account answers, claim codes — live in
 :mod:`app.services.im.accounts`.
 
 Every change tells the IM gateway after it commits, so the account's
-channel opens or closes at once.
+channel opens or closes at once, and then has the platform let go of the
+credential the change put out of use.
 """
 
 import redis.asyncio as aioredis
@@ -77,12 +79,26 @@ async def read_im_qr_login(
     connected."""
     outcome = await qr_logins.poll_qr_login(db, redis, current_user.id, login_id)
     if isinstance(outcome, QrPending):
-        return ImQrLoginStatusResponse(status="scanned" if outcome.scanned else "pending")
+        return ImQrLoginStatusResponse(
+            status="scanned" if outcome.scanned else "pending", qr_content=outcome.qr_content
+        )
     if isinstance(outcome, QrExpired):
         return ImQrLoginStatusResponse(status="expired")
     await db.commit()
     await accounts.notify_accounts_changed(redis)
+    await accounts.release(outcome.replaced)
     return ImQrLoginStatusResponse(status="connected", connection=ImConnectionResponse.of(outcome))
+
+
+@router.delete("/im/qr-logins/{login_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_im_qr_login(
+    login_id: str,
+    redis: aioredis.Redis = Depends(get_redis),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """The caller closed the QR login without finishing it. Idempotent, and
+    the same answer for an id that is not theirs."""
+    await qr_logins.cancel_qr_login(redis, current_user.id, login_id)
 
 
 @router.post("/im/accounts/{account_id}/claim-codes", status_code=status.HTTP_201_CREATED)
@@ -109,6 +125,7 @@ async def disconnect_im_account(
     """Disconnect the caller's account: its credential and chats are
     forgotten, and the gateway lets its channel go."""
     account = await accounts.get_account(db, current_user.id, account_id)
-    await accounts.disconnect_account(db, redis, account)
+    stale = await accounts.disconnect_account(db, redis, account)
     await db.commit()
     await accounts.notify_accounts_changed(redis)
+    await accounts.release(stale)

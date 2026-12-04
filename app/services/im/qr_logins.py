@@ -12,9 +12,17 @@ rather than "ended".
 
 An id that names no live attempt and one that names someone else's are
 the same answer, so ids are not probed.
+
+A platform may hold something for an attempt — a session opened for it,
+and once the code is scanned a device linked to the user's account. An
+attempt that will not become an account is therefore abandoned
+(:meth:`~app.integrations.im.protocol.QrConnect.abandon`): when the page
+says the user walked away (:func:`cancel_qr_login`), and when the platform
+confirmed the scan but the account could not be recorded.
 """
 
 import json
+import logging
 import secrets
 from dataclasses import dataclass, replace
 
@@ -23,14 +31,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ImAccountNotFoundError, ImPlatformUnavailableError, ImQrLoginExpiredError
 from app.integrations.im.protocol import (
+    ChannelError,
     ChannelUnavailable,
     Platform,
     QrExpired,
     QrPending,
 )
 from app.services.im.accounts import ImConnection, connect, get_account
-from app.services.im.platforms import spec_for
+from app.services.im.platforms import PlatformNotOffered, spec_for
 from app.services.redis import LockHeld, short_lock
+
+logger = logging.getLogger(__name__)
 
 # Longer than one poll can take: the platform's call, and connecting.
 _POLL_LOCK_SECONDS = 30
@@ -61,19 +72,52 @@ def _key(login_id: str) -> str:
     return f"im:qr_login:{login_id}"
 
 
+def _poll_lock(login_id: str) -> str:
+    """Held by whoever is acting on the attempt: one at a time."""
+    return f"im:qr_login_poll:{login_id}"
+
+
 async def begin_qr_login(redis: aioredis.Redis, user_id: int, platform: Platform) -> QrLogin:
     """Ask the platform for a QR code for the user to scan.
 
     Raises:
-        ImPlatformUnavailableError: the platform could not be reached.
+        ImPlatformUnavailableError: the platform could not be reached, or
+            this deployment does not offer it.
     """
     try:
         challenge = await spec_for(platform).connect.begin()
-    except ChannelUnavailable:
+    except (ChannelUnavailable, PlatformNotOffered):
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     login_id = secrets.token_urlsafe(24)
     await _store(redis, login_id, _Attempt(user_id, platform, challenge.handle, account_id=None))
     return QrLogin(login_id=login_id, qr_content=challenge.qr_content)
+
+
+async def cancel_qr_login(redis: aioredis.Redis, user_id: int, login_id: str) -> None:
+    """The user walked away from the attempt: end it, and have the platform
+    let go of what it held for it. Nothing to do for an attempt that is not
+    theirs, is already over, or connected an account — and one a poll is
+    acting on right now is left to that poll."""
+    try:
+        async with short_lock(redis, _poll_lock(login_id), ttl_seconds=_POLL_LOCK_SECONDS):
+            attempt = await _read(redis, login_id)
+            if attempt is None or attempt.user_id != user_id or attempt.account_id is not None:
+                return
+            await redis.delete(_key(login_id))
+            await _abandon(attempt)
+    except LockHeld:
+        return
+
+
+async def _abandon(attempt: _Attempt) -> None:
+    """Have the platform let go of an attempt that will not become an
+    account. Never raises: the attempt is over on our side either way."""
+    try:
+        await spec_for(attempt.platform).connect.abandon(attempt.handle)
+    except (ChannelError, PlatformNotOffered):
+        logger.warning(
+            "im qr login: a %s attempt was not abandoned", attempt.platform, exc_info=True
+        )
 
 
 async def poll_qr_login(
@@ -91,9 +135,7 @@ async def poll_qr_login(
     # is read under the lock, so a poll that waited for it sees what the one
     # before it did.
     try:
-        async with short_lock(
-            redis, f"im:qr_login_poll:{login_id}", ttl_seconds=_POLL_LOCK_SECONDS
-        ):
+        async with short_lock(redis, _poll_lock(login_id), ttl_seconds=_POLL_LOCK_SECONDS):
             attempt = await _read(redis, login_id)
             if attempt is None or attempt.user_id != user_id:
                 raise ImQrLoginExpiredError("This QR login has ended.")
@@ -122,16 +164,23 @@ async def _poll(
 ) -> QrPending | QrExpired | ImConnection:
     try:
         outcome = await spec_for(attempt.platform).connect.poll(attempt.handle)
-    except ChannelUnavailable:
+    except (ChannelUnavailable, PlatformNotOffered):
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     if isinstance(outcome, QrPending):
         return outcome
     if isinstance(outcome, QrExpired):
         await redis.delete(_key(login_id))
         return outcome
-    connection = await connect(
-        db, redis, user_id=attempt.user_id, platform=attempt.platform, connected=outcome
-    )
+    try:
+        connection = await connect(
+            db, redis, user_id=attempt.user_id, platform=attempt.platform, connected=outcome
+        )
+    except Exception:
+        # Scanned, and not to be an account (another user's, say): the
+        # platform must not be left with a device linked for nobody.
+        await redis.delete(_key(login_id))
+        await _abandon(attempt)
+        raise
     await _store(redis, login_id, replace(attempt, account_id=connection.account.id))
     return connection
 

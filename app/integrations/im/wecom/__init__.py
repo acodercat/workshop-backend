@@ -11,7 +11,7 @@ arrive on it, and replies leave on it.
 Protocol reference: https://developer.work.weixin.qq.com/document/path/101463
 """
 
-from app.integrations.im.protocol import Credential, Platform, PlatformSpec
+from app.integrations.im.protocol import Credential, Platform, PlatformSpec, nothing_to_release
 from app.integrations.im.wecom.channel import WecomChannel
 from app.integrations.im.wecom.connect import WecomConnect
 
@@ -21,4 +21,9 @@ def _open_channel(credential: Credential, _cursor: str | None) -> WecomChannel:
     return WecomChannel(credential)
 
 
-SPEC = PlatformSpec(platform=Platform.WECOM, connect=WecomConnect(), open_channel=_open_channel)
+SPEC = PlatformSpec(
+    platform=Platform.WECOM,
+    connect=WecomConnect(),
+    open_channel=_open_channel,
+    release=nothing_to_release,
+)

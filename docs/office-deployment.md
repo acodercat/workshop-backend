@@ -10,6 +10,7 @@
 | 后端（服务器） | `159.138.155.17:/root/ai-computer/office-backend`（`ssh 159.138.155.17`，root） | `office` | uvicorn `app.public_main:app` `0.0.0.0:8015`，2 个 worker；后台进程 `python -m app.workers.run` | `logs/uvicorn.log`、`logs/background.log`、`logs/app.log`、`logs/error.log` |
 | 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | `office` | `next start`，`127.0.0.1:3315` | `frontend.log` |
 | nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M` | — |
+| WhatsApp 桥（服务器，**尚未部署**） | `159.138.155.17:/root/ai-computer/office-backend/deploy/whatsapp-bridge`，Docker 容器（WAHA，GOWS 引擎，镜像版本固定在 `compose.yaml` 里） | — | `127.0.0.1:3080`；数据目录 `sessions/` | `docker compose logs` |
 | Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
 | 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
 | 前端（本地开发） | `hkgai/frontend/office`（独立 clone） | `office` | `next dev` `:3366`；`.env.local` 指向 `http://localhost:8015` | — |
@@ -28,7 +29,8 @@
    - 库升级以后，旧代码执行 `alembic upgrade head` 会报 `Can't locate revision ...`。所以只要本地新代码跑过迁移，服务器就要尽快部署同一个提交。
 2. **`identity_credential_encryption_key` 三处一致**：本地后端、服务器后端、sandbox worker。这把钥匙一换，所有人都会被登出，worker 也读不了会议。
 3. **推送前先 `git fetch`。** 同事也往前端 `office` 推代码，只做 fast-forward，不 force push。
-4. **部署要用户点头。** 推送、迁移、重启服务器都是对外的动作，每次都要先确认。
+4. **IM 网关和 WhatsApp 桥只在一处部署，就是服务器。** 平台只允许一个账号一条连接；桥的 `sessions/` 目录里是所有用户关联设备的密钥，丢了每个人都要重新扫码，要和数据库一起备份。本地要调试时先和用户确认，并且同一时间只留一处。
+5. **部署要用户点头。** 推送、迁移、重启服务器都是对外的动作，每次都要先确认。
 
 ## 核对现状（每次部署前）
 
@@ -115,3 +117,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
   - **IM 网关只在服务器上跑**。本地 `.env` 里 `im_gateway_enabled` 保持关闭，也不要再单独起网关：本地和服务器共用一个库，而平台只允许一个账号一条连接。本地要调试网关时，先和用户确认，并且同一时间只留一处；
   - 还没有用真实的微信、企业微信账号在服务器上验证过收发。
+- WhatsApp（2026-12-04 写完，**未推送、未部署、未用真实账号验证**）：
+  - 代码在本地 `office` 分支上，后端和前端各一个未推送的提交；
+  - 迁移 `bcbb629e1968`（给 `im_platform` 枚举加 `WHATSAPP`）还没执行。它只加一个枚举值，旧代码不受影响；
+  - 服务器上还没有桥。上线步骤见 `deploy/whatsapp-bridge/README.md`：起容器，在后端 `.env` 里配 `im_whatsapp_bridge_url` 和 `im_whatsapp_bridge_api_key`，再部署前后端。没配这两项的部署，页面上不出现 WhatsApp；
+  - 本机有一个验证用的临时 WAHA 容器（`waha-spike`，端口 3080），验证完要停掉并删除。
