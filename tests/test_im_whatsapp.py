@@ -38,10 +38,12 @@ OTHER = "85298765432@c.us"
 
 
 def _message(**overrides) -> str:
+    """A message as the bridge sends one the user wrote to themselves: the
+    chat in ``from`` — their own, by its LID — and ``to`` empty."""
     payload = {
-        "id": "true_85291234567@c.us_3EB0",
-        "from": ME["id"],
-        "to": ME["id"],
+        "id": "true_111222333@lid_3EB0",
+        "from": ME["lid"],
+        "to": None,
         "fromMe": True,
         "source": "app",
         "body": "帮我写周报",
@@ -58,9 +60,10 @@ def _status(status: str, reason: str | None = None, me: dict | None = None) -> s
 
 class TestEvents:
     def test_a_message_the_user_wrote_to_themselves_is_theirs(self) -> None:
+        # Answered in the chat as the bridge named it; sent by the account.
         assert events.read(_message(), ACCOUNT) == InboundMessage(
-            message_id="true_85291234567@c.us_3EB0",
-            chat_id=ME["id"],
+            message_id="true_111222333@lid_3EB0",
+            chat_id=ME["lid"],
             sender_id=ME["id"],
             direct=True,
             text="帮我写周报",
@@ -68,23 +71,23 @@ class TestEvents:
         )
 
     def test_the_self_chat_may_go_by_the_accounts_other_id(self) -> None:
-        # WhatsApp names an account by its number or by its LID. The answer
-        # goes back to the chat as it was named; the sender is the account.
-        message = events.read(_message(**{"from": ME["lid"], "to": ME["lid"]}), ACCOUNT)
+        # WhatsApp names an account by its number or by its LID.
+        message = events.read(_message(**{"from": ME["id"]}), ACCOUNT)
 
-        assert message.chat_id == ME["lid"]
+        assert message.chat_id == ME["id"]
         assert message.sender_id == ME["id"]
 
     @pytest.mark.parametrize(
         "overrides",
         [
-            # The user writing to someone else, whichever end names the chat.
-            {"to": OTHER},
-            {"from": OTHER, "to": OTHER},
+            # The user writing to someone else: the chat is that person's.
+            {"from": OTHER},
             # Someone else writing to the user.
             {"from": OTHER, "fromMe": False},
             # A group the user wrote in.
-            {"to": "12036302@g.us"},
+            {"from": "12036302@g.us"},
+            # In the account's own chat, and not marked as the user's.
+            {"fromMe": False},
         ],
     )
     def test_the_users_other_conversations_are_not_taken(self, overrides) -> None:
@@ -350,7 +353,7 @@ async def _soon(awaitable):
         return await awaitable
 
 
-TO_SELF = Recipient(ME["id"], None)
+TO_SELF = Recipient(ME["lid"], None)
 
 
 class TestChannel:
@@ -406,7 +409,7 @@ class TestChannel:
 
             await running.channel.send(TO_SELF, OutboundMessage("turn-9", "**写好了**"))
 
-            assert running.bridge.sent == [{"session": "s", "chatId": ME["id"], "text": "写好了"}]
+            assert running.bridge.sent == [{"session": "s", "chatId": ME["lid"], "text": "写好了"}]
 
     async def test_a_long_answer_goes_out_as_several_messages(self, monkeypatch) -> None:
         monkeypatch.setattr(whatsapp.channel, "_TEXT_MAX_CHARS", 6)

@@ -10,6 +10,11 @@ they wrote, from one of their own devices, in their own "Message yourself"
 chat. Everything else is the user's private conversation and is read no
 further than it takes to tell.
 
+The bridge names a message's chat in ``from``, whoever wrote it — a message
+the user sends a friend has the friend there — and marks the user's own
+with ``fromMe``. (It leaves ``to`` empty.) Seen on a linked account, not
+taken from the bridge's documentation.
+
 Pure functions: no connection, no clock.
 """
 
@@ -29,9 +34,9 @@ class Account:
     """The linked account, as the bridge names it.
 
     ``account_id`` is its id (``<number>@c.us``). WhatsApp also addresses
-    an account by a second, number-less id (its LID), and the bridge may
-    name the account's own chat by either: ``chat_ids`` holds every id that
-    is this account's.
+    an account by a second, number-less id (its LID), and the bridge names
+    the account's own chat by that one: ``chat_ids`` holds every id that is
+    this account's.
     """
 
     account_id: str
@@ -96,15 +101,13 @@ def _session_state(payload: dict[str, Any], me: Any) -> SessionState | None:
 
 def _own_message(payload: dict[str, Any], account: Account) -> InboundMessage | None:
     """The message, if the user wrote it to themselves from a device of
-    their own. Both ends must be the account: a message to or from anyone
-    else — whichever end the bridge puts the chat on — is not ours to take,
-    and answering it would write into someone else's conversation."""
-    message_id, chat_id = payload.get("id"), payload.get("to")
+    their own: theirs, and in the chat that is the account's own. One they
+    wrote to anyone else, or anyone wrote to them, is not ours to take."""
+    message_id, chat_id = payload.get("id"), payload.get("from")
     if (
         not message_id
         or payload.get("fromMe") is not True
         or payload.get("source") == _SENT_BY_US
-        or payload.get("from") not in account.chat_ids
         or chat_id not in account.chat_ids
     ):
         return None
