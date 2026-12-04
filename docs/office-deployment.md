@@ -10,7 +10,7 @@
 | 后端（服务器） | `159.138.155.17:/root/ai-computer/office-backend`（`ssh 159.138.155.17`，root） | `office` | uvicorn `app.public_main:app` `0.0.0.0:8015`，2 个 worker；后台进程 `python -m app.workers.run` | `logs/uvicorn.log`、`logs/background.log`、`logs/app.log`、`logs/error.log` |
 | 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | `office` | `next start`，`127.0.0.1:3315` | `frontend.log` |
 | nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M` | — |
-| WhatsApp 桥（服务器，**尚未部署**） | `159.138.155.17:/root/ai-computer/office-backend/deploy/whatsapp-bridge`，Docker 容器（WAHA，GOWS 引擎，镜像版本固定在 `compose.yaml` 里） | — | `127.0.0.1:3080`；数据目录 `sessions/` | `docker compose logs` |
+| WhatsApp 桥（服务器） | `159.138.155.17:/root/ai-computer/office-backend/deploy/whatsapp-bridge`，Docker 容器（WAHA，GOWS 引擎，镜像版本固定在 `compose.yaml` 里） | — | `127.0.0.1:3080`；数据目录 `sessions/` | `docker compose logs` |
 | Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
 | 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
 | 前端（本地开发） | `hkgai/frontend/office`（独立 clone） | `office` | `next dev` `:3366`；`.env.local` 指向 `http://localhost:8015` | — |
@@ -109,16 +109,16 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-04）
 
-- 共享库 `hkgai_office` 在 `ec7e789ba8dc`，本地与服务器的代码都认得它。
-- 服务器后端：`office@5a88a0c`（2026-12-04 部署）。`.env` 部署前的备份在同目录的 `.env.bak-20261204`。
-- 服务器前端：`office@0c807f4`（2026-12-04 部署，从 `office-andy-skin` 切到了 `office`）。其他分支不再维护。
+- 共享库 `hkgai_office` 在 `bcbb629e1968`，本地与服务器的代码都认得它。
+- 服务器后端：`office@2307d35`（2026-12-04 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）。
+- 服务器前端：`office@ca06124`（2026-12-04 部署）。其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
-- IM 机器人已在服务器上线：
+- IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
-  - **IM 网关只在服务器上跑**。本地 `.env` 里 `im_gateway_enabled` 保持关闭，也不要再单独起网关：本地和服务器共用一个库，而平台只允许一个账号一条连接。本地要调试网关时，先和用户确认，并且同一时间只留一处；
+  - **IM 网关只在服务器上跑**。本地 `.env` 里 `im_gateway_enabled` 保持关闭，也不要再单独起网关；
   - 还没有用真实的微信、企业微信账号在服务器上验证过收发。
-- WhatsApp（2026-12-04 写完，**未推送、未部署、未用真实账号验证**）：
-  - 代码在本地 `office` 分支上，后端和前端各一个未推送的提交；
-  - 迁移 `bcbb629e1968`（给 `im_platform` 枚举加 `WHATSAPP`）还没执行。它只加一个枚举值，旧代码不受影响；
-  - 服务器上还没有桥。上线步骤见 `deploy/whatsapp-bridge/README.md`：起容器，在后端 `.env` 里配 `im_whatsapp_bridge_url` 和 `im_whatsapp_bridge_api_key`，再部署前后端。没配这两项的部署，页面上不出现 WhatsApp；
-  - 本机有一个验证用的临时 WAHA 容器（`waha-spike`，端口 3080），验证完要停掉并删除。
+- WhatsApp 在服务器上线（2026-12-04）：
+  - 桥是 `deploy/whatsapp-bridge` 里的容器 `whatsapp-bridge-whatsapp-bridge-1`（WAHA `gows-2026.11.1`），只监听 `127.0.0.1:3080`；它的 API key 的哈希在该目录的 `.env`，key 本身在后端 `.env` 的 `im_whatsapp_bridge_api_key`；
+  - 部署后验证过：后端经桥向 WhatsApp 要到了真实的二维码，放弃后桥上不留会话；
+  - **还没有用真实账号扫码**：能不能连上（部分账号会被要求通行密钥，那种连不了）、「给自己发消息」能不能被认出、答复能不能发回，都没有实测。认不出的消息一律丢弃，不会回到别人的对话里；
+  - 本地没有配桥，所以本地页面上没有 WhatsApp。
