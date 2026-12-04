@@ -42,25 +42,25 @@ class TestReconcile:
     async def test_a_new_account_gets_a_task(self) -> None:
         gateway, tasks = self._gateway()
 
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
 
         assert list(gateway._holders) == [5]
         assert len(tasks.started) == 1
 
     async def test_an_account_already_held_is_left_alone(self) -> None:
         gateway, tasks = self._gateway()
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
 
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
 
         assert len(tasks.started) == 1
         assert not tasks.started[0].cancelled()
 
     async def test_a_disconnected_account_loses_its_task(self) -> None:
         gateway, tasks = self._gateway()
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
 
-        gateway._reconcile(tasks, {})
+        await gateway._reconcile(tasks, {})
 
         assert gateway._holders == {}
         assert tasks.started[0].cancelled()
@@ -68,20 +68,47 @@ class TestReconcile:
     async def test_a_replaced_credential_restarts_the_account(self) -> None:
         # The channel that is open was opened with the old one.
         gateway, tasks = self._gateway()
-        gateway._reconcile(tasks, {5: "old"})
+        await gateway._reconcile(tasks, {5: "old"})
 
-        gateway._reconcile(tasks, {5: "new"})
+        await gateway._reconcile(tasks, {5: "new"})
 
         assert tasks.started[0].cancelled()
         assert gateway._holders[5].sealed_credential == "new"
         assert len(tasks.started) == 2
 
+    async def test_a_replaced_credential_waits_for_the_old_task_to_let_go(self) -> None:
+        # Started first, the new task would find the old one's lease still
+        # held and wait half a minute for it.
+        gateway, tasks = self._gateway()
+        order: list[str] = []
+
+        async def old_holder() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)  # releasing the lease is a round trip
+                order.append("released")
+
+        gateway._holders[5] = im_gateway._Holder(asyncio.create_task(old_holder()), "old")
+        await asyncio.sleep(0)
+        start = tasks.create_task
+
+        def started_after(coroutine) -> asyncio.Task:
+            order.append("started")
+            return start(coroutine)
+
+        tasks.create_task = started_after
+
+        await gateway._reconcile(tasks, {5: "new"})
+
+        assert order == ["released", "started"]
+
     async def test_a_task_that_ended_is_started_again(self) -> None:
         gateway, tasks = self._gateway()
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
         tasks.started[0].set_result(None)
 
-        gateway._reconcile(tasks, {5: "sealed"})
+        await gateway._reconcile(tasks, {5: "sealed"})
 
         assert len(tasks.started) == 2
 

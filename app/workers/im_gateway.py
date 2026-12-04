@@ -137,21 +137,26 @@ class _Gateway:
             # rather than left to the gap.
             changed.clear()
             try:
-                self._reconcile(tasks, await _active_accounts())
+                await self._reconcile(tasks, await _active_accounts())
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("im gateway: reconciliation failed")
             await _wait(changed, _RECONCILE_SECONDS)
 
-    def _reconcile(self, tasks: asyncio.TaskGroup, active: dict[int, str]) -> None:
+    async def _reconcile(self, tasks: asyncio.TaskGroup, active: dict[int, str]) -> None:
         """Make the held accounts the active ones: start a task for each
         new account, stop the task of each one gone or whose credential
-        changed, and restart any that ended."""
+        changed, and restart any that ended. A stopped task is waited out
+        before its account's new one starts, so the lease it held is free
+        for the new one to take at once."""
+        stopped = []
         for account_id, holder in list(self._holders.items()):
             if active.get(account_id) != holder.sealed_credential or holder.task.done():
                 holder.task.cancel()
+                stopped.append(holder.task)
                 del self._holders[account_id]
+        await asyncio.gather(*stopped, return_exceptions=True)
         for account_id, sealed in active.items():
             if account_id not in self._holders:
                 task = tasks.create_task(self._hold(account_id, sealed))

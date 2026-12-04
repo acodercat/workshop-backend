@@ -39,6 +39,8 @@ class _Ilink:
         answer = self._answers[call].pop(0)
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, httpx.Response):
+            return answer
         return httpx.Response(200, json=answer)
 
     @property
@@ -122,6 +124,14 @@ class TestLogin:
 
         with pytest.raises(ChannelUnavailable):
             await WeixinConnect(ilink.transport).begin()
+
+    async def test_a_page_in_place_of_an_answer_is_unavailable(self) -> None:
+        # A proxy's error page, say: the platform out of reach, not a crash.
+        page = httpx.Response(200, text="<html>bad gateway</html>")
+        ilink = _Ilink(get_qrcode_status=[page])
+
+        with pytest.raises(ChannelUnavailable):
+            await WeixinConnect(ilink.transport).poll("qr-1")
 
     def test_the_spec_connects_by_qr(self) -> None:
         assert isinstance(SPEC.connect, WeixinConnect)

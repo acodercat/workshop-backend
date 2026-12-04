@@ -475,6 +475,69 @@ class TestChannel:
 
             assert isinstance(await connected.ended(), ChannelSuperseded)
 
+    async def test_what_arrived_is_taken_after_the_connection_drops(self) -> None:
+        # WeCom handed both over; nothing says it hands them over again.
+        async with _Connected(_Wecom()) as connected:
+            gate = asyncio.Event()
+            taken: list[str] = []
+
+            async def take_slowly(message: InboundMessage) -> None:
+                await gate.wait()
+                taken.append(message.message_id)
+
+            connected.sink.receive = take_slowly
+            await connected.ready()
+            for message_id in ("m-1", "m-2"):
+                await connected.wecom.connection.send(
+                    _callback(
+                        {
+                            "msgid": message_id,
+                            "chattype": "single",
+                            "from": {"userid": "zhang"},
+                            "msgtype": "text",
+                            "text": {"content": "你好"},
+                        }
+                    )
+                )
+            await connected.wecom.connection.close()
+            await asyncio.sleep(0.05)
+            assert not connected.running.done()
+
+            gate.set()
+
+            assert isinstance(await connected.ended(), ChannelUnavailable)
+            assert taken == ["m-1", "m-2"]
+
+    async def test_a_message_the_sink_fails_on_does_not_stop_the_next(self) -> None:
+        # The connection stays up; a consumer that stopped would leave it
+        # with nobody taking messages.
+        async with _Connected(_Wecom()) as connected:
+            taken: list[str] = []
+
+            async def fail_on_the_first(message: InboundMessage) -> None:
+                if message.message_id == "m-1":
+                    raise RuntimeError("sink bug")
+                taken.append(message.message_id)
+                done.set()
+
+            done = asyncio.Event()
+            connected.sink.receive = fail_on_the_first
+            await connected.ready()
+            for message_id in ("m-1", "m-2"):
+                body = {
+                    "msgid": message_id,
+                    "chattype": "single",
+                    "from": {"userid": "zhang"},
+                    "msgtype": "text",
+                    "text": {"content": "你好"},
+                }
+                await connected.wecom.connection.send(_callback(body))
+
+            await _soon(done.wait())
+
+            assert taken == ["m-2"]
+            assert not connected.running.done()
+
     async def test_wecom_closing_the_connection_ends_as_unavailable(self) -> None:
         async with _Connected(_Wecom()) as connected:
             await connected.ready()

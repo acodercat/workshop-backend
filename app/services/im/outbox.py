@@ -19,16 +19,20 @@ idempotency key. A crash between the two repeats the send, which a platform
 that dedupes drops.
 
 **In order, but not stuck.** A turn that could not be sent holds back its
-chat's later turns until the next pass. After :data:`_SEND_ATTEMPTS` failed
-passes it is given up on — logged, and the cursor moved past it — so one
-turn the platform will never take cannot silence the chat. The count is the
-process's own; a restart gives every turn its tries again.
+chat's later turns until the next pass. Once it has been failing for
+:data:`_GIVE_UP_AFTER_SECONDS` it is given up on — logged, and the cursor
+moved past it — so one turn the platform will never take cannot silence the
+chat. Measured in time, not passes: a pass runs whenever any turn anywhere
+ends, so a count of passes would give up on a platform's short bad spell as
+fast as the deployment is busy. The clock is the process's own; a restart
+starts every turn's afresh.
 
 Only accounts whose channel this process holds are served — a reply goes
 out on the connection its account is on.
 """
 
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -50,14 +54,17 @@ from app.services.im.rendering import (
 
 logger = logging.getLogger(__name__)
 
-_SEND_ATTEMPTS = 5
+# Long enough to ride out a platform's bad spell; short enough that a turn
+# the platform will never take does not hold its chat's later ones for long.
+_GIVE_UP_AFTER_SECONDS = 600
 
 
 class Outbox:
-    """The turns owed to chats, and how often each has failed to go."""
+    """The turns owed to chats, and since when each has failed to go."""
 
     def __init__(self) -> None:
-        self._failures: dict[int, int] = {}
+        # Turn id → when its first failed send was, on the monotonic clock.
+        self._failing_since: dict[int, float] = {}
 
     async def deliver_due(self, channels: Mapping[int, ChatChannel]) -> int:
         """One pass over the chats of the accounts in ``channels`` (by
@@ -81,25 +88,26 @@ class Outbox:
     async def _deliver(
         self, channel: ChatChannel, conversation: ImConversation, turn: SessionTurn
     ) -> bool:
-        """Send one turn and move the cursor past it, or count the failure
-        and, at the last attempt, give the turn up. False while it is still
-        owed."""
+        """Send one turn and move the cursor past it, or note the failure
+        and, once the turn has failed for long enough, give it up. False
+        while it is still owed."""
         try:
             async with AsyncSessionLocal() as db:
                 await _send(db, channel, conversation, turn)
                 await _advance(db, conversation, turn)
         except Exception as failure:
-            failures = self._failures.get(turn.id, 0) + 1
-            if failures < _SEND_ATTEMPTS:
-                self._failures[turn.id] = failures
+            failing_for = time.monotonic() - self._failing_since.setdefault(
+                turn.id, time.monotonic()
+            )
+            if failing_for < _GIVE_UP_AFTER_SECONDS:
                 logger.info("im outbox: turn %s not sent yet — %r", turn.id, failure)
                 return False
             logger.error(
-                "im outbox: turn %s given up after %d tries — %r", turn.id, failures, failure
+                "im outbox: turn %s given up after %.0f s — %r", turn.id, failing_for, failure
             )
             async with AsyncSessionLocal() as db:
                 await _advance(db, conversation, turn)
-        self._failures.pop(turn.id, None)
+        self._failing_since.pop(turn.id, None)
         return True
 
 

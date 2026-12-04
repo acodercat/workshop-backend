@@ -194,7 +194,12 @@ def _url(base_url: str, call: str) -> str:
 
 
 def _json(response: httpx.Response) -> dict[str, Any]:
-    answer = response.json()
+    """The body as a JSON object. Anything else — an error page a proxy
+    put in its place — is a failure to reach the API, like any other."""
+    try:
+        answer = response.json()
+    except ValueError:
+        raise httpx.DecodingError("not JSON", request=response.request) from None
     if not isinstance(answer, dict):
         raise httpx.DecodingError("not a JSON object", request=response.request)
     return answer

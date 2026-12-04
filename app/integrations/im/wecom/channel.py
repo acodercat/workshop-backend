@@ -8,7 +8,10 @@ it for as long as it lasts:
   notice that the bot subscribed elsewhere ends the connection.
 - the *consumer* hands queued messages to the sink, one at a time. Apart
   from the reader on purpose: taking a message may send a reply, and that
-  reply's answer can only arrive if the reader is free to read it.
+  reply's answer can only arrive if the reader is free to read it. It
+  outlives the connection: a message WeCom has delivered is taken even when
+  the connection drops right after, since nothing says WeCom delivers it
+  again.
 - the *heartbeat* pings every half minute; WeCom drops a silent connection,
   and a ping that goes unanswered tells us the connection is already dead.
 
@@ -17,6 +20,7 @@ which is told so and raises :class:`ChannelSuperseded`.
 """
 
 import asyncio
+import logging
 import uuid
 
 from websockets.asyncio.client import ClientConnection, connect
@@ -36,6 +40,8 @@ from app.integrations.im.protocol import (
 from app.integrations.im.text import split_text, utf8_size
 from app.integrations.im.wecom import frames
 from app.integrations.im.wecom.connect import BOT_ID, SECRET
+
+logger = logging.getLogger(__name__)
 
 WECOM_URL = "wss://openws.work.weixin.qq.com"
 
@@ -74,13 +80,22 @@ class WecomChannel:
         self._waiting: dict[str, asyncio.Future[frames.Response]] = {}
 
     async def run(self, sink: InboundSink) -> None:
+        arrived: asyncio.Queue[InboundMessage | None] = asyncio.Queue()
+        consumer = asyncio.create_task(_consume(arrived, sink))
+        try:
+            await self._connect(arrived)
+        finally:
+            # Whatever ended the connection, what arrived on it is taken
+            # before the channel is done.
+            arrived.put_nowait(_END)
+            await consumer
+
+    async def _connect(self, arrived: asyncio.Queue[InboundMessage | None]) -> None:
         try:
             async with connect(self._url) as socket:
                 self._socket = socket
-                arrived: asyncio.Queue[InboundMessage] = asyncio.Queue()
                 async with asyncio.TaskGroup() as tasks:
                     tasks.create_task(self._read(socket, arrived))
-                    tasks.create_task(_consume(arrived, sink))
                     # Subscribed before the first ping, on the connection
                     # the reader is already reading answers from.
                     await self._subscribe()
@@ -145,7 +160,9 @@ class WecomChannel:
         finally:
             self._waiting.pop(req_id, None)
 
-    async def _read(self, socket: ClientConnection, arrived: asyncio.Queue[InboundMessage]) -> None:
+    async def _read(
+        self, socket: ClientConnection, arrived: asyncio.Queue[InboundMessage | None]
+    ) -> None:
         async for raw in socket:
             match frames.read(raw):
                 case frames.Response() as answer:
@@ -181,6 +198,16 @@ def _flattened(group: BaseExceptionGroup) -> list[BaseException]:
     return errors
 
 
-async def _consume(arrived: asyncio.Queue[InboundMessage], sink: InboundSink) -> None:
-    while True:
-        await sink.receive(await arrived.get())
+# Put on the queue when the connection is over: the consumer stops there.
+_END = None
+
+
+async def _consume(arrived: asyncio.Queue[InboundMessage | None], sink: InboundSink) -> None:
+    """Hand each arrived message to the sink, until the end mark. A message
+    the sink fails on is logged and left behind: stopping here would leave
+    a live connection nobody takes messages from."""
+    while (message := await arrived.get()) is not _END:
+        try:
+            await sink.receive(message)
+        except Exception:
+            logger.exception("wecom: message %s not taken", message.message_id)

@@ -136,17 +136,22 @@ class TestDeliver:
         assert not await outbox.Outbox()._deliver(channel, _conversation(), _turn(9))
         assert _cursor_moves(db) == []
 
-    async def test_a_turn_that_never_goes_is_given_up_on(self, db) -> None:
-        # One turn the platform will never take must not silence the chat.
+    async def test_a_turn_that_never_goes_is_given_up_on_in_time(self, db, monkeypatch) -> None:
+        # One turn the platform will never take must not silence the chat —
+        # but however many passes run meanwhile, a short bad spell is ridden
+        # out: passes run whenever any turn anywhere ends.
+        now = [1000.0]
+        monkeypatch.setattr(outbox.time, "monotonic", lambda: now[0])
         sender = outbox.Outbox()
         channel = FakeChannel(ChannelUnavailable("refused"))
 
-        tries = [
-            await sender._deliver(channel, _conversation(), _turn(9))
-            for _ in range(outbox._SEND_ATTEMPTS)
-        ]
+        tries = []
+        for _ in range(50):
+            tries.append(await sender._deliver(channel, _conversation(), _turn(9)))
+        now[0] += outbox._GIVE_UP_AFTER_SECONDS
+        tries.append(await sender._deliver(channel, _conversation(), _turn(9)))
 
-        assert tries == [False] * (outbox._SEND_ATTEMPTS - 1) + [True]
+        assert tries == [False] * 50 + [True]
         assert len(_cursor_moves(db)) == 1
 
     async def test_a_turn_that_owes_nothing_only_moves_the_cursor(self, db, monkeypatch) -> None:
