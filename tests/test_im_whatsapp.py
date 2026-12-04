@@ -151,8 +151,10 @@ class _Bridge:
         parts = path.strip("/").split("/")
         if request.method == "POST" and path == "/api/sessions":
             body = json.loads(request.content)
-            self.sessions[body["name"]] = {"status": "SCAN_QR_CODE", "me": None} | body
-            if self.first_code is not None:
+            # As the real one does: a session not asked to start stays stopped.
+            status = "SCAN_QR_CODE" if body.get("start") is True else "STOPPED"
+            self.sessions[body["name"]] = {"status": status, "me": None} | body
+            if self.first_code is not None and status == "SCAN_QR_CODE":
                 self.codes[body["name"]] = [self.first_code]
             return httpx.Response(201, json={})
         if request.method == "POST" and path == "/api/sendText":

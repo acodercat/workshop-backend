@@ -65,8 +65,11 @@ class Bridge:
         self._transport = transport
 
     async def create_session(self, name: str) -> None:
-        """Create a session and start it; it then offers a QR code."""
-        await self._call("POST", "/api/sessions", json={"name": name, "config": _SESSION_CONFIG})
+        """Create a session and start it; it then offers a QR code. Asked
+        for explicitly: a session created without is left stopped."""
+        await self._call(
+            "POST", "/api/sessions", json={"name": name, "start": True, "config": _SESSION_CONFIG}
+        )
 
     async def restart_session(self, name: str) -> None:
         """Start the session afresh, with the keys it has. The way up for
