@@ -105,13 +105,13 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **流式输出卡住**：先查 nginx 那两个 SSE location 的 `proxy_buffering off`。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
-## 当前状态（2026-12-03）
+## 当前状态（2026-12-04）
 
-- 共享库 `hkgai_office` 在 `ec7e789ba8dc`（archiver 索引、IM 的三张表和 `session.im_platform` 列已经由本地新代码迁移过）。
-- 服务器后端：`office@49ce5a8`（2026-12-01），落后 `origin/office`（已推送）。它的 `alembic current` 已经报 `Can't locate revision`。运行没有问题（只是多了一个索引、三张表和一列，它都用不到），部署新代码即可。
-- 服务器前端：还在 `office-andy-skin@fb04413`（2026-12-01）。前端已定以 `office` 分支为准（2026-12-03），下次部署前端时切过去；`office-andy-skin` 等其他分支不再维护。
+- 共享库 `hkgai_office` 在 `ec7e789ba8dc`，本地与服务器的代码都认得它。
+- 服务器后端：`office@5a88a0c`（2026-12-04 部署）。`.env` 部署前的备份在同目录的 `.env.bak-20261204`。
+- 服务器前端：`office@0c807f4`（2026-12-04 部署，从 `office-andy-skin` 切到了 `office`）。其他分支不再维护。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
-- IM 机器人（2026-12-03 合入 `office` 并推送，服务器尚未部署）：共享库已经执行了迁移 `c059f96acc1e`。部署时要做三件事：
-  - 在服务器 `.env` 里加 `im_credential_encryption_key`（Fernet 密钥，只有后端用）；
-  - 加 `im_gateway_enabled=true`，**只在服务器上开**。本地和服务器共用一个库，而平台只允许一个账号一条连接，两边都开会互相顶掉。本地测试时是用临时脚本单独起的网关，服务器上线前要先停掉本地那个；
-  - 部署后台进程（`deploy.sh deploy` 会一起重启它）。
+- IM 机器人已在服务器上线：
+  - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
+  - **IM 网关只在服务器上跑**。本地 `.env` 里 `im_gateway_enabled` 保持关闭，也不要再单独起网关：本地和服务器共用一个库，而平台只允许一个账号一条连接。本地要调试网关时，先和用户确认，并且同一时间只留一处；
+  - 还没有用真实的微信、企业微信账号在服务器上验证过收发。
