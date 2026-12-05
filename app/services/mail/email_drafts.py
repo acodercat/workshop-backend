@@ -350,11 +350,15 @@ def _edited(draft: EmailDraft, decision: EmailDraftDecision) -> bool:
     """Whether the user changed the draft. Recipients compare as a set,
     without regard to case — mail services ignore both, and so does the
     card's own check, so the agent is never told of an edit the card did
-    not show."""
+    not show. Nor is a field the provider decides on a reply — the subject,
+    and an Outlook reply's To — which the card sends empty whatever the
+    draft said."""
+    reply = draft.in_reply_to is not None
+    to_decided = reply and draft.provider is MailProvider.OUTLOOK
     return (
-        _recipients(decision.to) != _recipients(draft.to)
+        (not to_decided and _recipients(decision.to) != _recipients(draft.to))
         or _recipients(decision.cc) != _recipients(draft.cc)
-        or decision.subject != draft.subject
+        or (not reply and decision.subject != draft.subject)
         or decision.body != draft.body
     )
 

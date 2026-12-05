@@ -226,6 +226,23 @@ class TestActing:
 
         assert outcome.edited is False
 
+    async def test_what_the_provider_decides_on_a_reply_is_not_an_edit(self, outbox):
+        # The card sends an Outlook reply's To and any reply's subject empty,
+        # whatever an older draft said; that is not the user changing it.
+        blocks = _blocks(
+            {
+                "provider": "outlook",
+                "to": ["ann@example.com"],
+                "subject": "Re: Friday",
+                "body": "Friday?",
+                "reply_to": "AAMk=",
+            }
+        )
+
+        outcome = await _act(_db(blocks), _decision(to=[], subject=""))
+
+        assert outcome.edited is False
+
     async def test_saving_asks_for_a_draft_not_a_send(self, outbox):
         await _act(_db(), _decision(action=EmailDraftAction.SAVE))
 
