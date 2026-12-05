@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import redis.asyncio as aioredis
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ImAccountNotFoundError, ImAccountTakenError
@@ -31,6 +32,12 @@ from app.services.im.platforms import spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL
 
 logger = logging.getLogger(__name__)
+
+# One account answers one user: the violation of this, when two users
+# connect the same account at once, is the same refusal as the read's. Read
+# from the message — the driver's own field is not exposed through the
+# async adapter — which fails toward the generic conflict.
+_ACCOUNT_CONSTRAINT = "uq_im_account_platform_account"
 
 CLAIM_CODE_TTL_SECONDS = 600
 _CLAIM_CODE_DIGITS = 6
@@ -151,7 +158,14 @@ async def _connect_account(
         # An owner connecting tells us replaces one claimed in the chat;
         # one it does not tell us leaves the claim standing.
         account.owner_external_id = connected.owner_id or account.owner_external_id
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        # Another user connected the account between the read above and
+        # this write. Any other violation stays the generic conflict.
+        if _ACCOUNT_CONSTRAINT in str(exc.orig):
+            raise ImAccountTakenError("This chat account is connected to another user.") from None
+        raise
     return account, replaced
 
 

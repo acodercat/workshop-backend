@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy.exc import IntegrityError
 
 from app.errors import ImAccountTakenError
 from app.integrations.im.protocol import ChannelUnavailable, Connected, Platform
@@ -145,6 +146,28 @@ class TestConnect:
         # An account answers one person: it is not shared.
         with pytest.raises(ImAccountTakenError):
             await self._connect(_db(_row(user_id=8)))
+
+    async def test_an_account_another_user_connects_at_the_same_moment_is_refused(
+        self,
+    ) -> None:
+        # Both read no holder; the database lets one of them in. The other
+        # gets the same refusal as a read would have given, not a bare 409.
+        db = _db(None, None)
+        db.flush.side_effect = IntegrityError(
+            "INSERT", {}, Exception('violates unique constraint "uq_im_account_platform_account"')
+        )
+
+        with pytest.raises(ImAccountTakenError):
+            await self._connect(db)
+
+    async def test_another_violation_is_left_as_it_is(self) -> None:
+        db = _db(None, None)
+        db.flush.side_effect = IntegrityError(
+            "INSERT", {}, Exception('violates unique constraint "uq_im_account_user_id_platform"')
+        )
+
+        with pytest.raises(IntegrityError):
+            await self._connect(db)
 
     async def test_another_account_on_the_platform_replaces_the_old_one(self) -> None:
         # One account per platform; a WeCom scan always creates a new bot, so

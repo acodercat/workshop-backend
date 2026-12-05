@@ -21,6 +21,7 @@ says the user walked away (:func:`cancel_qr_login`), and when the platform
 confirmed the scan but the account could not be recorded.
 """
 
+import asyncio
 import json
 import logging
 import secrets
@@ -43,8 +44,14 @@ from app.services.redis import LockHeld, short_lock
 
 logger = logging.getLogger(__name__)
 
-# Longer than one poll can take: the platform's call, and connecting.
-_POLL_LOCK_SECONDS = 30
+# The longest a poll waits for the platform. Adapters bound their own calls,
+# but a platform may take more than one (WeChat follows a redirect with a
+# second long poll): bounded here, the lock below is sure to outlast it.
+_PLATFORM_POLL_SECONDS = 45
+
+# Longer than one poll can take: the platform's answer, and connecting. A
+# lock that ran out mid-poll would let a second poll connect the same scan.
+_POLL_LOCK_SECONDS = _PLATFORM_POLL_SECONDS + 15
 
 # Longer than a code stays scannable: the platform decides when it expires,
 # and says so on the next poll.
@@ -143,7 +150,9 @@ async def poll_qr_login(
                 return await _connected_again(db, user_id, attempt.account_id)
             return await _poll(db, redis, login_id, attempt)
     except LockHeld:
-        return QrPending(scanned=True)
+        # Another poll is asking right now, and will have the answer; this
+        # one knows nothing new.
+        return QrPending(scanned=False)
 
 
 async def _connected_again(
@@ -163,8 +172,9 @@ async def _poll(
     db: AsyncSession, redis: aioredis.Redis, login_id: str, attempt: _Attempt
 ) -> QrPending | QrExpired | ImConnection:
     try:
-        outcome = await spec_for(attempt.platform).connect.poll(attempt.handle)
-    except (ChannelUnavailable, PlatformNotOffered):
+        async with asyncio.timeout(_PLATFORM_POLL_SECONDS):
+            outcome = await spec_for(attempt.platform).connect.poll(attempt.handle)
+    except (ChannelUnavailable, PlatformNotOffered, TimeoutError):
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     if isinstance(outcome, QrPending):
         return outcome
@@ -183,6 +193,21 @@ async def _poll(
         raise
     await _store(redis, login_id, replace(attempt, account_id=connection.account.id))
     return connection
+
+
+async def undo_connected(redis: aioredis.Redis, login_id: str) -> None:
+    """The account a poll connected was not saved (its commit failed): end
+    the attempt, and have the platform let go of the scan, rather than
+    answer "scanned" until the attempt expires. Never raises: the caller is
+    already handling the failure."""
+    try:
+        attempt = await _read(redis, login_id)
+        await redis.delete(_key(login_id))
+    except Exception:  # noqa: BLE001 - the commit's failure is what the caller reports
+        logger.warning("im qr login: an unsaved connection was not undone", exc_info=True)
+        return
+    if attempt is not None:
+        await _abandon(attempt)
 
 
 async def _store(redis: aioredis.Redis, login_id: str, attempt: _Attempt) -> None:

@@ -84,7 +84,11 @@ async def read_im_qr_login(
         )
     if isinstance(outcome, QrExpired):
         return ImQrLoginStatusResponse(status="expired")
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        await qr_logins.undo_connected(redis, login_id)
+        raise
     await accounts.notify_accounts_changed(redis)
     await accounts.release(outcome.replaced)
     return ImQrLoginStatusResponse(status="connected", connection=ImConnectionResponse.of(outcome))

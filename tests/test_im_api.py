@@ -156,6 +156,21 @@ class TestQrLoginStatus:
         assert answer.connection.claim is None
         assert events == ["commit", "notify"]
 
+    async def test_a_connection_that_does_not_commit_is_undone(self, monkeypatch, order) -> None:
+        # Left in place, the attempt would answer "scanned" until it expired
+        # and the platform would keep the scan for an account that is not.
+        db, events = order
+        db.commit.side_effect = RuntimeError("connection lost")
+        undo = AsyncMock()
+        monkeypatch.setattr(endpoint.qr_logins, "undo_connected", undo)
+        connection = ImConnection(_account(owner_external_id="u-1"), claim_code=None)
+
+        with pytest.raises(RuntimeError):
+            await self._read(monkeypatch, connection, db)
+
+        undo.assert_awaited_once_with("redis", "L")
+        assert events == []
+
     async def test_an_account_without_an_owner_comes_with_its_claim_code(
         self, monkeypatch, order
     ) -> None:
