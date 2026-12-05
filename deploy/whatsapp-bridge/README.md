@@ -51,7 +51,14 @@ answers with the version and `"engine":"GOWS"`; without the header, 401.
   because a new one is a new implementation of a protocol WhatsApp changes
   without notice. Sessions survive an upgrade.
 - **A machine that cannot reach WhatsApp directly** can send the bridge through
-  a proxy with `WHATSAPP_PROXY_SERVER=host:port` in the environment.
+  a proxy: add `WHATSAPP_PROXY_SERVER: host:port` under `environment:` in
+  `compose.yaml` (the container sees only what is listed there, not the
+  shell's environment) and `docker compose up -d`.
+- **Sessions nothing names are forgotten.** The gateway's hourly sweep deletes
+  a session that is neither an account's nor a live QR attempt's — one left
+  when a user scanned and walked away — after finding it so twice in a row.
+  It touches only names the backend makes (32 hex digits), so other sessions
+  on the same bridge are left alone.
 - **Stopping it** (`docker compose down`) takes every WhatsApp account's
   channel down; the gateway shows them as retrying and picks them up when the
   bridge is back.

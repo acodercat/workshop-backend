@@ -76,7 +76,9 @@ async def read_im_qr_login(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ImQrLoginStatusResponse:
     """Where the caller's QR login stands; once confirmed, the account is
-    connected."""
+    connected. Two kinds of over: ``expired`` (200) is the platform letting
+    the code lapse — the page offers a new one; 410 ``im_qr_login_expired``
+    is an id that names no live attempt of the caller's."""
     outcome = await qr_logins.poll_qr_login(db, redis, current_user.id, login_id)
     if isinstance(outcome, QrPending):
         return ImQrLoginStatusResponse(

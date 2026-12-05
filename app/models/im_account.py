@@ -1,7 +1,7 @@
 """A chat account a user has connected, to reach their agent from.
 
 One row per account on a platform — a WeChat bot or a WeCom bot the user
-scanned in. The row holds what the platform's adapter needs to open the
+scanned in, or the user's own WhatsApp account, linked as a device of it. The row holds what the platform's adapter needs to open the
 account's channel (``encrypted_credential``, and ``receive_cursor`` for a
 platform that is polled) and who the account answers to.
 
