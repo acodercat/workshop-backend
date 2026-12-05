@@ -210,6 +210,17 @@ async def undo_connected(redis: aioredis.Redis, login_id: str) -> None:
         await _abandon(attempt)
 
 
+async def live_handles(redis: aioredis.Redis, platform: Platform) -> set[str]:
+    """The adapter handles of every attempt on ``platform`` still live —
+    what a platform's sweep must leave alone."""
+    handles = set()
+    async for key in redis.scan_iter(match=_key("*")):
+        attempt = await _read(redis, key.removeprefix(_key("")))
+        if attempt is not None and attempt.platform == platform:
+            handles.add(attempt.handle)
+    return handles
+
+
 async def _store(redis: aioredis.Redis, login_id: str, attempt: _Attempt) -> None:
     """Write the attempt. The expiry restarts with each write: a connected
     attempt is kept as long as a new one."""

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import InvalidURI
 
 from app.integrations.im import whatsapp
 from app.integrations.im.protocol import (
@@ -31,6 +32,7 @@ from app.integrations.im.whatsapp import events
 from app.integrations.im.whatsapp.bridge import Bridge, BridgeError
 from app.integrations.im.whatsapp.channel import WhatsappChannel
 from app.integrations.im.whatsapp.connect import WhatsappConnect
+from app.integrations.im.whatsapp.sweep import unnamed_sessions
 
 ME = {"id": "85291234567@c.us", "lid": "111222333@lid", "pushName": "Zhang"}
 ACCOUNT = events.account_of(ME)
@@ -170,6 +172,8 @@ class _Bridge:
             if self.first_code is not None and status == "SCAN_QR_CODE":
                 self.codes[body["name"]] = [self.first_code]
             return httpx.Response(201, json={})
+        if request.method == "GET" and path == "/api/sessions":
+            return httpx.Response(200, json=[{"name": name} for name in self.sessions])
         if request.method == "POST" and path == "/api/sendText":
             self.sent.append(json.loads(request.content))
             session = self.sessions.get(self.sent[-1]["session"], {})
@@ -225,6 +229,21 @@ class TestConnect:
 
         with pytest.raises(ChannelUnavailable):
             await WhatsappConnect(bridge.client()).begin()
+        assert bridge.sessions == {}
+
+    async def test_a_begin_cancelled_midway_forgets_its_session(self, monkeypatch) -> None:
+        # The page went away while the code was awaited: no attempt will
+        # name the session, so nothing else would ever forget it.
+        monkeypatch.setattr(whatsapp.connect, "_FIRST_CODE_PAUSE_SECONDS", 0.01)
+        bridge = _Bridge()
+        begin = asyncio.create_task(WhatsappConnect(bridge.client()).begin())
+        while not bridge.sessions:
+            await asyncio.sleep(0.01)
+
+        begin.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await begin
+
         assert bridge.sessions == {}
 
     async def test_a_bridge_out_of_reach_is_unavailable(self) -> None:
@@ -569,3 +588,63 @@ class TestBridge:
 
         with pytest.raises(BridgeError):
             await bridge.session("s")
+
+
+SESSION_A, SESSION_B, SESSION_C = "a" * 32, "b" * 32, "c" * 32
+
+
+class TestSweep:
+    def test_only_ours_unnamed_on_two_sweeps_in_a_row_are_forgotten(self) -> None:
+        present = [SESSION_A, SESSION_B, SESSION_C, "default"]
+
+        forget, unnamed = unnamed_sessions(present, {SESSION_A}, seen_before={SESSION_B})
+
+        # B was unnamed before too; C is new — it may be an attempt not yet
+        # stored. "default" is not a name we make: not ours to forget.
+        assert forget == {SESSION_B}
+        assert unnamed == {SESSION_B, SESSION_C}
+
+    async def test_a_session_nothing_names_is_forgotten_on_the_second_sweep(self) -> None:
+        bridge = _Bridge()
+        for name in (SESSION_A, SESSION_B, SESSION_C, "default"):
+            bridge.sessions[name] = {"status": "WORKING"}
+        sweep = whatsapp.spec(bridge.client()).sweep
+
+        await sweep([{"session": SESSION_A}], {SESSION_B})
+        assert len(bridge.sessions) == 4
+        await sweep([{"session": SESSION_A}], {SESSION_B})
+
+        assert set(bridge.sessions) == {SESSION_A, SESSION_B, "default"}
+
+    async def test_a_session_named_again_before_the_second_sweep_stays(self) -> None:
+        bridge = _Bridge()
+        bridge.sessions[SESSION_C] = {"status": "SCAN_QR_CODE"}
+        sweep = whatsapp.spec(bridge.client()).sweep
+
+        await sweep([], set())
+        await sweep([], {SESSION_C})
+
+        assert SESSION_C in bridge.sessions
+
+    async def test_a_bridge_out_of_reach_is_unavailable(self) -> None:
+        bridge = _Bridge()
+        bridge.failing = {"/api/sessions"}
+
+        with pytest.raises(ChannelUnavailable):
+            await whatsapp.spec(bridge.client()).sweep([], set())
+
+
+class TestKeyStaysOutOfErrors:
+    async def test_a_websocket_error_quoting_the_address_is_redacted(self, monkeypatch) -> None:
+        # websockets puts the whole URI in some errors — and the bridge's
+        # key is in it. The channel's error is logged by the gateway.
+        def refuse(url, **_options):
+            raise InvalidURI(url, "isn't valid")
+
+        monkeypatch.setattr(whatsapp.channel, "connect", refuse)
+        bridge = Bridge("http://bridge", "s3cret-key")
+
+        with pytest.raises(ChannelUnavailable) as raised:
+            await WhatsappChannel(bridge, {"session": "s"}).run(None)
+
+        assert "s3cret-key" not in str(raised.value)

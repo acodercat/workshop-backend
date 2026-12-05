@@ -1,6 +1,8 @@
 """Stand-ins for the IM tests: a channel that records what it was asked to
 send, and the sliver of Redis the claim codes use."""
 
+import fnmatch
+
 from app.integrations.im.protocol import ChannelError, InboundSink, OutboundMessage, Recipient
 
 
@@ -48,6 +50,11 @@ class FakeRedis:
 
     async def publish(self, channel: str, payload: str) -> None:
         self.published.append((channel, payload))
+
+    async def scan_iter(self, match: str):
+        for key in list(self.values):
+            if fnmatch.fnmatchcase(key, match):
+                yield key
 
     def lock(self, key: str, timeout: int | None = None, blocking: bool = True) -> "FakeLock":
         return FakeLock(self, key)

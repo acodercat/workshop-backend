@@ -18,6 +18,7 @@ The account is the user's own, so whoever scans is its owner.
 
 import asyncio
 import contextlib
+import re
 import secrets
 
 from app.integrations.im.protocol import (
@@ -34,6 +35,20 @@ from app.integrations.im.whatsapp.events import state_of
 # bridge, which holds the keys.
 SESSION = "session"
 
+# A session's name: random, and of a shape the sweep (:mod:`.sweep`) can
+# tell from sessions someone else keeps on the same bridge.
+_SESSION_NAME = re.compile(r"[0-9a-f]{32}")
+
+
+def new_session_name() -> str:
+    return secrets.token_hex(16)
+
+
+def is_session_name(name: str) -> bool:
+    """Whether ``name`` is one :func:`new_session_name` could have made."""
+    return _SESSION_NAME.fullmatch(name) is not None
+
+
 # How long a new session may take to offer its first code.
 _FIRST_CODE_SECONDS = 15.0
 _FIRST_CODE_PAUSE_SECONDS = 0.5
@@ -47,14 +62,18 @@ class WhatsappConnect:
         self._bridge = bridge
 
     async def begin(self) -> QrChallenge:
-        name = secrets.token_hex(16)
+        name = new_session_name()
         try:
             await self._bridge.create_session(name)
             return QrChallenge(qr_content=await self._first_code(name), handle=name)
         except (BridgeError, TimeoutError) as failure:
-            with contextlib.suppress(BridgeError):
-                await self._bridge.forget_session(name)
+            await self._forget_quietly(name)
             raise ChannelUnavailable(f"no QR code from the bridge: {failure!r}") from None
+        except BaseException:
+            # Cancelled — the page gone — or anything else: no attempt will
+            # name this session, so nothing would ever forget it.
+            await asyncio.shield(self._forget_quietly(name))
+            raise
 
     async def poll(self, handle: str) -> QrPending | QrExpired | Connected:
         try:
@@ -85,6 +104,10 @@ class WhatsappConnect:
             await self._bridge.forget_session(handle)
         except BridgeError as failure:
             raise ChannelUnavailable(f"the session was not forgotten: {failure}") from None
+
+    async def _forget_quietly(self, name: str) -> None:
+        with contextlib.suppress(BridgeError):
+            await self._bridge.forget_session(name)
 
     async def _first_code(self, name: str) -> str:
         """The session's first QR code, once it has connected to WhatsApp

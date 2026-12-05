@@ -70,8 +70,8 @@ class Settings(BaseSettings):
         # At boot rather than first use: the WebSocket address is derived
         # from this one, and a malformed one would surface in a log line
         # along with the key it carries.
-        if url and not url.startswith(("http://", "https://")):
-            raise ValueError("im_whatsapp_bridge_url must start with http:// or https://")
+        if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname):
+            raise ValueError("im_whatsapp_bridge_url must be an http:// or https:// address")
         return url
 
     @field_validator("identity_credential_encryption_key")

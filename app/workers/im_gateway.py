@@ -66,6 +66,7 @@ from app.services.im.credentials import CredentialUnreadable, unseal
 from app.services.im.inbox import Inbox, sweep_inbound
 from app.services.im.outbox import Outbox
 from app.services.im.platforms import offered_specs, spec_for
+from app.services.im.sweep import sweep_platforms
 from app.services.redis import IM_ACCOUNTS_CHANNEL, SETTLE_NOTIFY_CHANNEL
 from app.workers.pubsub import subscribe_forever
 
@@ -127,7 +128,7 @@ class _Gateway:
             )
             tasks.create_task(self._reconcile_forever(tasks, accounts_changed))
             tasks.create_task(self._deliver_forever(turn_ended))
-            tasks.create_task(_sweep_forever())
+            tasks.create_task(_sweep_forever(self._redis))
 
     # ── Which accounts are held ─────────────────────────────────────────────
 
@@ -302,12 +303,15 @@ async def _write(
         logger.exception("im gateway: account %s state not recorded", account_id)
 
 
-async def _sweep_forever() -> None:
+async def _sweep_forever(redis: aioredis.Redis) -> None:
+    """Housekeeping, hourly: the record of messages taken, and what the
+    platforms keep for nothing of ours any more."""
     while True:
         try:
             async with AsyncSessionLocal() as db:
                 await sweep_inbound(db)
                 await db.commit()
+                await sweep_platforms(db, redis)
         except asyncio.CancelledError:
             raise
         except Exception:

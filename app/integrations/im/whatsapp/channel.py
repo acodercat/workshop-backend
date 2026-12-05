@@ -66,7 +66,10 @@ class WhatsappChannel:
                         case SessionState() as state:
                             self._follow(state)
         except (WebSocketException, OSError, BridgeError) as failure:
-            raise ChannelUnavailable(f"the bridge is out of reach: {failure}") from None
+            # Redacted: a WebSocket error may quote the address, key and all.
+            raise ChannelUnavailable(
+                f"the bridge is out of reach: {self._bridge.redact(repr(failure))}"
+            ) from None
         finally:
             self._account = None
         raise ChannelUnavailable("the bridge closed the connection")

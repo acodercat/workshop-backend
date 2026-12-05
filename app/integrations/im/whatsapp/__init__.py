@@ -16,16 +16,20 @@ its client:
   channel acts on.
 - :mod:`.connect` — linking an account by QR code.
 - :mod:`.channel` — one account's feed and its way out.
+- :mod:`.sweep` — forgetting sessions nothing names any more.
 
 Linking this way is not something WhatsApp offers to third parties: it may
 restrict an account for it, and the bridge follows a protocol WhatsApp
 changes without notice. What the bridge accepts stays inside this package.
 """
 
+from collections.abc import Collection
+
 from app.integrations.im.protocol import ChannelUnavailable, Credential, Platform, PlatformSpec
 from app.integrations.im.whatsapp.bridge import Bridge, BridgeError
 from app.integrations.im.whatsapp.channel import WhatsappChannel
 from app.integrations.im.whatsapp.connect import SESSION, WhatsappConnect
+from app.integrations.im.whatsapp.sweep import SessionSweeper
 
 
 def spec(bridge: Bridge) -> PlatformSpec:
@@ -43,11 +47,20 @@ def spec(bridge: Bridge) -> PlatformSpec:
         except BridgeError as failure:
             raise ChannelUnavailable(f"the session was not forgotten: {failure}") from None
 
+    sweeper = SessionSweeper(bridge)
+
+    async def sweep(credentials: Collection[Credential], handles: Collection[str]) -> None:
+        try:
+            await sweeper(credentials, handles)
+        except BridgeError as failure:
+            raise ChannelUnavailable(f"the sessions were not swept: {failure}") from None
+
     return PlatformSpec(
         platform=Platform.WHATSAPP,
         connect=WhatsappConnect(bridge),
         open_channel=open_channel,
         release=release,
+        sweep=sweep,
     )
 
 

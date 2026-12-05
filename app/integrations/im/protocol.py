@@ -15,7 +15,7 @@ Two tokens are opaque to everyone but the adapter that issued them:
   when the channel is next opened; one that is pushed to never reports any.
 """
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -207,3 +207,9 @@ class PlatformSpec:
     # or connected anew — a session kept on their behalf, a linked device.
     # Raises :class:`ChannelUnavailable` when the platform cannot be told.
     release: Callable[[Credential], Awaitable[None]]
+    # For a platform that keeps things on our behalf beyond what an account
+    # or attempt names: let go of everything that is neither one of these
+    # accounts' credentials nor one of these live attempts' handles. Called
+    # now and then; ``None`` for a platform that keeps nothing. Raises
+    # :class:`ChannelUnavailable` when the platform cannot be reached.
+    sweep: Callable[[Collection[Credential], Collection[str]], Awaitable[None]] | None = None

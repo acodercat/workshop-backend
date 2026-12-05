@@ -103,6 +103,17 @@ class Bridge:
             "POST", "/api/sendText", json={"session": name, "chatId": chat_id, "text": text}
         )
 
+    async def session_names(self) -> list[str]:
+        """The names of every session the bridge has, running or not."""
+        answer = await self._request("GET", "/api/sessions", params={"all": "true"})
+        if not isinstance(answer, list):
+            raise BridgeError("GET /api/sessions", "an answer that is not a list")
+        return [
+            str(session["name"])
+            for session in answer
+            if isinstance(session, dict) and session.get("name")
+        ]
+
     async def forget_session(self, name: str) -> None:
         """Unlink the device and delete the session, keys and all. One the
         bridge does not have is already forgotten."""
@@ -123,7 +134,17 @@ class Bridge:
         scheme, _, rest = self._base_url.partition("://")
         return f"{'wss' if scheme == 'https' else 'ws'}://{rest}/ws?{query}"
 
+    def redact(self, text: str) -> str:
+        """``text`` with the API key taken out — for an error from the
+        WebSocket, whose address carries it (:meth:`events_url`)."""
+        return text.replace(self._api_key, "***") if self._api_key else text
+
     async def _call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
+        """A call whose answer is a JSON object, or nothing."""
+        answer = await self._request(method, path, **request)
+        return answer if isinstance(answer, dict) else {}
+
+    async def _request(self, method: str, path: str, **request: Any) -> Any:
         # A connection per call, on purpose: one client serves every account
         # from every process, with no lifetime of its own to keep a pool for,
         # and the bridge is on this machine. ``trust_env`` off because it is
@@ -144,7 +165,6 @@ class Bridge:
         if response.is_error:
             raise BridgeError(call, response.text[:200], response.status_code)
         try:
-            answer = response.json() if response.content else {}
+            return response.json() if response.content else {}
         except ValueError:
             raise BridgeError(call, "an answer that is not JSON") from None
-        return answer if isinstance(answer, dict) else {}
