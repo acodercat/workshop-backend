@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from app.integrations.im.payload import as_int
+
 DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com"
 
 # What the API is told we are. It serves the client version it is told, so
@@ -34,8 +36,8 @@ _BOT_TYPE = "3"
 SESSION_EXPIRED = -14
 
 # Item and message kinds, as the API numbers them.
-_TEXT_ITEM = 1
-_VOICE_ITEM = 3
+TEXT_ITEM = 1
+VOICE_ITEM = 3
 USER_MESSAGE = 1
 _BOT_MESSAGE = 2
 _FINISHED = 2
@@ -95,7 +97,9 @@ async def qrcode_status(
             headers=_common_headers(),
             timeout=wait_seconds,
         )
-    except httpx.TimeoutException:
+    except httpx.ReadTimeout:
+        # Held past our patience. Any other timeout — connecting, say — is
+        # WeChat out of reach, and raised as such.
         return {"status": "wait"}
     response.raise_for_status()
     return _json(response)
@@ -115,7 +119,9 @@ async def get_updates(
             {"get_updates_buf": cursor, "base_info": _BASE_INFO},
             timeout=hold_seconds + _LONG_POLL_GRACE_SECONDS,
         )
-    except httpx.TimeoutException:
+    except httpx.ReadTimeout:
+        # Held past our patience: an empty poll. Any other timeout is
+        # WeChat out of reach, and raised as such.
         return {"msgs": [], "get_updates_buf": cursor}
 
 
@@ -134,29 +140,10 @@ async def send_text(
         "client_id": client_id,
         "message_type": _BOT_MESSAGE,
         "message_state": _FINISHED,
-        "item_list": [{"type": _TEXT_ITEM, "text_item": {"text": text}}],
+        "item_list": [{"type": TEXT_ITEM, "text_item": {"text": text}}],
         "context_token": context_token,
     }
     await _post(http, auth, "sendmessage", {"msg": message, "base_info": _BASE_INFO})
-
-
-def message_text(message: dict[str, Any]) -> str:
-    """The words of a message: its text items, or the transcript of a
-    voice message that has none."""
-    items = message.get("item_list") or []
-    typed = [
-        str((item.get("text_item") or {}).get("text") or "")
-        for item in items
-        if item.get("type") == _TEXT_ITEM
-    ]
-    if text := "\n".join(part for part in typed if part):
-        return text
-    spoken = [
-        str((item.get("voice_item") or {}).get("text") or "")
-        for item in items
-        if item.get("type") == _VOICE_ITEM
-    ]
-    return "\n".join(part for part in spoken if part)
 
 
 async def _post(
@@ -179,9 +166,13 @@ async def _post(
     response = await http.post(_url(address, call), json=body, headers=headers, timeout=timeout)
     response.raise_for_status()
     answer = _json(response)
-    code = answer.get("ret") or answer.get("errcode") or 0
+    raw_code = answer.get("ret") or answer.get("errcode") or 0
+    code = as_int(raw_code)
+    if code is None:
+        # Not an answer the API gives: as unreadable as a page in its place.
+        raise httpx.DecodingError(f"unreadable code {raw_code!r}", request=response.request)
     if code:
-        raise WeixinRefused(call.split("?")[0], int(code), str(answer.get("errmsg") or ""))
+        raise WeixinRefused(call.split("?")[0], code, str(answer.get("errmsg") or ""))
     return answer
 
 

@@ -119,6 +119,12 @@ class TestLogin:
 
         assert await WeixinConnect(ilink.transport).poll("qr-1") == QrPending(scanned=False)
 
+    async def test_a_status_wechat_cannot_be_reached_for_is_unavailable(self) -> None:
+        ilink = _Ilink(get_qrcode_status=[httpx.ConnectTimeout("down")])
+
+        with pytest.raises(ChannelUnavailable):
+            await WeixinConnect(ilink.transport).poll("qr-1")
+
     async def test_wechat_out_of_reach_is_unavailable(self) -> None:
         ilink = _Ilink(get_bot_qrcode=[httpx.ConnectError("down")])
 
@@ -247,12 +253,65 @@ class TestFeed:
 
         assert isinstance(ending, ChannelUnavailable)
 
+    async def test_wechat_that_cannot_be_connected_to_is_unavailable(self) -> None:
+        # Only a poll held past our patience is an empty one: a timeout
+        # reaching WeChat is WeChat out of reach, and must show as such.
+        _sink, ending = await _run(_Ilink(getupdates=[httpx.ConnectTimeout("down")]))
+
+        assert isinstance(ending, ChannelUnavailable)
+
     async def test_a_poll_that_times_out_is_an_empty_one(self) -> None:
         ilink = _Ilink(getupdates=[httpx.ReadTimeout("held"), EXPIRED])
 
         sink, ending = await _run(ilink, cursor="c-1")
 
         assert sink.events == []
+        assert isinstance(ending, ChannelAuthExpired)
+
+
+class TestOddPayloads:
+    """WeChat's JSON is checked by nobody before us. An odd item must not
+    end the feed: reopened from the same cursor, it would come back and end
+    it again, and the account would hear nothing more."""
+
+    async def test_items_that_are_not_messages_are_skipped_and_the_cursor_moves(self) -> None:
+        odd = [
+            "not a message",
+            None,
+            {"message_type": "1", "from_user_id": "user-1"},  # no id
+            _user_message("") | {"item_list": ["?", {"type": 1, "text_item": "?"}]},
+            _user_message("好", message_id=2) | {"message_type": "1"},
+        ]
+        ilink = _Ilink(
+            getupdates=[
+                {"msgs": odd, "get_updates_buf": "c-1", "longpolling_timeout_ms": "soon"},
+                EXPIRED,
+            ]
+        )
+
+        sink, ending = await _run(ilink)
+
+        first, second, cursor = sink.events
+        assert first.message_id == "1" and first.text == ""
+        assert second.message_id == "2" and second.text == "好"
+        assert cursor == "c-1"
+        assert isinstance(ending, ChannelAuthExpired)
+
+    async def test_messages_that_are_not_a_list_are_none(self) -> None:
+        ilink = _Ilink(getupdates=[{"msgs": {"0": "?"}, "get_updates_buf": "c-1"}, EXPIRED])
+
+        sink, _ending = await _run(ilink)
+
+        assert sink.events == ["c-1"]
+
+    async def test_an_unreadable_code_is_unavailable(self) -> None:
+        _sink, ending = await _run(_Ilink(getupdates=[{"ret": "oops"}]))
+
+        assert isinstance(ending, ChannelUnavailable)
+
+    async def test_a_code_sent_as_a_string_is_read_as_its_number(self) -> None:
+        _sink, ending = await _run(_Ilink(getupdates=[{"ret": "-14"}]))
+
         assert isinstance(ending, ChannelAuthExpired)
 
 

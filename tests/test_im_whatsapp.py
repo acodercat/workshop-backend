@@ -117,7 +117,17 @@ class TestEvents:
         )
 
     @pytest.mark.parametrize(
-        "raw", ["not json", "[]", '{"event": "message.any"}', '{"event": "x", "payload": {}}']
+        "raw",
+        [
+            "not json",
+            "[]",
+            '{"event": "message.any"}',
+            '{"event": "x", "payload": {}}',
+            # A chat that is not a string is nobody's own chat — and must
+            # not raise comparing it against the account's ids.
+            _message(**{"from": [ME["lid"]]}),
+            _message(**{"from": {"id": ME["lid"]}}),
+        ],
     )
     def test_what_the_channel_has_no_use_for_is_nothing(self, raw: str) -> None:
         assert events.read(raw, ACCOUNT) is None

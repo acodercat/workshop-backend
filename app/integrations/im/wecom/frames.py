@@ -13,6 +13,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from app.integrations.im.payload import as_int, as_object, as_objects
 from app.integrations.im.protocol import InboundMessage
 
 _SUBSCRIBE = "aibot_subscribe"
@@ -86,22 +87,22 @@ def read(raw: str | bytes) -> InboundMessage | Response | Superseded | None:
         return None
     if not isinstance(frame, dict):
         return None
-    req_id = str((frame.get("headers") or {}).get("req_id") or "")
-    body = frame.get("body") or {}
+    req_id = str(as_object(frame.get("headers")).get("req_id") or "")
+    body = as_object(frame.get("body"))
     cmd = frame.get("cmd")
     if cmd == _MESSAGE:
         return _message(body)
     if cmd == _EVENT:
-        event_type = (body.get("event") or {}).get("eventtype")
+        event_type = as_object(body.get("event")).get("eventtype")
         return Superseded() if event_type == "disconnected_event" else None
-    if cmd is None and "errcode" in frame:
-        return Response(req_id, int(frame["errcode"]), str(frame.get("errmsg") or ""))
+    if cmd is None and (errcode := as_int(frame.get("errcode"))) is not None:
+        return Response(req_id, errcode, str(frame.get("errmsg") or ""))
     return None
 
 
 def _message(body: dict[str, Any]) -> InboundMessage | None:
     message_id = body.get("msgid")
-    sender_id = (body.get("from") or {}).get("userid")
+    sender_id = as_object(body.get("from")).get("userid")
     if not message_id or not sender_id:
         return None
     direct = body.get("chattype") == _SINGLE_CHAT
@@ -124,13 +125,13 @@ def _text(body: dict[str, Any]) -> str:
     or the text parts of a mixed one. Empty for a message with none."""
     match body.get("msgtype"):
         case "text":
-            return str((body.get("text") or {}).get("content") or "")
+            return str(as_object(body.get("text")).get("content") or "")
         case "voice":
-            return str((body.get("voice") or {}).get("content") or "")
+            return str(as_object(body.get("voice")).get("content") or "")
         case "mixed":
-            items = (body.get("mixed") or {}).get("msg_item") or []
+            items = as_objects(as_object(body.get("mixed")).get("msg_item"))
             return "\n".join(
-                str((item.get("text") or {}).get("content") or "")
+                str(as_object(item.get("text")).get("content") or "")
                 for item in items
                 if item.get("msgtype") == "text"
             )

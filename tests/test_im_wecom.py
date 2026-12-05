@@ -135,10 +135,38 @@ class TestFrames:
                 {"cmd": "aibot_event_callback", "body": {"event": {"eventtype": "enter_chat"}}}
             ),
             json.dumps({"cmd": "aibot_msg_callback", "body": {"msgtype": "text"}}),
+            # Odd shapes WeCom never documents: nothing, rather than a raise
+            # that would drop the connection.
+            json.dumps({"cmd": "aibot_msg_callback", "body": ["?"]}),
+            json.dumps({"cmd": "aibot_msg_callback", "body": {"msgid": "m", "from": "zhang"}}),
+            json.dumps({"cmd": "aibot_event_callback", "body": {"event": "?"}}),
+            json.dumps({"headers": "?", "errcode": "not a number"}),
         ],
     )
     def test_what_the_channel_has_no_use_for_is_nothing(self, raw: str) -> None:
         assert frames.read(raw) is None
+
+    def test_an_answer_with_its_code_as_a_string_is_read(self) -> None:
+        raw = json.dumps({"headers": {"req_id": "r-1"}, "errcode": "0", "errmsg": "ok"})
+
+        assert frames.read(raw) == frames.Response("r-1", 0, "ok")
+
+    def test_odd_parts_of_a_mixed_message_are_skipped(self) -> None:
+        body = {
+            "msgid": "m-1",
+            "from": {"userid": "zhang"},
+            "chattype": "single",
+            "msgtype": "mixed",
+            "mixed": {
+                "msg_item": [
+                    "?",
+                    {"msgtype": "text", "text": "?"},
+                    {"msgtype": "text", "text": {"content": "看这个"}},
+                ]
+            },
+        }
+
+        assert frames.read(_callback(body)).text == "\n看这个"
 
     def test_a_send_addresses_the_users_one_to_one_chat(self) -> None:
         frame = json.loads(frames.send_markdown("r-9", "zhang", "**好的**"))

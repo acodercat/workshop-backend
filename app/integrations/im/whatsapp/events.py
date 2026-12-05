@@ -106,6 +106,9 @@ def _own_message(payload: dict[str, Any], account: Account) -> InboundMessage | 
     message_id, chat_id = payload.get("id"), payload.get("from")
     if (
         not message_id
+        # Compared against the account's ids below: anything but a string
+        # is no chat of the account's, and may not even be comparable.
+        or not isinstance(chat_id, str)
         or payload.get("fromMe") is not True
         or payload.get("source") == _SENT_BY_US
         or chat_id not in account.ids
