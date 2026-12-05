@@ -44,6 +44,17 @@ def pinned_composio(api_key: str) -> Composio:
     return Composio(api_key=api_key, toolkit_versions=dict(TOOLKIT_VERSIONS))
 
 
+async def call_composio(call: Callable[[], _T], failure: Callable[[Exception], Exception]) -> _T:
+    """Run a synchronous SDK ``call`` off the event loop. Its errors — the
+    SDK's own and those of the HTTP client it wraps — become ``failure``'s,
+    which is how each caller speaks of them: the authorizer and the outbox
+    fail in different terms."""
+    try:
+        return await asyncio.to_thread(call)
+    except (ComposioError, composio_client.ComposioError) as error:
+        raise failure(error) from error
+
+
 # Each provider's consent page lets the user untick the mail permission and
 # still finish. Any one of these granted is enough to read the mailbox.
 # Compared lower-cased: Microsoft reports ``Mail.Read`` in either spelling.
@@ -121,11 +132,9 @@ class ComposioMailAuthorizer:
         await self._call(lambda: self._client.connected_accounts.delete(grant_id))
 
     async def _call(self, call: Callable[[], _T]) -> _T:
-        try:
-            return await asyncio.to_thread(call)
-        # The SDK's own errors, and those of the HTTP client it wraps.
-        except (ComposioError, composio_client.ComposioError) as error:
-            raise MailAuthorizerError(f"{type(error).__name__}: {error}") from error
+        return await call_composio(
+            call, lambda error: MailAuthorizerError(f"{type(error).__name__}: {error}")
+        )
 
 
 def _granted_scopes(scope: object) -> frozenset[str]:

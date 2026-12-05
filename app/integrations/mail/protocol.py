@@ -77,17 +77,6 @@ class MailAuthorizer(Protocol):
         ...
 
 
-class MailDeliveryError(Exception):
-    """Mail could not be sent or saved. ``access_lost`` when the grant no
-    longer allows it — revoked, expired, or made without the permission —
-    which only connecting the mailbox again mends; otherwise the service
-    failed, and trying again later may work."""
-
-    def __init__(self, message: str, *, access_lost: bool = False) -> None:
-        super().__init__(message)
-        self.access_lost = access_lost
-
-
 @dataclass(frozen=True)
 class Mailbox:
     """One user's mailbox, as the authorizer names it."""
@@ -102,25 +91,27 @@ class Mailbox:
 class OutgoingMail:
     """A message the user has approved, as plain text.
 
-    ``reply_to`` is the provider's id of the message this answers, or None
-    for a new message. A reply goes into that message's conversation; what
-    ``to`` and ``subject`` then mean is the provider's: Gmail addresses it to
-    ``to`` (the original sender when empty) and keeps the conversation's
-    subject; Outlook answers the original sender and ignores both.
+    ``in_reply_to`` is the provider's id of the message this answers, or None
+    for a new message. A reply goes into that message's conversation and
+    keeps its subject, so ``subject`` is empty; who it goes to is the
+    provider's: Gmail addresses it to ``to``, or the original sender when
+    that is empty, and Outlook answers the original sender only, so ``to``
+    is empty there.
     """
 
     to: tuple[str, ...]
     cc: tuple[str, ...]
     subject: str
     body: str
-    reply_to: str | None
+    in_reply_to: str | None
 
 
 class MailOutbox(Protocol):
     """Sends mail, or saves it to the mailbox's drafts, on a user's grant.
 
-    Every method may raise :class:`MailDeliveryError`. Nothing here is
-    retried: a send that may have gone out must not go out twice.
+    Every method may raise one of the :class:`MailOutboxError` subclasses.
+    Nothing here is retried: a send that may have gone out must not go out
+    twice.
     """
 
     async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
@@ -131,3 +122,27 @@ class MailOutbox(Protocol):
         """Save ``mail`` to ``mailbox``'s drafts, for the user to send from
         the mailbox itself."""
         ...
+
+
+# ── How an outbox fails ─────────────────────────────────────────────────────
+
+
+class MailOutboxError(Exception):
+    """Mail could not be sent or saved, or may not have been. Outboxes raise
+    one of the three subclasses; the application acts on which."""
+
+
+class MailOutboxUnavailable(MailOutboxError):
+    """Not sent, and not the grant's fault: the service refused or could not
+    be reached before anything was asked of it. Trying again may work."""
+
+
+class MailAccessLost(MailOutboxError):
+    """Not sent: the grant no longer allows it — revoked, lapsed, or made
+    without the permission. Only connecting the mailbox again mends it."""
+
+
+class MailSendUnconfirmed(MailOutboxError):
+    """Asked, and no answer came back: the request timed out, the connection
+    dropped, or the service failed after receiving it. The mail may have
+    gone out, so it must not be sent again."""

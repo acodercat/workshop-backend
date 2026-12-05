@@ -73,7 +73,7 @@ from app.schemas.file import (
     UploadUrlRequest,
     UploadUrlResponse,
 )
-from app.schemas.mail import MailDraftCreate, MailDraftResponse
+from app.schemas.mail import EmailDraftDecision, EmailDraftOutcomeResponse
 from app.schemas.message_feedback import FeedbackResponse, FeedbackUpsert
 from app.schemas.session import (
     QUEUED_MESSAGES_MAX,
@@ -100,7 +100,7 @@ from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
 )
-from app.services.mail import accounts as mail_accounts, drafts as mail_drafts
+from app.services.mail import accounts as mail_accounts, email_drafts
 from app.services.meeting.briefing import render_meeting_reminder
 from app.services.project import ownership as project_ownership
 from app.services.redis import SESSION_STREAM_PREFIX, cancel_channel, stream_key
@@ -711,8 +711,9 @@ async def get_session(
         messages=messages,
         has_more_messages=has_more,
         queued_messages=await list_queued_messages(db, session_id),
-        mail_drafts=[
-            MailDraftResponse.of(draft) for draft in await mail_drafts.list_drafts(db, session_id)
+        email_draft_outcomes=[
+            EmailDraftOutcomeResponse.of(outcome)
+            for outcome in await email_drafts.list_outcomes(db, session_id)
         ],
     )
 
@@ -859,22 +860,22 @@ async def remove_session_mail_account(
     await db.commit()
 
 
-@router.post("/sessions/{session_id}/mail-drafts/{tool_use_id}")
-@limiter.limit(settings.rate_limit_mail_draft)
-async def act_on_mail_draft(
+@router.post("/sessions/{session_id}/email-drafts/{tool_use_id}")
+@limiter.limit(settings.rate_limit_email_draft)
+async def act_on_email_draft(
     request: Request,
     session_id: uuid.UUID,
     tool_use_id: str,
-    body: MailDraftCreate,
+    body: EmailDraftDecision,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> MailDraftResponse:
+) -> EmailDraftOutcomeResponse:
     """Send an email the agent drafted, or save it to the mailbox's drafts,
     as the caller approved it. The only way mail leaves a user's mailbox:
     the agent drafts, and this is the user's click. Once per draft."""
     await _get_or_404(db, session_id, current_user.id)
-    draft = await mail_drafts.act_on_draft(db, current_user.id, session_id, tool_use_id, body)
-    return MailDraftResponse.of(draft)
+    outcome = await email_drafts.act_on_draft(db, current_user.id, session_id, tool_use_id, body)
+    return EmailDraftOutcomeResponse.of(outcome)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

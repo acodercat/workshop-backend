@@ -289,16 +289,24 @@ def run_enqueue(monkeypatch) -> Callable[[AsyncMock], Awaitable[list[str]]]:
         (enqueue, "_enforce_concurrent_task_limit", None),
         (enqueue, "_release_held_queue", None),
         (enqueue.session_connectors, "configured_ids", []),
-        (enqueue.mail_drafts, "report_handled", []),
+        (enqueue.email_drafts, "report_outcomes", []),
         (enqueue.credits, "settle_open_for_user", None),
         (enqueue.credits, "reserve_for_turn", None),
         (enqueue.file_storage, "clear_orphan_tags", None),
     ]:
         monkeypatch.setattr(owner, name, stub(name, result))
 
-    async def run(redis: AsyncMock) -> list[str]:
+    async def run(redis: AsyncMock, **options: object) -> list[str]:
+        """``options`` go to ``queue_user_message`` as given."""
         db = MagicMock(flush=AsyncMock(), commit=AsyncMock())
-        await enqueue.queue_user_message(db, redis, session, content="hi", files=[])
+        await enqueue.queue_user_message(
+            db,
+            redis,
+            session,
+            content="hi",
+            files=[],
+            **options,
+        )
         return steps
 
     return run

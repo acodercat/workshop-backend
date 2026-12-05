@@ -1,0 +1,369 @@
+"""Emails the agent drafted, and the user's click that sends or saves one.
+
+The agent has no tool that sends mail. Its ``email_draft`` call only proposes
+a message, which the conversation shows as a card; the mail the agent reads
+is anyone's to write, and an agent that could send on its own could be told
+to by an email. Sending is :func:`act_on_draft`, reached only from the
+user's own click in the browser.
+
+What the user approved is the request's, not the agent's: the card lets them
+edit the message, and what they saw is what goes out. The draft is still
+looked up in the session's messages — it must be a call the agent made here
+and that was not refused — for its mailbox (the provider it named, switched
+on in this session) and, for a reply, the message it answers.
+
+A draft goes out at most once
+(:class:`~app.models.email_draft_outcome.EmailDraftOutcome`): the click is
+claimed in a committed row before the provider is asked, a failure that
+sent nothing releases the claim for a retry, and a claim whose outcome
+never arrived is kept — sending it again could send it twice.
+
+The agent learns what became of its draft on the user's next message
+(:func:`report_outcomes`), so it neither asks whether to send it nor
+believes it unsent.
+"""
+
+import logging
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.errors import (
+    EmailDraftAlreadyHandledError,
+    EmailDraftInvalidError,
+    EmailDraftMailboxOffError,
+    EmailDraftNotFoundError,
+    EmailSendUnconfirmedError,
+    MailAccessLostError,
+    MailProviderUnavailableError,
+)
+from app.integrations.mail.protocol import (
+    MailAccessLost,
+    Mailbox,
+    MailOutboxError,
+    MailProvider,
+    MailSendUnconfirmed,
+    OutgoingMail,
+)
+from app.models.email_draft_outcome import (
+    EmailDraftAction,
+    EmailDraftOutcome,
+    EmailDraftOutcomeStatus,
+)
+from app.models.mail_account import MailAccount
+from app.models.message import Message, MessageRole
+from app.models.session_mail_account import SessionMailAccount
+from app.schemas.mail import EmailDraftDecision
+from app.services.mail.deployment import mail_outbox
+
+logger = logging.getLogger(__name__)
+
+# The worker's tool, and the provider names its ``provider`` argument takes.
+_EMAIL_DRAFT_TOOL = "email_draft"
+_PROVIDERS: Mapping[str, MailProvider] = {
+    "gmail": MailProvider.GMAIL,
+    "outlook": MailProvider.OUTLOOK,
+}
+_PROVIDER_NAMES: Mapping[MailProvider, str] = {
+    MailProvider.GMAIL: "Gmail",
+    MailProvider.OUTLOOK: "Outlook",
+}
+_ONE_CLICK_PER_DRAFT = "uq_email_draft_outcome_session_id_tool_use_id"
+# How long a claim may wait on the provider before the agent is told its
+# send is unconfirmed: far past any request's timeout, so a send still in
+# flight is never reported as lost.
+_UNCONFIRMED_AFTER = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class EmailDraft:
+    """An ``email_draft`` call as the agent made it."""
+
+    provider: MailProvider
+    to: tuple[str, ...]
+    cc: tuple[str, ...]
+    subject: str
+    body: str
+    # The provider's id of the message this answers; None for a new one.
+    in_reply_to: str | None
+
+
+def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailDraft | None:
+    """The draft ``tool_use_id`` proposed in a message's blocks, or None:
+    no such ``email_draft`` call, one the worker refused (its result is an
+    error), or one whose arguments no longer read as a draft.
+
+    The arguments are the model's own, as the worker stored them before
+    validating: addresses are trimmed here as the worker trimmed them."""
+    args: Mapping[str, Any] | None = None
+    succeeded = False
+    for block in blocks:
+        if block.get("tool_use_id") != tool_use_id:
+            continue
+        if block.get("type") == "tool_use" and block.get("tool") == _EMAIL_DRAFT_TOOL:
+            raw = block.get("args")
+            args = raw if isinstance(raw, Mapping) else None
+        elif block.get("type") == "tool_result" and not block.get("is_error"):
+            succeeded = True
+    if args is None or not succeeded:
+        return None
+    provider = _PROVIDERS.get(str(args.get("provider")))
+    body = args.get("body")
+    reply_to = args.get("reply_to")
+    if provider is None or not isinstance(body, str):
+        return None
+    return EmailDraft(
+        provider=provider,
+        to=_addresses(args.get("to")),
+        cc=_addresses(args.get("cc")),
+        subject=str(args.get("subject") or ""),
+        body=body,
+        in_reply_to=reply_to if isinstance(reply_to, str) and reply_to else None,
+    )
+
+
+async def list_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[EmailDraftOutcome]:
+    """What the user did with the session's drafts, oldest first."""
+    rows = await db.execute(
+        select(EmailDraftOutcome)
+        .where(EmailDraftOutcome.session_id == session_id)
+        .order_by(EmailDraftOutcome.id)
+    )
+    return list(rows.scalars())
+
+
+async def act_on_draft(
+    db: AsyncSession,
+    user_id: int,
+    session_id: uuid.UUID,
+    tool_use_id: str,
+    decision: EmailDraftDecision,
+) -> EmailDraftOutcome:
+    """Send the draft ``tool_use_id`` as the user approved it in
+    ``decision``, or save it to their mailbox's drafts. The caller has
+    checked the session is theirs.
+
+    Commits, twice: the claim must be durable before the provider is asked,
+    so that a second click finds it however the first one ends.
+
+    Raises:
+        EmailDraftNotFoundError: no draft by that call in this session.
+        EmailDraftMailboxOffError: the draft's mailbox is not on here.
+        EmailDraftInvalidError: not a message its provider can send.
+        EmailDraftAlreadyHandledError: it was sent or saved already.
+        MailAccessLostError: the grant no longer allows it.
+        MailProviderUnavailableError: nothing was sent; try again.
+        EmailSendUnconfirmedError: it may have been sent; never again.
+    """
+    draft = await _draft_in_session(db, session_id, tool_use_id)
+    mailbox = await _session_mailbox(db, user_id, session_id, draft.provider)
+    _check_sendable(draft, decision)
+    outbox = mail_outbox()
+    if outbox is None:
+        raise MailProviderUnavailableError("Mail cannot be sent here")
+
+    outcome = EmailDraftOutcome(
+        session_id=session_id,
+        tool_use_id=tool_use_id,
+        provider=draft.provider,
+        action=decision.action,
+        status=EmailDraftOutcomeStatus.PENDING,
+        to=list(decision.to),
+        cc=list(decision.cc),
+        subject=decision.subject,
+        body=decision.body,
+        edited=_edited(draft, decision),
+    )
+    db.add(outcome)
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        await db.rollback()
+        if _ONE_CLICK_PER_DRAFT not in str(error.orig):
+            raise
+        raise EmailDraftAlreadyHandledError("This draft has already been handled") from None
+
+    mail = OutgoingMail(
+        to=tuple(decision.to),
+        cc=tuple(decision.cc),
+        subject=decision.subject,
+        body=decision.body,
+        in_reply_to=draft.in_reply_to,
+    )
+    try:
+        if decision.action is EmailDraftAction.SEND:
+            await outbox.send(mailbox, mail)
+        else:
+            await outbox.save_draft(mailbox, mail)
+    except MailOutboxError as error:
+        logger.warning(
+            "Email draft %s in session %s, %s: %s",
+            tool_use_id,
+            session_id,
+            decision.action,
+            error,
+        )
+        # A send that may be out keeps its claim. A save that may be out
+        # does not: a second copy in the drafts folder is the user's to
+        # delete, while a draft that cannot be retried is lost to them.
+        if isinstance(error, MailSendUnconfirmed) and decision.action is EmailDraftAction.SEND:
+            raise EmailSendUnconfirmedError(str(error)) from error
+        await db.delete(outcome)
+        await db.commit()
+        if isinstance(error, MailAccessLost):
+            raise MailAccessLostError(str(error)) from error
+        raise MailProviderUnavailableError(str(error)) from error
+
+    outcome.status = EmailDraftOutcomeStatus.DONE
+    outcome.completed_at = datetime.now(UTC)
+    await db.commit()
+    return outcome
+
+
+async def report_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[str]:
+    """What the agent is told of its drafts since it was last told: one
+    reminder for each the user sent or saved, and one for each send whose
+    outcome never arrived. Marks them told. Does not commit — in the
+    enqueue's transaction, so a turn that is not enqueued tells nothing.
+
+    The reminders carry no text the user wrote: they reach the model as the
+    system's word, and a body can be anything pasted from anyone's email.
+    Recipients are the only values from the request, and those passed the
+    bare-address pattern."""
+    unconfirmed_before = datetime.now(UTC) - _UNCONFIRMED_AFTER
+    outcomes = list(
+        (
+            await db.execute(
+                select(EmailDraftOutcome)
+                .where(
+                    EmailDraftOutcome.session_id == session_id,
+                    EmailDraftOutcome.reported_at.is_(None),
+                    or_(
+                        EmailDraftOutcome.status == EmailDraftOutcomeStatus.DONE,
+                        and_(
+                            EmailDraftOutcome.status == EmailDraftOutcomeStatus.PENDING,
+                            EmailDraftOutcome.created_at < unconfirmed_before,
+                        ),
+                    ),
+                )
+                .order_by(EmailDraftOutcome.id)
+            )
+        ).scalars()
+    )
+    now = datetime.now(UTC)
+    for outcome in outcomes:
+        outcome.reported_at = now
+    return [_report(outcome) for outcome in outcomes]
+
+
+def _report(outcome: EmailDraftOutcome) -> str:
+    name = _PROVIDER_NAMES[outcome.provider]
+    call = f"the email you drafted in call {outcome.tool_use_id}"
+    if outcome.status is EmailDraftOutcomeStatus.PENDING:
+        return (
+            f"The user tried to send {call} from {name}; whether it went out is "
+            "unknown — they were asked to check their Sent folder. Do not offer to "
+            "send it again."
+        )
+    done = (
+        f"sent {call} from {name}"
+        if outcome.action is EmailDraftAction.SEND
+        else f"saved {call} to their {name} drafts, unsent"
+    )
+    how = (
+        "after editing it (the final text is not repeated here)"
+        if outcome.edited
+        else "as you wrote it"
+    )
+    lines = [
+        f"The user {done}, {how}.",
+        f"To: {', '.join(outcome.to) or 'the original sender'}",
+    ]
+    if outcome.cc:
+        lines.append(f"Cc: {', '.join(outcome.cc)}")
+    return "\n".join(lines)
+
+
+async def _draft_in_session(
+    db: AsyncSession, session_id: uuid.UUID, tool_use_id: str
+) -> EmailDraft:
+    rows = await db.execute(
+        select(Message.blocks).where(
+            Message.session_id == session_id,
+            Message.role == MessageRole.ASSISTANT,
+            Message.blocks.contains([{"type": "tool_use", "tool_use_id": tool_use_id}]),
+        )
+    )
+    for blocks in rows.scalars():
+        draft = email_draft(blocks, tool_use_id)
+        if draft is not None:
+            return draft
+    raise EmailDraftNotFoundError(f"No email draft {tool_use_id} in this session")
+
+
+async def _session_mailbox(
+    db: AsyncSession, user_id: int, session_id: uuid.UUID, provider: MailProvider
+) -> Mailbox:
+    """The user's mailbox on ``provider``, if this session has it switched
+    on — the same rule as what a turn may read."""
+    account = await db.scalar(
+        select(MailAccount)
+        .join(SessionMailAccount, SessionMailAccount.mail_account_id == MailAccount.id)
+        .where(
+            SessionMailAccount.session_id == session_id,
+            MailAccount.user_id == user_id,
+            MailAccount.provider == provider,
+        )
+    )
+    if account is None:
+        raise EmailDraftMailboxOffError(f"No {provider} mailbox is on in this session")
+    return Mailbox(
+        provider=account.provider,
+        grant_id=account.external_account_id,
+        owner_id=account.external_user_id,
+    )
+
+
+def _check_sendable(draft: EmailDraft, decision: EmailDraftDecision) -> None:
+    """Whether the message is one its provider sends as written, so what
+    the user approved is what goes out (see
+    :class:`~app.integrations.mail.protocol.OutgoingMail`). The draft, not
+    the request, says whether it is a reply."""
+    if draft.in_reply_to is None:
+        # To, specifically: Outlook will not send a message that has only Cc.
+        if not decision.to:
+            raise EmailDraftInvalidError("A new message needs a recipient")
+        return
+    if decision.subject:
+        raise EmailDraftInvalidError("A reply keeps its conversation's subject")
+    if draft.provider is MailProvider.OUTLOOK and decision.to:
+        raise EmailDraftInvalidError("An Outlook reply goes to the original sender")
+
+
+def _edited(draft: EmailDraft, decision: EmailDraftDecision) -> bool:
+    """Whether the user changed the draft. Recipients compare as a set,
+    without regard to case — mail services ignore both, and so does the
+    card's own check, so the agent is never told of an edit the card did
+    not show."""
+    return (
+        _recipients(decision.to) != _recipients(draft.to)
+        or _recipients(decision.cc) != _recipients(draft.cc)
+        or decision.subject != draft.subject
+        or decision.body != draft.body
+    )
+
+
+def _recipients(addresses: Sequence[str]) -> tuple[str, ...]:
+    return tuple(sorted(address.casefold() for address in addresses))
+
+
+def _addresses(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(address.strip() for address in value if isinstance(address, str))

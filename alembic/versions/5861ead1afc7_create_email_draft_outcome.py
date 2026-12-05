@@ -1,4 +1,4 @@
-"""create mail_draft
+"""create email_draft_outcome
 
 What users did with the emails their agent drafted: sent, or saved to the
 mailbox's drafts — one row per draft, so none goes out twice. A new table
@@ -26,7 +26,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.create_table(
-        "mail_draft",
+        "email_draft_outcome",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
         sa.Column("session_id", sa.Uuid(), nullable=False),
         sa.Column("tool_use_id", sa.String(length=255), nullable=False),
@@ -35,8 +35,10 @@ def upgrade() -> None:
             postgresql.ENUM("GMAIL", "OUTLOOK", name="mail_provider", create_type=False),
             nullable=False,
         ),
-        sa.Column("action", sa.Enum("SEND", "SAVE", name="mail_draft_action"), nullable=False),
-        sa.Column("status", sa.Enum("PENDING", "DONE", name="mail_draft_status"), nullable=False),
+        sa.Column("action", sa.Enum("SEND", "SAVE", name="email_draft_action"), nullable=False),
+        sa.Column(
+            "status", sa.Enum("PENDING", "DONE", name="email_draft_outcome_status"), nullable=False
+        ),
         sa.Column("to", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("cc", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("subject", sa.Text(), nullable=False),
@@ -53,12 +55,12 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["session_id"], ["session.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
-            "session_id", "tool_use_id", name="uq_mail_draft_session_id_tool_use_id"
+            "session_id", "tool_use_id", name="uq_email_draft_outcome_session_id_tool_use_id"
         ),
     )
 
 
 def downgrade() -> None:
-    op.drop_table("mail_draft")
-    sa.Enum(name="mail_draft_status").drop(op.get_bind())
-    sa.Enum(name="mail_draft_action").drop(op.get_bind())
+    op.drop_table("email_draft_outcome")
+    sa.Enum(name="email_draft_outcome_status").drop(op.get_bind())
+    sa.Enum(name="email_draft_action").drop(op.get_bind())

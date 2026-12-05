@@ -7,8 +7,8 @@ and sending what the agent drafts once the user approves it.
 - :mod:`.accounts` — the rules: one mailbox per provider per user, a grant
   read back and checked before it is recorded, a replaced or disconnected
   grant revoked; none left behind that no row names.
-- :mod:`.drafts` — the user's click on a draft: sent or saved once, and the
-  agent told what became of it.
+- :mod:`.email_drafts` — the user's click on a draft the agent wrote: sent
+  or saved once, and the agent told what became of it.
 
 Turning a session's mailbox switches into what a turn may read is
 :mod:`app.services.session.mail_accounts` and the enqueue's; reading the

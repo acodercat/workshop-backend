@@ -1,13 +1,24 @@
 """What :class:`ComposioMailOutbox` asks Composio for, per provider and kind of
-message, and how it reads a refusal. The client is faked; the slugs and
+message, and how it reads a failure — above all, whether the mail may have
+gone out. The client is faked; the slugs and
 arguments are the pinned toolkit versions' (``TOOLKIT_VERSIONS``)."""
 
 from typing import Any
 
+import composio_client
+import httpx
 import pytest
 
 from app.integrations.mail.composio_outbox import ComposioMailOutbox
-from app.integrations.mail.protocol import Mailbox, MailDeliveryError, MailProvider, OutgoingMail
+from app.integrations.mail.protocol import (
+    MailAccessLost,
+    Mailbox,
+    MailOutboxError,
+    MailOutboxUnavailable,
+    MailProvider,
+    MailSendUnconfirmed,
+    OutgoingMail,
+)
 
 GMAIL = Mailbox(provider=MailProvider.GMAIL, grant_id="ca_1", owner_id="u:7")
 OUTLOOK = Mailbox(provider=MailProvider.OUTLOOK, grant_id="ca_2", owner_id="u:7")
@@ -38,7 +49,7 @@ def _mail(**overrides: Any) -> OutgoingMail:
         "cc": ("cy@example.com",),
         "subject": "Lunch",
         "body": "Friday?",
-        "reply_to": None,
+        "in_reply_to": None,
     } | overrides
     return OutgoingMail(**fields)
 
@@ -66,7 +77,7 @@ async def test_gmail_sends_a_new_message_on_the_users_grant():
 async def test_a_gmail_reply_goes_to_the_thread_it_looked_up():
     outbox, tools = _outbox({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ORIGINAL})
 
-    await outbox.send(GMAIL, _mail(to=(), reply_to="m1"))
+    await outbox.send(GMAIL, _mail(to=(), subject="", in_reply_to="m1"))
 
     (fetch, fetch_args, _), (slug, arguments, _) = tools.calls
     assert (fetch, fetch_args["message_id"]) == ("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "m1")
@@ -79,7 +90,7 @@ async def test_a_gmail_reply_goes_to_the_thread_it_looked_up():
 async def test_a_gmail_reply_draft_keeps_the_threads_subject():
     outbox, tools = _outbox({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ORIGINAL})
 
-    await outbox.save_draft(GMAIL, _mail(reply_to="m1"))
+    await outbox.save_draft(GMAIL, _mail(subject="", in_reply_to="m1"))
 
     slug, arguments, _ = tools.calls[1]
     assert slug == "GMAIL_CREATE_EMAIL_DRAFT"
@@ -91,9 +102,9 @@ async def test_outlook_new_and_reply():
     outbox, tools = _outbox()
 
     await outbox.send(OUTLOOK, _mail())
-    await outbox.send(OUTLOOK, _mail(reply_to="AAMk="))
+    await outbox.send(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
     await outbox.save_draft(OUTLOOK, _mail())
-    await outbox.save_draft(OUTLOOK, _mail(reply_to="AAMk="))
+    await outbox.save_draft(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
 
     assert [slug for slug, _, _ in tools.calls] == [
         "OUTLOOK_SEND_EMAIL",
@@ -111,19 +122,59 @@ async def test_outlook_new_and_reply():
     assert tools.calls[2][1]["to_recipients"] == ["ann@example.com", "bo@example.com"]
 
 
+_REQUEST = httpx.Request("POST", "https://backend.composio.dev/api/v3/tools/execute")
+
+
+def _status_error(status: int, slug: str | None = None) -> composio_client.APIStatusError:
+    body = {"error": {"slug": slug}} if slug else None
+    response = httpx.Response(status, request=_REQUEST)
+    return composio_client.APIStatusError("refused", response=response, body=body)
+
+
 @pytest.mark.parametrize(
-    ("answer", "access_lost"),
+    ("answer", "failure"),
     [
-        ({"successful": False, "data": {"status_code": 401}, "error": "x"}, True),
-        ({"successful": False, "data": {"status_code": 403}, "error": "x"}, True),
-        ({"successful": False, "data": {}, "error": "invalid_grant"}, True),
-        ({"successful": False, "data": {"status_code": 500}, "error": "x"}, False),
+        # The provider answered: whether reconnecting mends it.
+        ({"successful": False, "data": {"status_code": 401}, "error": "x"}, MailAccessLost),
+        (
+            {"successful": False, "data": {"status_code": 403}, "error": "insufficient scopes"},
+            MailAccessLost,
+        ),
+        (
+            {"successful": False, "data": {"status_code": 403}, "error": "rateLimitExceeded"},
+            MailOutboxUnavailable,
+        ),
+        ({"successful": False, "data": {}, "error": "invalid_grant"}, MailAccessLost),
+        ({"successful": False, "data": {"status_code": 400}, "error": "x"}, MailOutboxUnavailable),
+        # The provider failed with it, or its answer never came: maybe sent.
+        ({"successful": False, "data": {"status_code": 500}, "error": "x"}, MailSendUnconfirmed),
+        ({"successful": False, "data": {}, "error": "x"}, MailSendUnconfirmed),
+        # Composio did not answer with a result.
+        (composio_client.APITimeoutError(_REQUEST), MailSendUnconfirmed),
+        (composio_client.APIConnectionError(request=_REQUEST), MailSendUnconfirmed),
+        (_status_error(502), MailSendUnconfirmed),
+        (_status_error(400), MailOutboxUnavailable),
+        (_status_error(400, "ActionExecute_ConnectedAccountExpired"), MailAccessLost),
     ],
 )
-async def test_a_refusal_says_whether_access_is_lost(answer, access_lost):
+async def test_a_failure_says_whether_the_mail_may_be_out(
+    answer: Any, failure: type[MailOutboxError]
+) -> None:
     outbox, _ = _outbox({"GMAIL_SEND_EMAIL": answer})
 
-    with pytest.raises(MailDeliveryError) as raised:
+    with pytest.raises(MailOutboxError) as raised:
         await outbox.send(GMAIL, _mail())
 
-    assert raised.value.access_lost is access_lost
+    assert type(raised.value) is failure
+
+
+async def test_a_reply_whose_lookup_timed_out_was_not_sent():
+    # Only the thread lookup was asked; nothing went out.
+    outbox, tools = _outbox(
+        {"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": composio_client.APITimeoutError(_REQUEST)}
+    )
+
+    with pytest.raises(MailOutboxUnavailable):
+        await outbox.send(GMAIL, _mail(subject="", in_reply_to="m1"))
+
+    assert [slug for slug, _, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]

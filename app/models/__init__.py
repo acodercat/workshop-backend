@@ -14,6 +14,11 @@ for module_info in pkgutil.iter_modules(__path__):
 
 from app.models.check_in import CheckIn  # re-exports for convenience
 from app.models.connector_category import ConnectorCategory
+from app.models.email_draft_outcome import (
+    EmailDraftAction,
+    EmailDraftOutcome,
+    EmailDraftOutcomeStatus,
+)
 from app.models.identity_session import IdentitySession
 from app.models.im_account import ImAccount, ImAccountStatus
 from app.models.im_conversation import ImConversation
@@ -22,7 +27,6 @@ from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.models.mail_account import MailAccount
-from app.models.mail_draft import MailDraft, MailDraftAction, MailDraftStatus
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.models.message import Message
@@ -58,6 +62,9 @@ __all__ = [
     "Base",
     "CheckIn",
     "ConnectorCategory",
+    "EmailDraftAction",
+    "EmailDraftOutcome",
+    "EmailDraftOutcomeStatus",
     "FeedbackStatus",
     "IdentitySession",
     "ImAccount",
@@ -70,9 +77,6 @@ __all__ = [
     "LibraryFile",
     "LibraryFileOrigin",
     "MailAccount",
-    "MailDraft",
-    "MailDraftAction",
-    "MailDraftStatus",
     "MCPServer",
     "MCPServerAuthType",
     "MCPServerCatalogEntry",

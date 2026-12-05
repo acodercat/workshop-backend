@@ -758,27 +758,46 @@ class MailAccessLostError(AppError):
     error_type = "mail_access_lost"
 
 
-class MailDraftNotFoundError(AppError):
+class EmailDraftNotFoundError(AppError):
     """No email the agent drafted in this session by that call: none was
     made, or the agent's call was refused."""
 
     status_code = status.HTTP_404_NOT_FOUND
-    error_type = "mail_draft_not_found"
+    error_type = "email_draft_not_found"
 
 
-class MailDraftAlreadyHandledError(AppError):
+class EmailDraftAlreadyHandledError(AppError):
     """The draft has already been sent or saved — by a double click, another
     tab, or a request whose outcome never arrived. It is never sent twice."""
 
     status_code = status.HTTP_409_CONFLICT
-    error_type = "mail_draft_already_handled"
+    error_type = "email_draft_already_handled"
 
 
-class MailDraftInvalidError(AppError):
-    """The message cannot go out as given: a new one names no recipient."""
+class EmailDraftInvalidError(AppError):
+    """The message cannot go out as given: a new one names no recipient, or
+    a reply sets what its provider decides — the subject, and on Outlook the
+    recipient."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
-    error_type = "mail_draft_invalid"
+    error_type = "email_draft_invalid"
+
+
+class EmailDraftMailboxOffError(AppError):
+    """The mailbox the draft is for is not switched on in this session —
+    turned off since the agent drafted it, or disconnected. The same rule as
+    what a turn may read: switching it back on is the fix."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "email_draft_mailbox_off"
+
+
+class EmailSendUnconfirmedError(AppError):
+    """The provider was asked to send and no answer came back: the email may
+    have gone out. It is not sent again; the user checks their Sent folder."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_type = "email_send_unconfirmed"
 
 
 # ── Skills ──────────────────────────────────────────────────────────────────
