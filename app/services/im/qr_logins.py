@@ -73,6 +73,9 @@ class _Attempt:
     handle: str
     # Set once the attempt connected an account.
     account_id: int | None
+    # Whether the platform has said the code was scanned: what a poll that
+    # cannot ask right now answers.
+    scanned: bool = False
 
 
 def _key(login_id: str) -> str:
@@ -151,8 +154,12 @@ async def poll_qr_login(
             return await _poll(db, redis, login_id, attempt)
     except LockHeld:
         # Another poll is asking right now, and will have the answer; this
-        # one knows nothing new.
-        return QrPending(scanned=False)
+        # one says what is known so far, so the page does not go back from
+        # "scanned" to "pending".
+        attempt = await _read(redis, login_id)
+        if attempt is None or attempt.user_id != user_id:
+            raise ImQrLoginExpiredError("This QR login has ended.") from None
+        return QrPending(scanned=attempt.scanned)
 
 
 async def _connected_again(
@@ -177,6 +184,8 @@ async def _poll(
     except (ChannelUnavailable, PlatformNotOffered, TimeoutError):
         raise ImPlatformUnavailableError("The chat platform could not be reached.") from None
     if isinstance(outcome, QrPending):
+        if outcome.scanned and not attempt.scanned:
+            await _store(redis, login_id, replace(attempt, scanned=True))
         return outcome
     if isinstance(outcome, QrExpired):
         await redis.delete(_key(login_id))
@@ -196,18 +205,18 @@ async def _poll(
 
 
 async def undo_connected(redis: aioredis.Redis, login_id: str) -> None:
-    """The account a poll connected was not saved (its commit failed): end
-    the attempt, and have the platform let go of the scan, rather than
-    answer "scanned" until the attempt expires. Never raises: the caller is
-    already handling the failure."""
+    """The commit of the account a poll connected failed: end the attempt,
+    rather than answer "scanned" until it expires. Never raises: the caller
+    is already handling the failure.
+
+    The platform is not told to let go of the scan. A commit that failed on
+    the way back may have been made, and then what the scan made is the
+    saved account's credential; one that was not made is left for the
+    platform's sweep (:mod:`app.services.im.sweep`)."""
     try:
-        attempt = await _read(redis, login_id)
         await redis.delete(_key(login_id))
     except Exception:  # noqa: BLE001 - the commit's failure is what the caller reports
         logger.warning("im qr login: an unsaved connection was not undone", exc_info=True)
-        return
-    if attempt is not None:
-        await _abandon(attempt)
 
 
 async def live_handles(redis: aioredis.Redis, platform: Platform) -> set[str]:
@@ -229,6 +238,7 @@ async def _store(redis: aioredis.Redis, login_id: str, attempt: _Attempt) -> Non
         "platform": attempt.platform.value,
         "handle": attempt.handle,
         "account_id": attempt.account_id,
+        "scanned": attempt.scanned,
     }
     await redis.set(_key(login_id), json.dumps(stored), ex=_ATTEMPT_TTL_SECONDS)
 
@@ -243,4 +253,5 @@ async def _read(redis: aioredis.Redis, login_id: str) -> _Attempt | None:
         platform=Platform(stored["platform"]),
         handle=str(stored["handle"]),
         account_id=stored.get("account_id"),
+        scanned=bool(stored.get("scanned", False)),
     )

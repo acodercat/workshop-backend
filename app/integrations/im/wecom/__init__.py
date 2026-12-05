@@ -11,14 +11,15 @@ arrive on it, and replies leave on it.
 Protocol reference: https://developer.work.weixin.qq.com/document/path/101463
 """
 
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import Credential, Platform, PlatformSpec, nothing_to_release
 from app.integrations.im.wecom.channel import WecomChannel
 from app.integrations.im.wecom.connect import WecomConnect
 
 
-def _open_channel(credential: Credential, _cursor: str | None) -> WecomChannel:
+def _open_channel(credential: Credential, _cursor: str | None, sent: SentPieces) -> WecomChannel:
     # WeCom pushes; there is no feed position to resume from.
-    return WecomChannel(credential)
+    return WecomChannel(credential, sent)
 
 
 SPEC = PlatformSpec(

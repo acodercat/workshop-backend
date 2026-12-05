@@ -64,6 +64,7 @@ class WecomChannel:
     def __init__(
         self,
         credential: Credential,
+        sent: SentPieces | None = None,
         *,
         url: str = WECOM_URL,
         ping_seconds: float = _PING_SECONDS,
@@ -74,7 +75,7 @@ class WecomChannel:
         self._ping_seconds = ping_seconds
         self._answer_seconds = answer_seconds
         self._socket: ClientConnection | None = None
-        self._sent = SentPieces()
+        self._sent = sent if sent is not None else SentPieces()
         # Whether WeCom took the subscription: until it has, a frame sent on
         # the socket goes out as no bot.
         self._subscribed = False

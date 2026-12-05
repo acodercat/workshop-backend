@@ -183,6 +183,47 @@ class TestHold:
         assert holding.writes[:2] == [("record_channel_fault", 5, ImChannelFault.UNAVAILABLE)] * 2
         assert holding.waits[:2] == [2, 4]
 
+    async def test_a_fault_is_written_before_the_lease_is_let_go(
+        self, holding, monkeypatch
+    ) -> None:
+        # Once released, another host may take the account and run it fine:
+        # a fault written after that would be written over its state.
+        held = [False]
+        written_while_held = []
+
+        class _Lease:
+            async def __aenter__(self) -> None:
+                held[0] = True
+
+            async def __aexit__(self, *_exc) -> bool:
+                held[0] = False
+                return False
+
+        async def write(operation, _account_id, _sealed, fault) -> None:
+            written_while_held.append((fault, held[0]))
+
+        monkeypatch.setattr(im_gateway, "_lease", lambda _redis, _account_id: _Lease())
+        monkeypatch.setattr(im_gateway, "_write", write)
+
+        await _hold([ChannelUnavailable("down"), ChannelSuperseded("kicked")])
+
+        assert written_while_held == [
+            (ImChannelFault.UNAVAILABLE, True),
+            (ImChannelFault.SUPERSEDED, True),
+        ]
+
+    async def test_every_connection_of_an_account_shares_what_was_sent(self, holding) -> None:
+        # A long answer resent after a reconnect must skip the pieces the
+        # last connection delivered.
+        gateway = im_gateway._Gateway(redis=None)
+        gateway._run_channel = AsyncMock(side_effect=[ChannelUnavailable("down"), _Stop()])
+
+        with contextlib.suppress(_Stop):
+            await gateway._hold(5, "sealed")
+
+        first, second = (call.args[2] for call in gateway._run_channel.await_args_list)
+        assert first is second
+
     async def test_a_superseded_account_waits_before_taking_it_back(self, holding) -> None:
         # Reconnecting at once would trade the account with the other
         # connection forever.
@@ -236,7 +277,7 @@ class TestHold:
 
         channel_cancelled = asyncio.Event()
 
-        async def run_channel(_account_id, _sealed) -> None:
+        async def run_channel(_account_id, _sealed, _sent) -> None:
             try:
                 await asyncio.Event().wait()
             finally:

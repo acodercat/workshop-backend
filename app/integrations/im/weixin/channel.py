@@ -40,6 +40,7 @@ class WeixinChannel:
         self,
         credential: Credential,
         cursor: str | None,
+        sent: SentPieces | None = None,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -47,7 +48,7 @@ class WeixinChannel:
         self._cursor = cursor or ""
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
-        self._sent = SentPieces()
+        self._sent = sent if sent is not None else SentPieces()
 
     async def run(self, sink: InboundSink) -> None:
         hold_seconds = api.LONG_POLL_SECONDS

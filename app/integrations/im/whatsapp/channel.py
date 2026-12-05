@@ -47,11 +47,13 @@ _DOWN = (SessionStatus.STOPPED, SessionStatus.FAILED)
 class WhatsappChannel:
     """:class:`~app.integrations.im.protocol.ChatChannel` for one account."""
 
-    def __init__(self, bridge: Bridge, credential: Credential) -> None:
+    def __init__(
+        self, bridge: Bridge, credential: Credential, sent: SentPieces | None = None
+    ) -> None:
         self._bridge = bridge
         self._session = credential[SESSION]
         self._account: Account | None = None
-        self._sent = SentPieces()
+        self._sent = sent if sent is not None else SentPieces()
 
     async def run(self, sink: InboundSink) -> None:
         try:

@@ -25,6 +25,7 @@ changes without notice. What the bridge accepts stays inside this package.
 
 from collections.abc import Collection
 
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import ChannelUnavailable, Credential, Platform, PlatformSpec
 from app.integrations.im.whatsapp.bridge import Bridge, BridgeError
 from app.integrations.im.whatsapp.channel import WhatsappChannel
@@ -35,9 +36,11 @@ from app.integrations.im.whatsapp.sweep import SessionSweeper
 def spec(bridge: Bridge) -> PlatformSpec:
     """WhatsApp through ``bridge``."""
 
-    def open_channel(credential: Credential, _cursor: str | None) -> WhatsappChannel:
+    def open_channel(
+        credential: Credential, _cursor: str | None, sent: SentPieces
+    ) -> WhatsappChannel:
         # The bridge pushes; there is no feed position to resume from.
-        return WhatsappChannel(bridge, credential)
+        return WhatsappChannel(bridge, credential, sent)
 
     async def release(credential: Credential) -> None:
         # Otherwise the device stays linked on the user's phone, and the

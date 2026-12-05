@@ -12,7 +12,7 @@ protocol's errors.
 
 from enum import StrEnum
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 
 import httpx
 
@@ -136,8 +136,13 @@ class Bridge:
 
     def redact(self, text: str) -> str:
         """``text`` with the API key taken out — for an error from the
-        WebSocket, whose address carries it (:meth:`events_url`)."""
-        return text.replace(self._api_key, "***") if self._api_key else text
+        WebSocket, whose address carries it (:meth:`events_url`) as typed
+        or, as the query encodes it, escaped."""
+        if not self._api_key:
+            return text
+        for form in {self._api_key, quote_plus(self._api_key)}:
+            text = text.replace(form, "***")
+        return text
 
     async def _call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
         """A call whose answer is a JSON object, or nothing."""

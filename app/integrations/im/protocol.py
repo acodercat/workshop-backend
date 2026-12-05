@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from app.integrations.im.pieces import SentPieces
+
 # An account's secrets, as the adapter that connected it wants them back.
 # The application encrypts and stores it and never reads a field.
 Credential = Mapping[str, str]
@@ -106,8 +108,8 @@ class ChatChannel(Protocol):
         otherwise :class:`ChannelUnavailable`.
 
         A message too long for the platform goes as several. Sent again
-        under the same idempotency key after a failure, the pieces this
-        channel already delivered are not sent again
+        under the same idempotency key after a failure, the pieces already
+        delivered for the account are not sent again
         (:class:`~app.integrations.im.pieces.SentPieces`)."""
         ...
 
@@ -208,9 +210,11 @@ class PlatformSpec:
 
     platform: Platform
     connect: QrConnect
-    # Open a channel for an account: its credential, and the cursor its
-    # last channel reported (``None`` when it never has).
-    open_channel: Callable[[Credential, str | None], ChatChannel]
+    # Open a channel for an account: its credential, the cursor its last
+    # channel reported (``None`` when it never has), and the account's
+    # record of answers delivered in part — the same one for each of its
+    # channels, so a reconnect does not send those pieces again.
+    open_channel: Callable[[Credential, str | None, SentPieces], ChatChannel]
     # Give up what the platform holds for an account the user disconnected
     # or connected anew — a session kept on their behalf, a linked device.
     # Raises :class:`ChannelUnavailable` when the platform cannot be told.

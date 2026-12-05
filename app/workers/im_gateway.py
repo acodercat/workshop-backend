@@ -39,6 +39,7 @@ only the one that serves users may run it.
 
 import asyncio
 import contextlib
+import enum
 import logging
 import time
 import uuid
@@ -52,6 +53,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelError,
@@ -169,19 +171,18 @@ class _Gateway:
         """Keep the account's channel open until its credential stops
         working. Never raises: one account's trouble is its own.
 
-        Faults are written only while holding the lease. A host that never
-        had it, or lost it, has nothing to say about the account: another
-        host may be running it fine, and the write — conditioned on the
-        credential, which is the same on every host — would overwrite what
-        that host wrote."""
+        Faults are written only while holding the lease — see
+        :meth:`_run_once`. A host that never had it, or lost it, has nothing
+        to say about the account: another host may be running it fine, and
+        the write — conditioned on the credential, which is the same on
+        every host — would overwrite what that host wrote."""
+        sent = SentPieces()
         delay = _RECONNECT_FLOOR_SECONDS
         while True:
             opened_at = time.monotonic()
             try:
                 async with _lease(self._redis, account_id) as lease:
-                    await _until_either_ends(
-                        self._run_channel(account_id, sealed_credential), _keep_lease(lease)
-                    )
+                    after = await self._run_once(account_id, sealed_credential, sent, lease)
             except asyncio.CancelledError:
                 raise
             except _LeaseHeld:
@@ -189,49 +190,65 @@ class _Gateway:
                 continue
             except _LeaseLost:
                 logger.warning("im gateway: lease on account %s lost", account_id)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, _RECONNECT_CEILING_SECONDS)
-                continue
-            except (ChannelAuthExpired, CredentialUnreadable) as failure:
-                fault = (
-                    ImChannelFault.AUTH_EXPIRED
-                    if isinstance(failure, ChannelAuthExpired)
-                    else ImChannelFault.CREDENTIAL_UNREADABLE
-                )
-                logger.warning("im gateway: account %s needs reconnecting — %s", account_id, fault)
-                await _write(accounts.require_reauthorization, account_id, sealed_credential, fault)
+                after = _After.RETRY
+            if after is _After.STOP:
                 return
-            except ChannelSuperseded:
-                logger.warning("im gateway: account %s superseded", account_id)
-                await _write(
-                    accounts.record_channel_fault,
-                    account_id,
-                    sealed_credential,
-                    ImChannelFault.SUPERSEDED,
-                )
+            if after is _After.WAIT_SUPERSEDED:
                 await asyncio.sleep(_SUPERSEDED_WAIT_SECONDS)
                 continue
-            except ChannelError as failure:
-                logger.info("im gateway: account %s channel down — %s", account_id, failure)
-            except Exception:
-                logger.exception("im gateway: account %s channel failed", account_id)
-            else:
-                # A channel never ends on its own, so the account is gone.
-                return
-            await _write(
-                accounts.record_channel_fault,
-                account_id,
-                sealed_credential,
-                ImChannelFault.UNAVAILABLE,
-            )
             if time.monotonic() - opened_at >= _STABLE_SECONDS:
                 delay = _RECONNECT_FLOOR_SECONDS
             await asyncio.sleep(delay)
             delay = min(delay * 2, _RECONNECT_CEILING_SECONDS)
 
-    async def _run_channel(self, account_id: int, sealed_credential: str) -> None:
+    async def _run_once(
+        self, account_id: int, sealed_credential: str, sent: SentPieces, lease: Lock
+    ) -> "_After":
+        """Run the channel once, under the lease, and record how it ended
+        while the lease is still this host's. Raises :class:`_LeaseLost`."""
+        try:
+            await _until_either_ends(
+                self._run_channel(account_id, sealed_credential, sent), _keep_lease(lease)
+            )
+        except (asyncio.CancelledError, _LeaseLost):
+            raise
+        except (ChannelAuthExpired, CredentialUnreadable) as failure:
+            fault = (
+                ImChannelFault.AUTH_EXPIRED
+                if isinstance(failure, ChannelAuthExpired)
+                else ImChannelFault.CREDENTIAL_UNREADABLE
+            )
+            logger.warning("im gateway: account %s needs reconnecting — %s", account_id, fault)
+            await _write(accounts.require_reauthorization, account_id, sealed_credential, fault)
+            return _After.STOP
+        except ChannelSuperseded:
+            logger.warning("im gateway: account %s superseded", account_id)
+            await _write(
+                accounts.record_channel_fault,
+                account_id,
+                sealed_credential,
+                ImChannelFault.SUPERSEDED,
+            )
+            return _After.WAIT_SUPERSEDED
+        except ChannelError as failure:
+            logger.info("im gateway: account %s channel down — %s", account_id, failure)
+        except Exception:
+            logger.exception("im gateway: account %s channel failed", account_id)
+        else:
+            # A channel never ends on its own, so the account is gone.
+            return _After.STOP
+        await _write(
+            accounts.record_channel_fault,
+            account_id,
+            sealed_credential,
+            ImChannelFault.UNAVAILABLE,
+        )
+        return _After.RETRY
+
+    async def _run_channel(self, account_id: int, sealed_credential: str, sent: SentPieces) -> None:
         """Open the account's channel and run it until it ends, with the
-        channel available to the outbox meanwhile."""
+        channel available to the outbox meanwhile. ``sent`` is the account's
+        record of answers delivered in part, kept across its connections."""
         async with AsyncSessionLocal() as db:
             account = await db.get(ImAccount, account_id)
             if account is None:
@@ -239,7 +256,7 @@ class _Gateway:
             platform, cursor = account.platform, account.receive_cursor
             await accounts.record_channel_fault(db, account_id, sealed_credential, None)
             await db.commit()
-        channel = spec_for(platform).open_channel(unseal(sealed_credential), cursor)
+        channel = spec_for(platform).open_channel(unseal(sealed_credential), cursor, sent)
 
         async def say(to: Recipient, text: str) -> None:
             await channel.send(to, OutboundMessage(idempotency_key=uuid.uuid4().hex, markdown=text))
@@ -311,7 +328,7 @@ async def _sweep_forever(redis: aioredis.Redis) -> None:
             async with AsyncSessionLocal() as db:
                 await sweep_inbound(db)
                 await db.commit()
-                await sweep_platforms(db, redis)
+            await sweep_platforms(redis)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -324,6 +341,14 @@ async def _wait(event: asyncio.Event, seconds: float) -> None:
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(seconds):
             await event.wait()
+
+
+class _After(enum.Enum):
+    """What :meth:`_Gateway._hold` does once a channel has ended."""
+
+    STOP = enum.auto()  # the account is gone, or needs the user
+    RETRY = enum.auto()  # reconnect, backing off
+    WAIT_SUPERSEDED = enum.auto()  # another connection took the account
 
 
 class _LeaseHeld(Exception):

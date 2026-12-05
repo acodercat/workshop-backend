@@ -15,6 +15,7 @@ import redis.asyncio as aioredis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import AsyncSessionLocal
 from app.integrations.im.protocol import ChannelError, Credential, PlatformSpec
 from app.models.im_account import ImAccount
 from app.services.im.credentials import CredentialUnreadable, unseal
@@ -24,21 +25,24 @@ from app.services.im.qr_logins import live_handles
 logger = logging.getLogger(__name__)
 
 
-async def sweep_platforms(db: AsyncSession, redis: aioredis.Redis) -> None:
+async def sweep_platforms(redis: aioredis.Redis) -> None:
     """One sweep of every offered platform that keeps things. Never raises
     for one platform's trouble: the next sweep tries again."""
     for spec in offered_specs():
         if spec.sweep is None:
             continue
         try:
-            await _sweep(db, redis, spec)
+            await _sweep(redis, spec)
         except ChannelError:
             logger.warning("im sweep: %s not swept", spec.platform, exc_info=True)
 
 
-async def _sweep(db: AsyncSession, redis: aioredis.Redis, spec: PlatformSpec) -> None:
+async def _sweep(redis: aioredis.Redis, spec: PlatformSpec) -> None:
     assert spec.sweep is not None
-    credentials = await _credentials(db, spec)
+    # Read, and let the connection go, before the platform is called: a
+    # sweep of many sessions is many calls.
+    async with AsyncSessionLocal() as db:
+        credentials = await _credentials(db, spec)
     if credentials is None:
         return
     await spec.sweep(credentials, await live_handles(redis, spec.platform))

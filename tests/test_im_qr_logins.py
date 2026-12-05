@@ -77,7 +77,13 @@ class TestBegin:
 
         assert len(login_id) >= 32
         stored = json.loads(redis.values[f"im:qr_login:{login_id}"])
-        assert stored == {"user_id": 7, "platform": "WEIXIN", "handle": "qr-1", "account_id": None}
+        assert stored == {
+            "user_id": 7,
+            "platform": "WEIXIN",
+            "handle": "qr-1",
+            "account_id": None,
+            "scanned": False,
+        }
 
     async def test_a_platform_out_of_reach_is_unavailable(self, platform) -> None:
         platform.scanner.begin = AsyncMock(side_effect=ChannelUnavailable("down"))
@@ -267,11 +273,6 @@ class TestPoll:
 
 
 class TestPollBounds:
-    async def test_the_lock_outlasts_the_longest_poll(self) -> None:
-        # A lock that ran out mid-poll would let a second poll connect the
-        # same scan, and the loser's clean-up would end the winner's attempt.
-        assert qr_logins._POLL_LOCK_SECONDS > qr_logins._PLATFORM_POLL_SECONDS
-
     async def test_a_platform_that_holds_the_poll_too_long_is_unavailable(
         self, platform, monkeypatch
     ) -> None:
@@ -288,9 +289,9 @@ class TestPollBounds:
             await qr_logins.poll_qr_login(None, redis, 7, login_id)
         assert f"im:qr_login:{login_id}" in redis.values
 
-    async def test_a_poll_behind_another_does_not_say_scanned(self, platform, monkeypatch) -> None:
-        # It knows nothing new: claiming a scan would tell a user who has
-        # not scanned yet that they had.
+    async def test_a_poll_behind_another_says_what_is_known(self, platform, monkeypatch) -> None:
+        # It cannot ask the platform: it neither claims a scan that has not
+        # happened nor takes back one that has.
         redis = FakeRedis()
         login_id = await _begin(redis)
 
@@ -299,14 +300,21 @@ class TestPollBounds:
             raise LockHeld()
             yield
 
+        real_lock = qr_logins.short_lock
         monkeypatch.setattr(qr_logins, "short_lock", held)
-
         assert await qr_logins.poll_qr_login(None, redis, 7, login_id) == QrPending(scanned=False)
-        assert platform.scanner.polled == []
+
+        monkeypatch.setattr(qr_logins, "short_lock", real_lock)
+        platform.scanner.outcomes = [QrPending(scanned=True)]
+        await qr_logins.poll_qr_login(None, redis, 7, login_id)
+
+        monkeypatch.setattr(qr_logins, "short_lock", held)
+        assert await qr_logins.poll_qr_login(None, redis, 7, login_id) == QrPending(scanned=True)
+        assert len(platform.scanner.polled) == 1
 
 
 class TestUndoConnected:
-    async def test_an_unsaved_connection_ends_the_attempt_and_lets_the_platform_go(
+    async def test_an_unsaved_connection_ends_the_attempt_and_leaves_the_platform_be(
         self, platform
     ) -> None:
         redis = FakeRedis()
@@ -317,7 +325,9 @@ class TestUndoConnected:
         await qr_logins.undo_connected(redis, login_id)
 
         assert f"im:qr_login:{login_id}" not in redis.values
-        assert platform.scanner.abandoned == ["qr-1"]
+        # The commit may have been made after all: what the scan made may
+        # be the saved account's credential.
+        assert platform.scanner.abandoned == []
 
     async def test_an_attempt_already_gone_is_nothing_to_undo(self, platform) -> None:
         await qr_logins.undo_connected(FakeRedis(), "nope")

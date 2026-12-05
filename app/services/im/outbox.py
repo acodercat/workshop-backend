@@ -62,11 +62,17 @@ _GIVE_UP_AFTER_SECONDS = 600
 
 
 class Outbox:
-    """The turns owed to chats, and since when each has failed to go."""
+    """The turns owed to chats: since when each has failed to go, and what
+    it was composed as."""
 
     def __init__(self) -> None:
         # Turn id → when its first failed send was, on the monotonic clock.
         self._failing_since: dict[int, float] = {}
+        # Turn id → the message composed for a turn not sent yet. A retry
+        # sends this one, not a new composition: file links are signed
+        # afresh each time and can change length, which moves where a long
+        # answer is cut — and the pieces a channel skips are counted.
+        self._composed: dict[int, OutboundMessage | None] = {}
 
     async def deliver_due(self, channels: Mapping[int, ChatChannel]) -> int:
         """One pass over the chats of the accounts in ``channels`` (by
@@ -81,6 +87,9 @@ class Outbox:
         due_ids = {turn.id for _conversation, turn in due}
         self._failing_since = {
             turn_id: since for turn_id, since in self._failing_since.items() if turn_id in due_ids
+        }
+        self._composed = {
+            turn_id: message for turn_id, message in self._composed.items() if turn_id in due_ids
         }
         sent = 0
         stalled: set[int] = set()
@@ -108,7 +117,9 @@ class Outbox:
         of several pieces can take a minute, and a connection held that
         long is one the rest of the backend waits for."""
         try:
-            message = await _compose(turn)
+            if turn.id not in self._composed:
+                self._composed[turn.id] = await _compose(turn)
+            message = self._composed[turn.id]
             if message is not None:
                 await channel.send(
                     Recipient(conversation.external_chat_id, conversation.reply_context), message
@@ -126,6 +137,7 @@ class Outbox:
             )
             await _advance(conversation, turn)
         self._failing_since.pop(turn.id, None)
+        self._composed.pop(turn.id, None)
         return True
 
 

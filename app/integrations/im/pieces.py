@@ -5,12 +5,15 @@ An answer longer than a platform takes in one message goes as pieces, and
 any piece may fail; the outbox then sends the whole answer again, under the
 same idempotency key. A platform that dedupes by a key per piece drops the
 repeats; one that does not would show the user the first pieces twice. So
-a channel remembers which pieces of which answers it delivered and skips
-them on the next attempt.
+the pieces of each answer delivered are remembered, and skipped on the next
+attempt.
 
-Remembered by the channel, for its life: an attempt on a new connection
-starts from the first piece again, which a platform that dedupes still
-drops. Bounded, so a long-lived channel does not keep every answer it sent.
+One record per account, kept by the gateway across the account's channels,
+so a resend after a reconnect skips them too; the outbox resends the very
+pieces it composed the first time, so the count names the same text. Kept
+by the process: after a restart an answer starts from its first piece
+again, which a platform that dedupes still drops. Bounded, so a long-lived
+account does not keep every answer it sent.
 """
 
 from collections import OrderedDict
@@ -21,7 +24,7 @@ _ANSWERS_KEPT = 256
 
 
 class SentPieces:
-    """Which pieces of recent answers one channel delivered."""
+    """Which pieces of an account's recent answers were delivered."""
 
     def __init__(self, answers_kept: int = _ANSWERS_KEPT) -> None:
         self._answers_kept = answers_kept

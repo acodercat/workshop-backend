@@ -475,9 +475,7 @@ class TestChannel:
         bridge.sessions["s"] = {"status": status, "me": None}
         async with _Running(bridge):
             await soon(bridge.listening.wait())
-            async with asyncio.timeout(5):
-                while ("POST", "/api/sessions/s/restart") not in bridge.calls:
-                    await asyncio.sleep(0.01)
+            await eventually(lambda: ("POST", "/api/sessions/s/restart") in bridge.calls)
 
     async def test_a_session_the_bridge_has_lost_needs_linking_again(self) -> None:
         async with _Running(_Bridge()) as running:
@@ -626,16 +624,20 @@ class TestSweep:
 
 
 class TestKeyStaysOutOfErrors:
-    async def test_a_websocket_error_quoting_the_address_is_redacted(self, monkeypatch) -> None:
+    @pytest.mark.parametrize("key", ["s3cret-key", "s3cret+key/="])
+    async def test_a_websocket_error_quoting_the_address_is_redacted(
+        self, monkeypatch, key
+    ) -> None:
         # websockets puts the whole URI in some errors — and the bridge's
         # key is in it. The channel's error is logged by the gateway.
         def refuse(url, **_options):
             raise InvalidURI(url, "isn't valid")
 
         monkeypatch.setattr(whatsapp.channel, "connect", refuse)
-        bridge = Bridge("http://bridge", "s3cret-key")
+        bridge = Bridge("http://bridge", key)
 
         with pytest.raises(ChannelUnavailable) as raised:
             await WhatsappChannel(bridge, {"session": "s"}).run(None)
 
-        assert "s3cret-key" not in str(raised.value)
+        # As typed, and as the address's query escapes it.
+        assert "s3cret" not in str(raised.value)

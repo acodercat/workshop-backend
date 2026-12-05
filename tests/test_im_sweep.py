@@ -19,8 +19,13 @@ def _key(monkeypatch) -> None:
     )
 
 
-def _db(*sealed: str) -> MagicMock:
-    return MagicMock(execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: sealed)))
+def _reading(monkeypatch, *sealed: str) -> None:
+    """The database holds accounts with these sealed credentials."""
+    db = MagicMock(execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: sealed)))
+    session = MagicMock(
+        __aenter__=AsyncMock(return_value=db), __aexit__=AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(sweep, "AsyncSessionLocal", lambda: session)
 
 
 def _offering(monkeypatch, *specs) -> None:
@@ -38,7 +43,9 @@ async def test_a_platform_is_told_its_accounts_and_its_live_attempts(monkeypatch
     await _attempt(redis, "L1", Platform.WHATSAPP, "handle-1")
     await _attempt(redis, "L2", Platform.WEIXIN, "handle-2")  # another platform's
 
-    await sweep.sweep_platforms(_db(credentials.seal({"session": "s-1"})), redis)
+    _reading(monkeypatch, credentials.seal({"session": "s-1"}))
+
+    await sweep.sweep_platforms(redis)
 
     told.assert_awaited_once_with([{"session": "s-1"}], {"handle-1"})
 
@@ -49,9 +56,9 @@ async def test_a_credential_that_will_not_open_stops_the_sweep(monkeypatch) -> N
     told = AsyncMock()
     _offering(monkeypatch, SimpleNamespace(platform=Platform.WHATSAPP, sweep=told))
 
-    await sweep.sweep_platforms(
-        _db(credentials.seal({"session": "s-1"}), "not-sealed"), FakeRedis()
-    )
+    _reading(monkeypatch, credentials.seal({"session": "s-1"}), "not-sealed")
+
+    await sweep.sweep_platforms(FakeRedis())
 
     told.assert_not_awaited()
 
@@ -66,6 +73,8 @@ async def test_one_platforms_trouble_is_its_own(monkeypatch) -> None:
         SimpleNamespace(platform=Platform.WEIXIN, sweep=other),
     )
 
-    await sweep.sweep_platforms(_db(), FakeRedis())
+    _reading(monkeypatch)
+
+    await sweep.sweep_platforms(FakeRedis())
 
     other.assert_awaited_once()

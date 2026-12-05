@@ -157,6 +157,26 @@ class TestDeliver:
         assert tries == [False] * 50 + [True]
         assert len(_cursor_moves(db)) == 1
 
+    async def test_a_retry_sends_the_message_composed_the_first_time(self, db, monkeypatch) -> None:
+        # File links are signed afresh on each composition and can change
+        # length, moving where a long answer is cut — while the pieces the
+        # channel skips on a retry are counted.
+        compositions = iter(["first ?sig=a", "second ?sig=bb"])
+
+        async def compose(turn):
+            return outbox.OutboundMessage(f"turn-{turn.id}", next(compositions))
+
+        monkeypatch.setattr(outbox, "_compose", compose)
+        sender = outbox.Outbox()
+        channel = FakeChannel(ChannelUnavailable("down"))
+
+        assert not await sender._deliver(channel, _conversation(), _turn(9))
+        channel.failing_with = None
+        assert await sender._deliver(channel, _conversation(), _turn(9))
+
+        ((_to, message),) = channel.sent
+        assert message.markdown == "first ?sig=a"
+
     async def test_no_database_session_is_open_while_the_platform_is_called(self, db) -> None:
         # A send of several pieces can take a minute; a connection held
         # that long is one the rest of the backend waits for.
