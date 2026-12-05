@@ -5,11 +5,12 @@ test starts and ends with the caches empty."""
 import pytest
 
 from app.integrations.mail.protocol import MailProvider
+from app.services import composio
 from app.services.mail import deployment
 
 
 def _clear_caches() -> None:
-    deployment._client.cache_clear()
+    composio.composio_client.cache_clear()
     deployment.mail_authorizer.cache_clear()
     deployment.mail_outbox.cache_clear()
 

@@ -4,8 +4,8 @@ user's Connector.
 Two sides of ``mcp_server_catalog``. The customer surface reads what is
 published and instantiates an entry. The console and the operator script
 manage the entries through :func:`create_entry` and :func:`update_entry`,
-which hold the rules an entry keeps whoever writes it — one entry per URL,
-a category that exists, no locale map outliving the text it translated,
+which hold the rules an entry keeps whoever writes it — one entry per URL
+or Composio app, a category that exists, no locale map outliving the text it translated,
 and nothing that only OAuth uses on an entry that is not OAUTH. Neither
 commits: the console and the script each own their transaction.
 
@@ -19,22 +19,26 @@ stay untouched.
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     CategoryNotFoundError,
     ConnectorCatalogCredentialError,
     ConnectorCatalogEntryNotFoundError,
+    ConnectorCatalogSourceFixedError,
     ConnectorCatalogUrlTakenError,
 )
 from app.models.connector_category import ConnectorCategory
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.services import localized_text
+from app.services.connector import composio
 
-#: The auth types an official entry can be added with. HEADER is excluded: its
-#: header *name* is template-level and the catalog has no column for it.
+#: The auth types an official remote-server entry can be added with. HEADER is
+#: excluded: its header *name* is template-level and the catalog has no column
+#: for it. COMPOSIO is not among them because it is no remote server's: an app
+#: entry is made by :func:`create_composio_entry`, which needs Composio.
 INSTANTIABLE_AUTH_TYPES = frozenset(
     {MCPServerAuthType.NONE, MCPServerAuthType.OAUTH, MCPServerAuthType.BEARER}
 )
@@ -94,6 +98,49 @@ async def create_entry(
     return entry
 
 
+async def create_composio_entry(
+    db: AsyncSession,
+    *,
+    name: str,
+    toolkit: str,
+    auth_config_id: str,
+    description: str | None = None,
+    icon_url: str | None = None,
+    sort_order: int = 0,
+    category_id: int | None = None,
+    name_i18n: dict[str, str] | None = None,
+    description_i18n: dict[str, str] | None = None,
+) -> MCPServerCatalogEntry:
+    """Add a Composio app's entry, unpublished, and flush it.
+
+    ``auth_config_id`` is the Composio auth config users consent through,
+    created beforehand (``scripts/manage_connector_catalog.py add-composio``
+    does both). Raises :class:`ConnectorCatalogUrlTakenError` for an app the
+    catalog already offers — check with :func:`assert_toolkit_free` before
+    creating the config, which would otherwise be left unused — and
+    :class:`CategoryNotFoundError` for a category it does not hold.
+    """
+    await assert_toolkit_free(db, toolkit)
+    await _assert_category_exists(db, category_id)
+    entry = MCPServerCatalogEntry(
+        name=name,
+        name_i18n=name_i18n,
+        url=None,
+        composio_toolkit=toolkit,
+        composio_auth_config_id=auth_config_id,
+        auth_type=MCPServerAuthType.COMPOSIO,
+        description=description,
+        description_i18n=description_i18n,
+        icon_url=icon_url,
+        published=False,
+        sort_order=sort_order,
+        category_id=category_id,
+    )
+    db.add(entry)
+    await db.flush()
+    return entry
+
+
 async def update_entry(
     db: AsyncSession, entry: MCPServerCatalogEntry, fields: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -132,6 +179,12 @@ async def update_entry(
     discover.
     """
     url = fields.get("url")
+    if entry.composio_toolkit is not None and (
+        url is not None or fields.get("auth_type") not in (None, MCPServerAuthType.COMPOSIO)
+    ):
+        raise ConnectorCatalogSourceFixedError(
+            f"{entry.name!r} is a Composio app: it takes no URL and no other auth type"
+        )
     if url is not None and url != entry.url:
         await _assert_url_free(db, url)
     await _assert_category_exists(db, fields.get("category_id"))
@@ -164,10 +217,11 @@ async def list_published(db: AsyncSession) -> list[MCPServerCatalogEntry]:
     """Every entry offered in the catalog, in display order.
 
     Unpublished entries are invisible here but keep their rows, so Connectors
-    already instantiated from them retain their ``catalog_id``.
+    already instantiated from them retain their ``catalog_id``. So are
+    Composio apps on a deployment not set up for them.
     """
     stmt = (
-        select(MCPServerCatalogEntry)
+        _offered()
         .where(MCPServerCatalogEntry.published.is_(True))
         .order_by(MCPServerCatalogEntry.sort_order, MCPServerCatalogEntry.id)
     )
@@ -182,9 +236,10 @@ async def get_published_entry(
     """One entry the caller is allowed to add.
 
     Unpublished reads as missing on purpose: an unlisted entry must not be
-    addable by id just because the id leaked from an earlier listing.
+    addable by id just because the id leaked from an earlier listing. The
+    same for a Composio app this deployment cannot authorize.
     """
-    stmt = select(MCPServerCatalogEntry).where(
+    stmt = _offered().where(
         MCPServerCatalogEntry.id == catalog_id,
         MCPServerCatalogEntry.published.is_(True),
     )
@@ -193,6 +248,14 @@ async def get_published_entry(
     if entry is None:
         raise ConnectorCatalogEntryNotFoundError(f"catalog entry {catalog_id} is not available")
     return entry
+
+
+def _offered() -> Select[tuple[MCPServerCatalogEntry]]:
+    """Entries this deployment can offer, published or not."""
+    stmt = select(MCPServerCatalogEntry)
+    if not composio.offered():
+        stmt = stmt.where(MCPServerCatalogEntry.composio_toolkit.is_(None))
+    return stmt
 
 
 def build_connector(
@@ -220,7 +283,22 @@ def build_connector(
     (``oauth_client_id`` + encrypted secret, for providers without DCR/CIMD) —
     one app shared by every user, not a credential, applied by the add
     endpoint at client registration rather than copied here.
+
+    A Composio app's Connector starts disconnected, like OAuth's: the grant
+    comes from authorizing it.
     """
+    if entry.composio_toolkit is not None:
+        if encrypted_credential is not None:
+            raise ConnectorCatalogCredentialError(f"catalog entry {entry.id} takes no credential")
+        return MCPServer(
+            user_id=user_id,
+            catalog_id=entry.id,
+            name=localized_text.resolve(entry.name, entry.name_i18n, locale),
+            composio_toolkit=entry.composio_toolkit,
+            auth_type=MCPServerAuthType.COMPOSIO,
+            connected=False,
+            tool_count=0,
+        )
     if entry.auth_type not in INSTANTIABLE_AUTH_TYPES:
         raise ConnectorCatalogEntryNotFoundError(
             f"catalog entry {entry.id} declares {entry.auth_type.value} auth, "
@@ -258,6 +336,15 @@ async def _assert_url_free(db: AsyncSession, url: str) -> None:
     """
     if await db.scalar(select(MCPServerCatalogEntry.id).where(MCPServerCatalogEntry.url == url)):
         raise ConnectorCatalogUrlTakenError(f"The catalog already offers {url}.")
+
+
+async def assert_toolkit_free(db: AsyncSession, toolkit: str) -> None:
+    """Refuse a Composio app the catalog already offers — the same check as
+    :func:`_assert_url_free`, for the other source."""
+    if await db.scalar(
+        select(MCPServerCatalogEntry.id).where(MCPServerCatalogEntry.composio_toolkit == toolkit)
+    ):
+        raise ConnectorCatalogUrlTakenError(f"The catalog already offers the app {toolkit!r}.")
 
 
 async def _assert_category_exists(db: AsyncSession, category_id: int | None) -> None:

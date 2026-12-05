@@ -41,6 +41,14 @@ Usage::
         --url https://mcp.notion.com/mcp --category 生产力
     uv run python -m scripts.manage_connector_catalog set-category \
         --url https://mcp.notion.com/mcp --clear
+
+    # offer a Composio app, read-only: creates its Composio-managed auth
+    # config, takes Composio's logo as the icon, and adds the entry
+    # unpublished. An app has no URL, so it is addressed by --toolkit.
+    uv run python -m scripts.manage_connector_catalog add-composio \
+        --toolkit googledrive --name "Google Drive" \
+        --name-i18n "zh-CN=谷歌云端硬盘" --category 生产力
+    uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 """
 
 import argparse
@@ -54,16 +62,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.errors import AppError
+from app.integrations.composio.accounts import create_auth_config
+from app.integrations.composio.client import ComposioUnavailableError
 from app.models.connector_category import ConnectorCategory
 from app.models.mcp_server import MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.services import localized_text
+from app.services.composio import composio_client, composio_toolkits
 from app.services.connector import catalog
 from app.services.connector.catalog import INSTANTIABLE_AUTH_TYPES
 from app.services.connector.url_identity import normalize_connector_url
 from app.services.crypto import encrypt_secret
 
 _URL_HELP = "the entry's MCP server URL, exactly as `list` prints it"
+_TOOLKIT_HELP = "a Composio app's toolkit, for an entry that has no URL (e.g. googledrive)"
 _CATEGORY_HELP = "a connector category, by the name the console shows"
 
 
@@ -114,6 +126,49 @@ async def _add(db: AsyncSession, args: argparse.Namespace) -> int:
     return 0
 
 
+async def _add_composio(db: AsyncSession, args: argparse.Namespace) -> int:
+    """Offer a Composio app. Everything that can refuse is asked before the
+    auth config is created, since a config nothing points at is left in the
+    Composio project; fetching the logo doubles as checking the toolkit
+    exists."""
+    client, toolkits = composio_client(), composio_toolkits()
+    if client is None or toolkits is None:
+        print("composio_api_key is not set", file=sys.stderr)
+        return 1
+    category_id = None
+    if args.category is not None:
+        category_id = await _resolve_category_id(db, args.category)
+        if category_id is None:
+            return 1
+    try:
+        await catalog.assert_toolkit_free(db, args.toolkit)
+        icon_url = await toolkits.logo(args.toolkit)
+        auth_config_id = await create_auth_config(
+            client, args.toolkit, f"HKGAI Office {args.toolkit}"
+        )
+        entry = await catalog.create_composio_entry(
+            db,
+            name=args.name,
+            name_i18n=localized_text.clean_map(args.name_i18n),
+            toolkit=args.toolkit,
+            auth_config_id=auth_config_id,
+            description=args.description,
+            description_i18n=localized_text.clean_map(args.description_i18n),
+            icon_url=icon_url,
+            sort_order=args.sort_order,
+            category_id=category_id,
+        )
+    except (AppError, ComposioUnavailableError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    await db.commit()
+    print(
+        f"added {entry.name!r} (id={entry.id}, auth config {auth_config_id}), unpublished;"
+        f" publish with: publish --toolkit {args.toolkit}"
+    )
+    return 0
+
+
 async def _set_oauth_client(db: AsyncSession, args: argparse.Namespace) -> int:
     """Attach, rotate or clear an entry's pre-registered OAuth app.
 
@@ -121,9 +176,8 @@ async def _set_oauth_client(db: AsyncSession, args: argparse.Namespace) -> int:
     only *new* adds see the change: every existing Connector snapshotted the
     old app into its own row at add time.
     """
-    entry = await _find(db, args.url)
+    entry = await _find(db, args)
     if entry is None:
-        print(f"no catalog entry for {args.url}", file=sys.stderr)
         return 1
 
     if args.clear:
@@ -164,9 +218,8 @@ async def _set_category(db: AsyncSession, args: argparse.Namespace) -> int:
     ``--clear`` flag rather than an empty ``--category``, so removing a
     value is spelled as its own instruction.
     """
-    entry = await _find(db, args.url)
+    entry = await _find(db, args)
     if entry is None:
-        print(f"no catalog entry for {args.url}", file=sys.stderr)
         return 1
 
     category_id = None
@@ -181,10 +234,9 @@ async def _set_category(db: AsyncSession, args: argparse.Namespace) -> int:
     return 0
 
 
-async def _set_published(db: AsyncSession, url: str, published: bool) -> int:
-    entry = await _find(db, url)
+async def _set_published(db: AsyncSession, args: argparse.Namespace, published: bool) -> int:
+    entry = await _find(db, args)
     if entry is None:
-        print(f"no catalog entry for {url}", file=sys.stderr)
         return 1
     entry.published = published
     await db.commit()
@@ -207,7 +259,7 @@ async def _list(db: AsyncSession) -> int:
         print(
             f"{entry.id:>4}  {entry.name:<20}{'*' if entry.name_i18n else ' '} "
             f"{entry.auth_type.value:<7} "
-            f"{state:<12} {entry.url}{app_marker}"
+            f"{state:<12} {entry.url or f'composio:{entry.composio_toolkit}'}{app_marker}"
         )
     return 0
 
@@ -239,11 +291,20 @@ async def _resolve_category_id(db: AsyncSession, name: str) -> int | None:
     return category_id
 
 
-async def _find(db: AsyncSession, url: str) -> MCPServerCatalogEntry | None:
-    """The entry offering *url*, which is what identifies one — the catalog
-    holds at most a single row per server, and ``name`` is only its label."""
-    stmt = select(MCPServerCatalogEntry).where(MCPServerCatalogEntry.url == url)
-    return (await db.execute(stmt)).scalar_one_or_none()
+async def _find(db: AsyncSession, args: argparse.Namespace) -> MCPServerCatalogEntry | None:
+    """The entry offering ``--url`` or ``--toolkit``, which is what
+    identifies one — the catalog holds at most a single row per server or
+    app, and ``name`` is only its label. ``None`` after saying so."""
+    if args.url is not None:
+        column, address = MCPServerCatalogEntry.url, args.url
+    else:
+        column, address = MCPServerCatalogEntry.composio_toolkit, args.toolkit
+    entry = (
+        await db.execute(select(MCPServerCatalogEntry).where(column == address))
+    ).scalar_one_or_none()
+    if entry is None:
+        print(f"no catalog entry for {address}", file=sys.stderr)
+    return entry
 
 
 async def main(args: argparse.Namespace) -> int:
@@ -255,12 +316,14 @@ async def main(args: argparse.Namespace) -> int:
     async with AsyncSessionLocal() as db:
         if args.command == "add":
             return await _add(db, args)
+        if args.command == "add-composio":
+            return await _add_composio(db, args)
         if args.command == "list":
             return await _list(db)
         if args.command == "publish":
-            return await _set_published(db, args.url, True)
+            return await _set_published(db, args, True)
         if args.command == "unpublish":
-            return await _set_published(db, args.url, False)
+            return await _set_published(db, args, False)
         if args.command == "set-oauth-client":
             return await _set_oauth_client(db, args)
         if args.command == "set-category":
@@ -284,21 +347,29 @@ def _parse_args() -> argparse.Namespace:
         choices=sorted(auth_type.value for auth_type in INSTANTIABLE_AUTH_TYPES),
     )
     add.add_argument("--oauth-scope", default=None)
-    add.add_argument("--description", default=None)
-    for field, example in (
-        ("name", "Tianyancha"),
-        ("description", "Search Chinese company records"),
-    ):
-        add.add_argument(
-            f"--{field}-i18n",
-            action=_LocaleMap,
-            default=None,
-            metavar="LOCALE=TEXT",
-            help=f'a translated {field}, repeatable (e.g. --{field}-i18n "en-US={example}")',
-        )
     add.add_argument("--icon-url", default=None)
-    add.add_argument("--sort-order", type=int, default=0)
-    add.add_argument("--category", default=None, help=_CATEGORY_HELP)
+
+    add_composio = sub.add_parser(
+        "add-composio", help="offer a Composio app (read-only), unpublished"
+    )
+    add_composio.add_argument("--toolkit", required=True, help=_TOOLKIT_HELP)
+    add_composio.add_argument("--name", required=True, help="display name, copied to the connector")
+    # What both kinds of entry take alike.
+    for command in (add, add_composio):
+        command.add_argument("--description", default=None)
+        for field, example in (
+            ("name", "Tianyancha"),
+            ("description", "Search Chinese company records"),
+        ):
+            command.add_argument(
+                f"--{field}-i18n",
+                action=_LocaleMap,
+                default=None,
+                metavar="LOCALE=TEXT",
+                help=f'a translated {field}, repeatable (e.g. --{field}-i18n "en-US={example}")',
+            )
+        command.add_argument("--sort-order", type=int, default=0)
+        command.add_argument("--category", default=None, help=_CATEGORY_HELP)
 
     sub.add_parser("list", help="list every entry, published or not")
 
@@ -319,7 +390,7 @@ def _parse_args() -> argparse.Namespace:
         "set-category",
         help="file an entry under a category, or clear it",
     )
-    set_category.add_argument("--url", required=True, help=_URL_HELP)
+    _add_address(set_category)
     category_group = set_category.add_mutually_exclusive_group(required=True)
     category_group.add_argument("--category", help=_CATEGORY_HELP)
     category_group.add_argument(
@@ -333,9 +404,16 @@ def _parse_args() -> argparse.Namespace:
         ("unpublish", "hide an entry without deleting it"),
     ):
         cmd = sub.add_parser(name, help=help_text)
-        cmd.add_argument("--url", required=True, help=_URL_HELP)
+        _add_address(cmd)
 
     return parser.parse_args()
+
+
+def _add_address(command: argparse.ArgumentParser) -> None:
+    """``--url`` or ``--toolkit``: how a command names the entry it acts on."""
+    address = command.add_mutually_exclusive_group(required=True)
+    address.add_argument("--url", help=_URL_HELP)
+    address.add_argument("--toolkit", help=_TOOLKIT_HELP)
 
 
 if __name__ == "__main__":

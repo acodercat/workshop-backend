@@ -48,6 +48,7 @@ def _to_catalog_response(
         id=entry.id,
         name=entry.name,
         url=entry.url,
+        composio_toolkit=entry.composio_toolkit,
         auth_type=entry.auth_type,
         description=entry.description,
         icon_url=entry.icon_url,
@@ -73,6 +74,7 @@ def _to_connector_response(
         owner_name=owner_name,
         name=connector.name,
         url=connector.url,
+        composio_toolkit=connector.composio_toolkit,
         auth_type=connector.auth_type,
         connected=connector.connected,
         last_connect_failed=connector.last_connect_failed,
@@ -180,7 +182,13 @@ async def list_connectors(
         filters.append(MCPServer.connected.is_(connected))
     if q is not None:
         pattern = f"%{q}%"
-        filters.append(sa.or_(MCPServer.name.ilike(pattern), MCPServer.url.ilike(pattern)))
+        filters.append(
+            sa.or_(
+                MCPServer.name.ilike(pattern),
+                MCPServer.url.ilike(pattern),
+                MCPServer.composio_toolkit.ilike(pattern),
+            )
+        )
 
     total = await ctx.db.scalar(select(func.count()).select_from(MCPServer).where(*filters))
     rows = (

@@ -41,6 +41,7 @@ from app.errors import (
 )
 from app.integrations.mail.protocol import MailAuthorizer, MailAuthorizerError, MailProvider
 from app.models.mail_account import MailAccount
+from app.services.composio import composio_user_id
 from app.services.mail.deployment import mail_authorizer
 from config import settings
 
@@ -50,12 +51,6 @@ logger = logging.getLogger(__name__)
 # finishes lapses at the authorizer; one they finish after this is revoked
 # by the next attempt, or left for cleanup.
 _PENDING_TTL_SECONDS = 600
-
-# What a user's grants are made under at the authorizer: this prefix and
-# their user id. The local and server deployments share one database, and
-# so one set of user ids — sharing one Composio project is safe because of
-# that, and only because of that.
-_AUTHORIZER_USER_PREFIX = "hkgai-office"
 
 # The one-mailbox-per-provider rule, which a concurrent finish runs into.
 _ONE_PER_PROVIDER = "uq_mail_account_user_id_provider"
@@ -77,8 +72,9 @@ def _stored_grant_id(stored: object) -> str | None:
 
 
 def authorizer_user_id(user_id: int) -> str:
-    """The name a user's grants are made under at the authorizer."""
-    return f"{_AUTHORIZER_USER_PREFIX}:{user_id}"
+    """The name a user's grants are made under at the authorizer: the one
+    their every Composio grant is made under."""
+    return composio_user_id(user_id)
 
 
 def _authorizer_for(provider: MailProvider) -> MailAuthorizer:

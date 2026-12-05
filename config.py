@@ -295,14 +295,18 @@ class Settings(BaseSettings):
         default="",
         description="API key the WhatsApp bridge accepts",
     )
-    # Mailboxes (``app.services.mail``): Composio holds the OAuth apps and
-    # the users' tokens. A provider is offered only where the key, its auth
-    # config and the return URL are all set;
-    # ``scripts/create_mail_auth_configs.py`` creates the configs once per
-    # Composio project.
+    # Composio holds the OAuth apps and the users' tokens for mailboxes
+    # (``app.services.mail``) and for the Composio app Connectors
+    # (``app.services.connector.composio``). One project key serves both.
+    # A mailbox provider is offered only where the key, its auth config and
+    # the return URL are all set; ``scripts/create_mail_auth_configs.py``
+    # creates the configs once per Composio project. An app Connector's auth
+    # config lives on its catalog entry instead (``scripts/
+    # manage_connector_catalog.py add-composio``), so adding an app needs no
+    # setting.
     composio_api_key: str = Field(
         default="",
-        description="Composio project API key (ak_…) for mailbox access",
+        description="Composio project API key (ak_…) for mailboxes and app Connectors",
     )
     composio_gmail_auth_config_id: str = Field(
         default="",
@@ -317,6 +321,14 @@ class Settings(BaseSettings):
     mail_authorization_return_url: str = Field(
         default="",
         description="Public URL of the mailbox authorization callback page",
+    )
+    # The same for a Composio app Connector: the frontend page that finishes
+    # its authorization. Without it, or without the key, the catalog hides
+    # every Composio entry — a user could start an authorization no page
+    # could finish.
+    connector_authorization_return_url: str = Field(
+        default="",
+        description="Public URL of the Composio Connector authorization callback page",
     )
     # How stale the provider's word about a live session may get. Every
     # ``interval`` a request re-asks Meeting whether the session still

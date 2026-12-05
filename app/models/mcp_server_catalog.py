@@ -1,8 +1,9 @@
 """mcp_server_catalog: the platform's catalog of official Connectors.
 
-One row is a **template**, not a usable connection: the endpoint (``url``), how
-to authenticate (``auth_type`` + ``oauth_scope``) and the picker metadata we
-show in the catalog. Adding one instantiates an ordinary user-owned
+One row is a **template**, not a usable connection: where the tools come from
+(a remote MCP server's ``url``, or a Composio app), how to authenticate
+(``auth_type`` + ``oauth_scope``) and the picker metadata we show in the
+catalog. Adding one instantiates an ordinary user-owned
 ``mcp_server`` row copied from it (``mcp_server.catalog_id`` points back).
 
 Templates rather than shared rows because almost everything a live Connector
@@ -22,6 +23,7 @@ from datetime import datetime
 from sqlalchemy import (
     TIMESTAMP,
     Boolean,
+    CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
     Index,
@@ -63,7 +65,15 @@ class MCPServerCatalogEntry(Base):
     # pointing at one server are the same Connector offered twice, whatever
     # they are called. ``name`` deliberately is not — it is the display copy,
     # and an operator renaming one entry must not collide with another.
-    url: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    # NULL for a Composio app, whose identity is ``composio_toolkit`` instead.
+    url: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
+    # A Composio app (``auth_type`` COMPOSIO): its toolkit, e.g.
+    # ``googledrive``, and the auth config (``ac_…``) naming which Composio-
+    # managed OAuth app users consent to. The config id is no secret — it is
+    # useless without the project key — and kept here rather than in a setting
+    # so adding an app is a catalog row, not a deploy.
+    composio_toolkit: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    composio_auth_config_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     auth_type: Mapped[MCPServerAuthType] = mapped_column(
         SAEnum(
             MCPServerAuthType,
@@ -141,6 +151,17 @@ class MCPServerCatalogEntry(Base):
             "ix_mcp_server_catalog_published_sort_order",
             "published",
             "sort_order",
+        ),
+        # An entry is a remote server or a Composio app, and is whole as one:
+        # an app has its config and no URL, a server a URL and no app.
+        CheckConstraint(
+            "(composio_toolkit IS NULL) = (composio_auth_config_id IS NULL)",
+            name="ck_mcp_server_catalog_composio_complete",
+        ),
+        CheckConstraint(
+            "(composio_toolkit IS NULL) = (url IS NOT NULL)"
+            " AND (composio_toolkit IS NULL) = (auth_type <> 'COMPOSIO')",
+            name="ck_mcp_server_catalog_one_source",
         ),
     )
 

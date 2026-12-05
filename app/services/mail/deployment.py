@@ -5,32 +5,24 @@ The one place an implementation of
 :class:`~app.integrations.mail.protocol.MailAuthorizer` and
 :class:`~app.integrations.mail.protocol.MailOutbox` is chosen; the rest of
 :mod:`app.services.mail` reaches them through :func:`mail_authorizer` and
-:func:`mail_outbox` and never names Composio. Both run on one Composio
-client.
+:func:`mail_outbox` and never names Composio. Both run on the
+deployment's one Composio client (:mod:`app.services.composio`).
 """
 
 from functools import lru_cache
 
-from composio import Composio
-
-from app.integrations.mail.composio import ComposioMailAuthorizer, pinned_composio
+from app.integrations.mail.composio import ComposioMailAuthorizer
 from app.integrations.mail.composio_outbox import ComposioMailOutbox
 from app.integrations.mail.protocol import MailAuthorizer, MailOutbox, MailProvider
+from app.services.composio import composio_client
 from config import settings
-
-
-@lru_cache(maxsize=1)
-def _client() -> Composio | None:
-    if not settings.composio_api_key:
-        return None
-    return pinned_composio(settings.composio_api_key)
 
 
 @lru_cache(maxsize=1)
 def mail_authorizer() -> MailAuthorizer | None:
     """The authorizer, or None where mailboxes are not set up: without the
     key, or without a page to send the user back to once they consent."""
-    client = _client()
+    client = composio_client()
     if client is None or not settings.mail_authorization_return_url:
         return None
     auth_config_ids = {
@@ -50,7 +42,7 @@ def mail_authorizer() -> MailAuthorizer | None:
 def mail_outbox() -> MailOutbox | None:
     """The outbox, or None without the key — where no mailbox can have
     been connected either."""
-    client = _client()
+    client = composio_client()
     return None if client is None else ComposioMailOutbox(client)
 
 

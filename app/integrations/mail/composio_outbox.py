@@ -24,7 +24,7 @@ from typing import Any
 import composio_client
 from composio import Composio
 
-from app.integrations.mail.composio import call_composio
+from app.integrations.composio.client import LOST_CONNECTION_SLUGS, call_composio, refusal_slug
 from app.integrations.mail.protocol import (
     MailAccessLost,
     Mailbox,
@@ -35,19 +35,6 @@ from app.integrations.mail.protocol import (
     OutgoingMail,
 )
 
-# Composio's refusals for a connection that no longer serves the user:
-# gone (revoked, deleted), not theirs, or lapsed. Keep in step with the
-# worker's agent_worker/infra/mail/composio.py, which reads on the same
-# connections.
-_LOST_CONNECTION_SLUGS = frozenset(
-    {
-        "ActionExecute_ConnectedAccountNotFound",
-        "ActionExecute_ConnectedAccountEntityIdMismatch",
-        "ActionExecute_ConnectedAccountInactive",
-        "ActionExecute_ConnectedAccountExpired",
-    }
-)
-
 # A provider's 403 for a grant without the permission, as opposed to its
 # 403 for a rate limit (Gmail's ``userRateLimitExceeded``): only the first
 # is mended by connecting again.
@@ -56,8 +43,8 @@ _MISSING_PERMISSION = re.compile(r"insufficient|scope|access ?is ?denied|accessd
 
 class ComposioMailOutbox:
     """:class:`~app.integrations.mail.protocol.MailOutbox` over Composio, on
-    the client :func:`~app.integrations.mail.composio.pinned_composio` made
-    (its pinned toolkit versions are the ones these slugs are spelled at)."""
+    a client pinned at :data:`~app.integrations.mail.composio.TOOLKIT_VERSIONS`
+    (the versions these slugs are spelled at)."""
 
     def __init__(self, client: Composio) -> None:
         self._client = client
@@ -217,9 +204,9 @@ def _call_failure(slug: str, error: Exception) -> MailOutboxError:
     then the mail may be out."""
     if not isinstance(error, composio_client.ComposioError):
         return MailOutboxUnavailable(f"{slug}: {type(error).__name__}")
-    refusal = _refusal_slug(error)
+    refusal = refusal_slug(error)
     detail = f"{slug}: {type(error).__name__} {refusal or ''}".rstrip()
-    if refusal in _LOST_CONNECTION_SLUGS:
+    if refusal in LOST_CONNECTION_SLUGS:
         return MailAccessLost(detail)
     if isinstance(
         error, (composio_client.APIConnectionError, composio_client.APIResponseValidationError)
@@ -245,12 +232,3 @@ def _provider_failure(slug: str, result: Any) -> MailOutboxError:
     if not isinstance(status, int) or status >= 500:
         return MailSendUnconfirmed(detail)
     return MailOutboxUnavailable(detail)
-
-
-def _refusal_slug(error: Exception) -> str | None:
-    """Composio's slug for why it would not run a tool, from the error body
-    the HTTP client kept; None for an error without one."""
-    body = getattr(error, "body", None)
-    detail = body.get("error") if isinstance(body, dict) else None
-    slug = detail.get("slug") if isinstance(detail, dict) else None
-    return slug if isinstance(slug, str) else None

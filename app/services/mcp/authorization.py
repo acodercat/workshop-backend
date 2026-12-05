@@ -55,7 +55,7 @@ async def start(db: AsyncSession, redis: aioredis.Redis, connector: MCPServer) -
     """
     redirect = redirect_uri()
     await release_connection(db)
-    discovered = await oauth.discover_authorization(connector.url)
+    discovered = await oauth.discover_authorization(connector.server_url)
     client = await _client_for_authorization(db, connector, discovered)
     pkce = oauth.new_pkce()
     state = oauth.new_state()
@@ -87,7 +87,7 @@ async def start(db: AsyncSession, redis: aioredis.Redis, connector: MCPServer) -
     return oauth.build_authorization_url(
         discovered.metadata,
         client,
-        server_url=connector.url,
+        server_url=connector.server_url,
         redirect_uri=redirect,
         scope=discovered.scope_for(connector.oauth_scope),
         state=state,
@@ -154,7 +154,7 @@ async def complete(
         OAuthMetadata.model_validate(stored["authorization_server"]),
         client,
         code=code,
-        server_url=connector.url,
+        server_url=connector.server_url,
         redirect_uri=redirect,
         code_verifier=pending["code_verifier"],
     )

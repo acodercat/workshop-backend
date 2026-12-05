@@ -71,7 +71,9 @@ class ConnectorCatalogEntryResponse(BaseModel):
 
     id: int
     name: str
-    url: str
+    # NULL for a Composio app, which ``composio_toolkit`` names instead.
+    url: str | None
+    composio_toolkit: str | None
     auth_type: MCPServerAuthType
     description: str | None
     icon_url: str | None
@@ -201,7 +203,9 @@ class ConnectorResponse(BaseModel):
     owner_username: str
     owner_name: str
     name: str
-    url: str
+    # NULL for a Composio app, which ``composio_toolkit`` names instead.
+    url: str | None
+    composio_toolkit: str | None
     auth_type: MCPServerAuthType
     connected: bool
     last_connect_failed: bool

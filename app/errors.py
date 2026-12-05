@@ -1026,7 +1026,8 @@ class ConnectorNotMcpEndpointError(ConnectorUnreachableError):
 
 class ConnectorUrlConflictError(AppError):
     """The user already has a Connector pointing at this server
-    (``uq_mcp_server_user_id_url``).
+    (``uq_mcp_server_user_id_url``), or reading this Composio app
+    (``uq_mcp_server_user_id_composio_toolkit``).
 
     The server is what a Connector *is*; the name is only the label the user
     put on it. Two rows at one URL are the same Connector added twice however
@@ -1081,6 +1082,15 @@ class ConnectorAuthorizationSupersededError(AppError):
     error_type = "connector_authorization_superseded"
 
 
+class ConnectorAuthorizationIncompleteError(AppError):
+    """The user came back from a Composio app's consent page without granting
+    access — they declined, or closed it partway. 400: the remedy is to
+    authorize again and finish at the provider."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "connector_authorization_incomplete"
+
+
 class ConnectorChangedDuringAuthorizationError(AppError):
     """The Connector's OAuth client was replaced while the user was away at the
     provider, so this grant would land on a row it does not describe. 400: the
@@ -1109,8 +1119,8 @@ class ConnectorOAuthChangeUnsupportedError(AppError):
 
 
 class OAuthNotConfiguredError(AppError):
-    """This deployment has no OAuth redirect URI, so it cannot run the flow at
-    all. 500 rather than the 502 its neighbours use: those name a third party
+    """This deployment cannot run the flow at all: it has no OAuth redirect
+    URI, or — for a Composio app — no Composio key or page to return to. 500 rather than the 502 its neighbours use: those name a third party
     having a bad day, and a caller reads them as "retry, or go fix your OAuth
     app". Nothing here is the caller's, and no amount of retrying helps."""
 
@@ -1167,13 +1177,23 @@ class ConnectorCatalogCredentialError(AppError):
 
 
 class ConnectorCatalogUrlTakenError(AppError):
-    """The catalog already offers this URL. Two entries pointing at one
-    server are the same Connector offered twice, whatever they are
-    named, so ``url`` carries the table's unique constraint — this is a
-    conflict with an existing row, not a malformed request."""
+    """The catalog already offers this URL, or this Composio app. Two
+    entries pointing at one server are the same Connector offered twice,
+    whatever they are named, so ``url`` carries the table's unique
+    constraint, and ``composio_toolkit`` the same — this is a conflict with
+    an existing row, not a malformed request."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "connector_catalog_url_taken"
+
+
+class ConnectorCatalogSourceFixedError(AppError):
+    """An edit would give a Composio app's catalog entry a URL or another
+    auth type. 400: an app has no endpoint of its own and its grant is
+    Composio's, so such an entry is a different one — add that instead."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "connector_catalog_source_fixed"
 
 
 # ── Schedules ───────────────────────────────────────────────────────────────

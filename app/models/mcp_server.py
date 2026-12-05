@@ -1,10 +1,15 @@
 """mcp_server: a user-created Connector — one remote MCP server config.
 
 Backs the "add your own Connector" feature (like Claude Connectors). A row
-carries the picker metadata (``name``), the endpoint (``url``), how to
+carries the picker metadata (``name``), where its tools come from, how to
 authenticate (``auth_type`` + Fernet-encrypted ``encrypted_credential``), and a
-cached tool listing for display. The worker resolves url + credential live by
-``id`` at turn time — the credential is never snapshotted onto ``session_turn``.
+cached tool listing for display. The worker resolves all of it live by ``id``
+at turn time — the credential is never snapshotted onto ``session_turn``.
+
+Tools come from one of two sources, exactly one per row
+(``ck_mcp_server_one_source``): a remote MCP server at ``url``, or a Composio
+app (``composio_toolkit``, ``auth_type`` COMPOSIO), whose grant Composio holds
+and whose tools the worker reaches through a Composio session opened per turn.
 
 Always user-owned: every row has a ``user_id``. ``connected`` says whether the
 Connector is usable at all; which sessions get it is ``session_mcp_server``,
@@ -20,6 +25,7 @@ from enum import StrEnum
 from sqlalchemy import (
     TIMESTAMP,
     Boolean,
+    CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
     Integer,
@@ -40,6 +46,11 @@ class MCPServerAuthType(StrEnum):
     BEARER = "BEARER"
     HEADER = "HEADER"
     OAUTH = "OAUTH"
+    # The grant is held by Composio, not here: the row names the connected
+    # account (``composio_account_id``) and stores no credential of its own.
+    # Still OAuth underneath, which is why ``oauth_reauthorization_required``
+    # marks such a grant gone bad too.
+    COMPOSIO = "COMPOSIO"
 
 
 class MCPServer(Base):
@@ -66,7 +77,16 @@ class MCPServer(Base):
         nullable=True,
     )
     name: Mapped[str] = mapped_column(String(64), nullable=False)
-    url: Mapped[str] = mapped_column(String, nullable=False)
+    # The remote MCP server; NULL for a Composio app, which has no endpoint of
+    # its own — the worker opens one per turn.
+    url: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The Composio app (its *toolkit*, e.g. ``googledrive``) this Connector
+    # reads; NULL for a remote MCP server. Copied from the catalog entry.
+    composio_toolkit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Composio's connected account (``ca_…``) holding the user's grant. NULL
+    # until the user authorizes, and again once they disconnect: Composio is
+    # told to forget a grant whenever this stops naming it.
+    composio_account_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auth_type: Mapped[MCPServerAuthType] = mapped_column(
         SAEnum(
             MCPServerAuthType,
@@ -130,7 +150,10 @@ class MCPServer(Base):
     )
     # Cached at create / re-probe so the UI can show "connected · N tools"
     # without a live round-trip. The worker re-lists tools live each turn —
-    # this is display-only and may lag the server.
+    # for a remote server this is display-only and may lag the server. For a
+    # Composio app it is also the allowlist: the app's read-only tools when
+    # last listed, and the worker exposes no tool outside it, so a tool
+    # Composio adds later is not offered until it is listed and judged here.
     tool_count: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -253,7 +276,29 @@ class MCPServer(Base):
         # step. Matched on the exact string — a trailing slash makes a second
         # URL, the same way it always did for names.
         UniqueConstraint("user_id", "url", name="uq_mcp_server_user_id_url"),
+        # The same for an app: one grant per app per user. Both constraints
+        # coexist because a unique constraint lets NULLs repeat, and every
+        # row leaves one of the two columns NULL.
+        UniqueConstraint(
+            "user_id", "composio_toolkit", name="uq_mcp_server_user_id_composio_toolkit"
+        ),
+        # Exactly one source, and an app always under COMPOSIO auth — no
+        # other auth type has anything to say about a grant Composio holds.
+        CheckConstraint(
+            "(url IS NULL) <> (composio_toolkit IS NULL)"
+            " AND (composio_toolkit IS NULL) = (auth_type <> 'COMPOSIO')",
+            name="ck_mcp_server_one_source",
+        ),
     )
 
     def __repr__(self) -> str:
         return f"<MCPServer(id={self.id}, user_id={self.user_id}, name={self.name!r})>"
+
+    @property
+    def server_url(self) -> str:
+        """The remote MCP server this Connector reaches — for the paths that
+        only a remote server takes (probe, OAuth discovery and exchange). A
+        Composio app never reaches them, so a missing URL here is a bug."""
+        if self.url is None:
+            raise AssertionError(f"Connector {self.id} is a Composio app and has no URL")
+        return self.url

@@ -7,6 +7,12 @@ worker resolves url + decrypted credential live by id at turn time.
 OAuth connectors (auth_type=OAUTH) can't be probed pre-authorization: create
 just registers/stores the OAuth client, then a separate authorize → provider →
 callback flow obtains and stores the tokens (see ``app.services.mcp.authorization``).
+
+Composio apps (auth_type=COMPOSIO) come only from the catalog and have no URL
+to probe: create stores the row disconnected, the same ``/authorizations``
+sends the user to the app's consent page, and ``/composio-authorizations``
+finishes it and lists the app's read-only tools (see
+``app.services.connector.composio``).
 """
 
 import json
@@ -55,10 +61,11 @@ from app.schemas.mcp_server import (
     OAuthCallbackRequest,
 )
 from app.services import localized_text
-from app.services.connector import catalog
+from app.services.connector import catalog, composio
 from app.services.crypto import encrypt_secret, open_secret
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale
 from app.services.mcp import authorization, grant, oauth
+from app.services.mcp.authorization import Defer
 from app.services.mcp.probe import ProbeResult, probe
 from config import settings
 
@@ -226,9 +233,7 @@ async def create_connector(
         _apply_probe(connector, result)
 
     db.add(connector)
-    # ``connector.name``, not ``body.name`` — the catalog path takes its name
-    # from the entry, so the body's is None there.
-    await _commit_or_conflict(db, connector.url)
+    await _commit_or_conflict(db, connector)
     await db.refresh(connector)
     return _to_response(connector)
 
@@ -242,17 +247,59 @@ async def create_connector_authorization(
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ConnectorAuthorizationResponse:
-    """Begin the OAuth authorization-code flow — returns the provider URL to open.
+    """Begin authorizing — returns the provider URL to open.
 
-    Re-callable to reconnect a revoked connector; see
-    :func:`app.services.mcp.authorization.start`.
+    Re-callable to reconnect a revoked connector. An OAuth Connector runs the
+    authorization-code flow (:func:`app.services.mcp.authorization.start`),
+    which ends at ``/connectors/oauth/callback``; a Composio app sends the
+    user to Composio's consent page
+    (:func:`app.services.connector.composio.begin_authorization`), which ends
+    at ``/connectors/{id}/composio-authorizations``.
     """
     connector = await _get_owned_connector(db, connector_id, current_user.id)
-    if connector.auth_type != MCPServerAuthType.OAUTH:
+    if connector.auth_type == MCPServerAuthType.OAUTH:
+        authorization_url = await authorization.start(db, redis, connector)
+    elif connector.auth_type == MCPServerAuthType.COMPOSIO:
+        authorization_url = await composio.begin_authorization(db, redis, connector)
+    else:
         raise ConnectorNotOAuthError("connector is not an OAuth connector")
-    return ConnectorAuthorizationResponse(
-        authorization_url=await authorization.start(db, redis, connector)
-    )
+    return ConnectorAuthorizationResponse(authorization_url=authorization_url)
+
+
+@router.post("/connectors/{connector_id}/composio-authorizations")
+@limiter.limit("30/minute")
+async def create_connector_composio_authorization(
+    request: Request,
+    connector_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> ConnectorResponse:
+    """Finish authorizing a Composio app, once the user is back from its
+    consent page: record the grant, connect the Connector, and list the
+    app's read-only tools.
+
+    No body: the grant to finish is the one this Connector started last,
+    kept server-side — nothing the browser brings back is trusted. The
+    grant it replaces, on a re-authorization, is revoked after the commit.
+    """
+    connector = await _get_owned_connector(db, connector_id, current_user.id)
+    if connector.auth_type != MCPServerAuthType.COMPOSIO:
+        raise ConnectorNotOAuthError("connector is not a Composio app")
+    grant = await composio.finish_authorization(db, redis, connector)
+    try:
+        connector = await _get_owned_connector(db, connector_id, current_user.id)
+    except ConnectorNotFoundError:
+        # Deleted while the user was at the provider: the grant has no row.
+        background_tasks.add_task(composio.revoke, grant.account_id)
+        raise
+    replaced = composio.record_grant(connector, grant)
+    await db.commit()
+    if replaced is not None:
+        background_tasks.add_task(composio.revoke, replaced)
+    await db.refresh(connector)
+    return _to_response(connector)
 
 
 @router.post("/connectors/oauth/callback")
@@ -332,7 +379,6 @@ async def update_connector(
     # and reading ``connector.auth_type`` before the switch would say the
     # opposite. Hoisting the values names them once, so the decision below and
     # the write further down cannot disagree about what this PATCH produces.
-    next_url = changed_url if changed_url is not None else connector.url
     next_auth_type = changed_auth if changed_auth is not None else connector.auth_type
     new_credential = (
         _credential_plaintext(changed_auth, body.credential, body.header_name)
@@ -349,6 +395,9 @@ async def update_connector(
             new_credential if auth_changed else _decrypt_or_none(connector.encrypted_credential)
         )
         await release_connection(db)
+        # Read here, not hoisted beside the auth type: a Composio app has no
+        # URL, and reaches this branch never (``_reject_unprovisionable``).
+        next_url = changed_url if changed_url is not None else connector.server_url
         probed = await probe(next_url, next_auth_type, probe_credential)
         connector = await _get_owned_connector(db, connector_id, current_user.id)
 
@@ -364,7 +413,7 @@ async def update_connector(
             # what the provider delegated to us goes back, and reconnecting asks
             # for it again. How to *ask* is kept, which is the whole difference
             # from deleting the Connector.
-            await authorization.release(redis, connector, defer=background_tasks.add_task)
+            await _release_grant(redis, connector, defer=background_tasks.add_task)
         connector.connected = body.connected
     if body.disabled_tools is not None:
         # Not validated against the live tool list: that would cost a network
@@ -404,7 +453,7 @@ async def update_connector(
     if probed is not None:
         _apply_probe(connector, probed)
 
-    await _commit_or_conflict(db, connector.url)
+    await _commit_or_conflict(db, connector)
     await db.refresh(connector)
     return _to_response(connector)
 
@@ -428,10 +477,10 @@ def _reject_connecting_without_a_grant(connector: MCPServer) -> None:
     Only reachable through the API: the UI routes such a click to the authorize
     flow. That is exactly why it is here — the invariant should not depend on a
     client choosing to honour it.
+
+    A Composio app is the same case: disconnecting it gives its grant up too.
     """
-    if connector.auth_type != MCPServerAuthType.OAUTH:
-        return
-    if connector.oauth_tokens_encrypted is None:
+    if not _is_authorized(connector):
         raise ConnectorNotAuthorizedError(
             "this connector isn't authorized; authorize it rather than connecting it"
         )
@@ -458,7 +507,16 @@ def _reject_unprovisionable(
 
     Refusing says so up front, rather than half-clearing the row and leaving
     the user to discover that Reconnect now fails.
+
+    A Composio app takes neither change at all: it has no endpoint to point
+    elsewhere, and its grant is Composio's whatever auth type is asked for.
     """
+    if connector.auth_type == MCPServerAuthType.COMPOSIO and (
+        body.url is not None or body.auth_type is not None
+    ):
+        raise ConnectorOAuthChangeUnsupportedError(
+            "a Composio app's URL and auth can't be changed; it has neither of its own"
+        )
     if body.auth_type == MCPServerAuthType.OAUTH:
         raise ConnectorOAuthChangeUnsupportedError(
             "changing a connector to OAuth isn't supported; create a new OAuth connector"
@@ -510,14 +568,22 @@ async def create_connector_tool_listing(
     current list without disconnecting and reconnecting.
 
     Probes with the stored credential; for OAuth the access token is the
-    bearer, exactly as the callback does.
+    bearer, exactly as the callback does. A Composio app is not probed: its
+    read-only tools are listed again from Composio, and the list is what the
+    worker allows.
     """
     connector = await _get_owned_connector(db, connector_id, current_user.id)
-    auth_type, credential = _probe_credential(connector)
-    await release_connection(db)
-    result = await probe(connector.url, auth_type, credential)
-    connector = await _get_owned_connector(db, connector_id, current_user.id)
-    _apply_probe(connector, result)
+    if connector.auth_type == MCPServerAuthType.COMPOSIO:
+        await release_connection(db)
+        tools = await composio.list_tools(connector)
+        connector = await _get_owned_connector(db, connector_id, current_user.id)
+        composio.apply_tools(connector, tools)
+    else:
+        auth_type, credential = _probe_credential(connector)
+        await release_connection(db)
+        result = await probe(connector.server_url, auth_type, credential)
+        connector = await _get_owned_connector(db, connector_id, current_user.id)
+        _apply_probe(connector, result)
     await db.commit()
     await db.refresh(connector)
     return _to_response(connector)
@@ -537,7 +603,7 @@ async def delete_connector(
     # the provider has to be told. Clearing columns on a row about to be deleted
     # is redundant, and left in anyway: one call at all three endings is worth
     # more than saving three assignments at one of them.
-    await authorization.release(redis, connector, defer=background_tasks.add_task)
+    await _release_grant(redis, connector, defer=background_tasks.add_task)
     await db.delete(connector)
     await db.commit()
 
@@ -566,7 +632,11 @@ async def _build_catalog_connector(
         locale,
         encrypted_credential=(encrypt_secret(credential) if credential is not None else None),
     )
-    await _reject_duplicate_url(db, user_id, connector.url)
+    if connector.composio_toolkit is not None:
+        # Nothing to probe or register: the grant comes from authorizing it.
+        await _reject_duplicate_app(db, user_id, connector.composio_toolkit)
+        return connector
+    await _reject_duplicate_url(db, user_id, connector.server_url)
     # Decrypted before the connection is released: ``entry`` belongs to this
     # session, and a Fernet failure should surface as the usual
     # credential-unreadable error, not as a lazy-load surprise later.
@@ -590,14 +660,14 @@ async def _build_catalog_connector(
             connector.oauth_client_encrypted,
             connector.oauth_metadata,
         ) = await authorization.register_client(
-            url=connector.url,
+            url=connector.server_url,
             scope=connector.oauth_scope,
             client_id=entry.oauth_client_id,
             client_secret=client_secret,
         )
     else:
         result = await probe(
-            connector.url,
+            connector.server_url,
             connector.auth_type,
             _credential_plaintext(connector.auth_type, credential, None),
         )
@@ -635,11 +705,25 @@ async def _build_oauth_connector(
 
 def _to_response(connector: MCPServer) -> ConnectorResponse:
     response = ConnectorResponse.model_validate(connector)
-    response.authorized = (
-        connector.auth_type != MCPServerAuthType.OAUTH
-        or connector.oauth_tokens_encrypted is not None
-    )
+    response.authorized = _is_authorized(connector)
     return response
+
+
+def _is_authorized(connector: MCPServer) -> bool:
+    """Whether the Connector holds the grant its auth type needs; true for
+    the auth types that need none."""
+    if connector.auth_type == MCPServerAuthType.OAUTH:
+        return connector.oauth_tokens_encrypted is not None
+    if connector.auth_type == MCPServerAuthType.COMPOSIO:
+        return connector.composio_account_id is not None
+    return True
+
+
+async def _release_grant(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
+    """Give up whatever grant the Connector holds — an OAuth one here, or a
+    Composio app's. Each is inert for the other kind of row."""
+    await authorization.release(redis, connector, defer=defer)
+    await composio.release(redis, connector, defer=defer)
 
 
 async def _probe_after_authorization(db: AsyncSession, connector: MCPServer) -> None:
@@ -656,7 +740,7 @@ async def _probe_after_authorization(db: AsyncSession, connector: MCPServer) -> 
     """
     result: ProbeResult | None
     try:
-        result = await probe(connector.url, *_probe_credential(connector))
+        result = await probe(connector.server_url, *_probe_credential(connector))
     except Exception:
         logger.warning(
             "Connector %s authorized but could not be reached; marking it",
@@ -799,11 +883,23 @@ async def _reject_duplicate_url(
         raise ConnectorUrlConflictError(f"a connector for {url} already exists for this user")
 
 
-async def _commit_or_conflict(db: AsyncSession, url: str) -> None:
+async def _reject_duplicate_app(db: AsyncSession, user_id: int, toolkit: str) -> None:
+    """:func:`_reject_duplicate_url` for a Composio app: one per user, held
+    under ``uq_mcp_server_user_id_composio_toolkit``."""
+    stmt = select(MCPServer.id).where(
+        MCPServer.user_id == user_id,
+        MCPServer.composio_toolkit == toolkit,
+    )
+    if (await db.execute(stmt)).first() is not None:
+        raise ConnectorUrlConflictError(f"a connector for {toolkit} already exists for this user")
+
+
+async def _commit_or_conflict(db: AsyncSession, connector: MCPServer) -> None:
+    source = connector.url or connector.composio_toolkit
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise ConnectorUrlConflictError(
-            f"a connector for {url} already exists for this user"
+            f"a connector for {source} already exists for this user"
         ) from exc

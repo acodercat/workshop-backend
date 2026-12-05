@@ -185,6 +185,35 @@ composio_api_key=ak_…
 - `mail_authorization_return_url` 必须是用户浏览器能打开的前端地址，本地是 `http://localhost:3366/api/mail-accounts/callback`。
 - 任何一项没配，连接器页就不出现邮箱；不影响其它功能。
 
+## Composio 应用连接器（Google 全家、Slack、研发类，只读）
+
+用同一个 Composio 项目 key。后端另加一项回调地址，没有它（或没有 key）目录里就不出现这些应用：
+
+```bash
+# 后端 .env
+connector_authorization_return_url=https://office-test.hkgai.net/api/connectors/composio/callback
+# 本地是 http://localhost:3366/api/connectors/composio/callback
+```
+
+每个应用的授权配置 id 存在它的目录项上，不进 `.env`。目录项用脚本建，每个 Composio 项目每个应用只建一次（会在 Composio 里建一个托管授权配置、取它的 logo，写入的目录项**默认不发布**）。共享库上建一次，本地和服务器就都有：
+
+```bash
+cd backend-office
+for args in \
+  "googledrive|Google Drive" "googledocs|Google Docs" "googlesheets|Google Sheets" \
+  "googlecalendar|Google Calendar" "googleslides|Google Slides" "googletasks|Google Tasks" \
+  "slack|Slack" "github|GitHub" "linear|Linear" "jira|Jira" "confluence|Confluence"; do
+  uv run python -m scripts.manage_connector_catalog add-composio \
+    --toolkit "${args%%|*}" --name "${args#*|}"   # 可加 --name-i18n "zh-CN=…" --category 名称
+done
+uv run python -m scripts.manage_connector_catalog list          # 应用显示为 composio:<toolkit>
+uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
+```
+
+- 目录里已经有一个远程 MCP 的 Linear（OAuth，已发布）。两个都发布会出现两张 Linear 卡片，发布 Composio 的 Linear 前先决定留哪个。
+- 工具只取 Composio 标为只读（`readOnlyHint`）且不带 `destructiveHint` 的，连上时写进 `tools_preview`，worker 只放行这里面的工具。GitHub 的只读工具约 700 个，只保留 256 个，Composio 标为常用的 39 个排在最前。
+- **先部署再发布**：旧代码（服务器后端、worker）不认得没有 URL 的连接器，有人连上这种连接器后，旧后端列他的连接器会出错。所以服务器后端和 worker 都换上新代码之前，不要发布这些目录项，本地也不要去连。
+
 ## 更新 worker（只在 agent-worker 有改动时）
 
 ```bash
@@ -211,7 +240,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-05）
 
-- 共享库 `hkgai_office` 在 `5861ead1afc7`（`email_draft_outcome` 表），本地与服务器的代码都认得它。
+- 共享库 `hkgai_office` 在 `7c3e9a51d2f4`（连接器加上 Composio 应用，2026-12-05）。新增的列都可空，服务器上的旧后端照常读写；但在服务器后端和 worker 部署新代码之前，库里不能有 Composio 连接器（见上一节「先部署再发布」）。
+- Composio 应用连接器：后端代码已提交，**还没部署、还没建目录项**。11 个应用（Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Linear，Jira，Confluence）等 worker、前端完成后再用 `add-composio` 建出；本地和服务器的 `.env` 都还没有 `connector_authorization_return_url`。
 - 服务器后端：`office@99bb75a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）。
 - 服务器前端：`office@47b78c4`（2026-12-05 部署）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：

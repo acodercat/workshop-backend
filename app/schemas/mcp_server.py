@@ -17,9 +17,13 @@ def _require_auth_credentials(
     """Enforce the credential a given auth type needs.
 
     BEARER needs a ``credential`` (the token); HEADER needs both ``header_name``
-    and ``credential`` (the value); NONE / OAUTH need neither. Shared by the
-    create and update validators so the two can't drift.
+    and ``credential`` (the value); NONE / OAUTH need neither. COMPOSIO is
+    not the client's to choose: such a Connector is added from its catalog
+    entry, and an existing one cannot become one. Shared by the create and
+    update validators so the two can't drift.
     """
+    if auth_type == MCPServerAuthType.COMPOSIO:
+        raise ValueError("COMPOSIO Connectors are added from the catalog only.")
     if auth_type == MCPServerAuthType.BEARER and not credential:
         raise ValueError("BEARER auth requires a credential (token).")
     if auth_type == MCPServerAuthType.HEADER and not (credential and header_name):
@@ -75,7 +79,11 @@ class ConnectorResponse(BaseModel):
 
     id: int
     name: str
-    url: str
+    # Exactly one of the two: a remote MCP server's endpoint, or the Composio
+    # app (``googledrive``, ``slack``, …) the tools come from — which the
+    # client shows in place of a host.
+    url: str | None
+    composio_toolkit: str | None = None
     auth_type: str
     tool_count: int
     tools_preview: list[dict[str, str]] | None
@@ -112,8 +120,8 @@ class ConnectorResponse(BaseModel):
     # The only health signal a non-OAuth Connector has, since the flag above is
     # a verdict on an OAuth grant. Same naming rule applies.
     last_connect_failed: bool = False
-    # True unless this is an OAuth connector still awaiting authorization.
-    # Set by the endpoint layer (the ORM has no such column).
+    # True unless this is an OAuth or Composio connector still awaiting
+    # authorization. Set by the endpoint layer (the ORM has no such column).
     authorized: bool = True
     # The catalog entry this was connected from, else None. The client joins
     # the catalog on it to tell an already-connected entry from one on offer.
@@ -133,7 +141,9 @@ class ConnectorCatalogEntryResponse(BaseModel):
 
     id: int
     name: str
-    url: str
+    # As on ``ConnectorResponse``: an endpoint or a Composio app.
+    url: str | None
+    composio_toolkit: str | None
     auth_type: str
     description: str | None
     icon_url: str | None
