@@ -1,7 +1,8 @@
 """This deployment's Composio: the project key, and the name each user's
 grants are made under — shared by every feature that stands on Composio:
 mailboxes (:mod:`app.services.mail`) and the Composio app Connectors
-(:mod:`app.services.connector.composio`).
+(:mod:`app.services.connector.composio`), which grant access through one
+flow (:mod:`app.services.composio_grants`).
 
 Each accessor is None without ``composio_api_key``; the features standing
 on them then offer nothing. A feature that runs tools pins their versions

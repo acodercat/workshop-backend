@@ -38,11 +38,10 @@ def events(monkeypatch) -> list[str]:
     """What happened, in order: commits and revocations."""
     happened: list[str] = []
 
-    async def revoke(grant_id: str | None) -> None:
-        if grant_id is not None:
-            happened.append(f"revoke {grant_id}")
+    async def revoke(grant_id: str) -> None:
+        happened.append(f"revoke {grant_id}")
 
-    monkeypatch.setattr(endpoint.accounts, "revoke", revoke)
+    monkeypatch.setattr(endpoint.composio_grants, "revoke", revoke)
     return happened
 
 
@@ -119,12 +118,16 @@ class TestConnecting:
         assert events == ["revoke ca_new"]
 
 
-async def test_disconnecting_revokes_the_grant_after_the_commit(monkeypatch, events) -> None:
-    monkeypatch.setattr(endpoint.accounts, "disconnect", AsyncMock(return_value="ca_now"))
+async def test_disconnecting_revokes_the_grants_after_the_commit(monkeypatch, events) -> None:
+    monkeypatch.setattr(
+        endpoint.accounts, "disconnect", AsyncMock(return_value=["ca_now", "ca_pending"])
+    )
 
-    await endpoint.disconnect_mail_account(account_id=3, db=_db(events), current_user=USER)
+    await endpoint.disconnect_mail_account(
+        account_id=3, db=_db(events), redis=None, current_user=USER
+    )
 
-    assert events == ["commit", "revoke ca_now"]
+    assert events == ["commit", "revoke ca_now", "revoke ca_pending"]
 
 
 class TestSessionSwitches:

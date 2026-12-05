@@ -1,22 +1,10 @@
 """Connectors whose tools come from a Composio app: authorizing one, and
 choosing what it may do.
 
-Authorizing takes two requests around a visit to the app's consent page,
-like a mailbox's (:mod:`app.services.mail.accounts`).
-:func:`begin_authorization` starts a grant and remembers, in Redis, which
-one this Connector is waiting for; :func:`finish_authorization`, called
-when the user comes back, takes it, reads it back, lists the app's tools
-and records the grant. Nothing the browser brings back is trusted: the
-grant is the one this Connector started last, and Composio is asked whose
-it is.
-
-Two keys per Connector, because a finish and the changes that end an
-authorization meet at different moments. The *pending* key is taken as a
-finish starts, so a replayed return finds nothing. The *awaited* key
-outlives that, and is what :func:`release` — disconnecting, deleting —
-clears: a finish re-reads it under the row lock just before writing, so an
-authorization the Connector stopped waiting for while the user was at the
-provider, or one a newer attempt replaced, lands nothing.
+Authorizing is the shared Composio flow (:mod:`app.services.composio_grants`)
+with this Connector as its slot; what is the Connector's own is listing the
+app's tools before the grant is recorded — a grant whose tools cannot be
+listed is of no use yet, and is not kept.
 
 **Read-only.** Only an app's tools that Composio tags read-only, and not
 destructive or deprecated, are offered (:func:`_offered_tools`); that list
@@ -24,13 +12,9 @@ is ``tools_preview``, and the worker exposes nothing outside it. What an
 agent reads may have been written by someone else, and must not be able to
 steer it into writing, sending or deleting anything.
 
-**No grant is left behind**, as with mailboxes: one that will not become
-the Connector's is revoked here; one a change put out of use — replaced by
-a re-authorization, or released by a disconnect or a delete — is revoked
-after the change commits.
+A grant a change put out of use — replaced by a re-authorization, or
+released by a disconnect or a delete — is revoked after the change commits.
 """
-
-import logging
 
 import redis.asyncio as aioredis
 from sqlalchemy import select
@@ -46,19 +30,16 @@ from app.errors import (
     ConnectorNotFoundError,
     OAuthNotConfiguredError,
 )
-from app.integrations.composio.accounts import ComposioAccounts
 from app.integrations.composio.client import ComposioUnavailableError
 from app.integrations.composio.toolkits import AppTool, ComposioToolkits
 from app.models.mcp_server import MCPServer
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
-from app.services.composio import composio_accounts, composio_toolkits, composio_user_id
+from app.services import composio_grants
+from app.services.composio import composio_toolkits, composio_user_id
+from app.services.composio_grants import Refusals, Slot
 from app.services.mcp.authorization import Defer
 from config import settings
 
-logger = logging.getLogger(__name__)
-
-# Longer than a user takes at a consent page; the same as a mailbox's.
-_PENDING_TTL_SECONDS = 600
 # A tool's description as the preview keeps it — the probe's bound.
 _MAX_DESCRIPTION_CHARS = 500
 # Every offered tool's schema enters the model's context on every step of a
@@ -79,30 +60,33 @@ def offered() -> bool:
     return bool(settings.composio_api_key and settings.connector_authorization_return_url)
 
 
-def _pending_key(connector_id: int) -> str:
-    """The grant this Connector's next finish takes. One per Connector: a
-    second attempt replaces the first, so finishing takes the one started
-    last."""
-    return f"connector_composio_authorization:{connector_id}"
+_REFUSALS = Refusals(
+    unavailable=ConnectorAppUnavailableError,
+    expired=ConnectorAuthorizationExpiredError,
+    incomplete=ConnectorAuthorizationIncompleteError,
+    superseded=ConnectorAuthorizationSupersededError,
+)
 
 
-def _awaited_key(connector_id: int) -> str:
-    """The grant this Connector is waiting for, until it stops waiting."""
-    return f"connector_composio_awaited:{connector_id}"
+def _slot(connector_id: int, user_id: int) -> Slot:
+    """What a Connector's grant is for: one per Connector, so a second
+    attempt replaces the first."""
+    return Slot(
+        key=f"connector:{connector_id}", owner_id=composio_user_id(user_id), refusals=_REFUSALS
+    )
 
 
-def _stored_account_id(stored: object) -> str | None:
-    """An account id as Redis hands it back (see ``mail.accounts``)."""
-    if stored is None:
-        return None
-    return stored.decode() if isinstance(stored, bytes) else str(stored)
-
-
-def _services() -> tuple[ComposioAccounts, ComposioToolkits]:
-    accounts, toolkits = composio_accounts(), composio_toolkits()
-    if not offered() or accounts is None or toolkits is None:
+def _require_offered() -> None:
+    if not offered():
         raise OAuthNotConfiguredError("Composio apps are not set up on this deployment")
-    return accounts, toolkits
+
+
+def _toolkits() -> ComposioToolkits:
+    _require_offered()
+    toolkits = composio_toolkits()
+    if toolkits is None:
+        raise AssertionError("composio_api_key is set, so the listing exists")
+    return toolkits
 
 
 def _toolkit(connector: MCPServer) -> str:
@@ -115,9 +99,7 @@ def _toolkit(connector: MCPServer) -> str:
 
 async def begin_authorization(db: AsyncSession, redis: aioredis.Redis, connector: MCPServer) -> str:
     """Start a grant for ``connector``'s app; returns the consent page to
-    send the user to. An attempt this replaces is revoked: finished late in
-    another tab, it would otherwise be a grant nothing names. Releases the
-    connection.
+    send the user to. Releases the connection.
 
     Raises:
         OAuthNotConfiguredError: Composio apps are not set up here.
@@ -125,7 +107,7 @@ async def begin_authorization(db: AsyncSession, redis: aioredis.Redis, connector
             catalog, which is where its auth config lives.
         ConnectorAppUnavailableError: Composio could not be reached.
     """
-    accounts, _ = _services()
+    _require_offered()
     toolkit = _toolkit(connector)
     # By app rather than by ``catalog_id``: an unpublished entry still
     # authorizes the Connectors already made from it, and the config is the
@@ -139,30 +121,20 @@ async def begin_authorization(db: AsyncSession, redis: aioredis.Redis, connector
         raise ConnectorCatalogEntryNotFoundError(
             f"no catalog entry offers the Composio app {toolkit!r}"
         )
-    connector_id, owner = connector.id, composio_user_id(connector.user_id)
-    return_url = f"{settings.connector_authorization_return_url}?connector={connector_id}"
+    slot = _slot(connector.id, connector.user_id)
+    return_url = f"{settings.connector_authorization_return_url}?connector={connector.id}"
     await release_connection(db)
-    try:
-        link = await accounts.link(owner, auth_config_id, return_url)
-    except ComposioUnavailableError as error:
-        raise ConnectorAppUnavailableError(str(error)) from error
-    superseded = _stored_account_id(
-        await redis.set(
-            _pending_key(connector_id), link.account_id, ex=_PENDING_TTL_SECONDS, get=True
-        )
+    return await composio_grants.begin(
+        redis, slot, auth_config_id=auth_config_id, return_url=return_url
     )
-    await redis.set(_awaited_key(connector_id), link.account_id, ex=_PENDING_TTL_SECONDS)
-    if superseded is not None:
-        await revoke(superseded)
-    return link.authorization_url
 
 
 async def finish_authorization(
     db: AsyncSession, redis: aioredis.Redis, connector: MCPServer, *, defer: Defer
 ) -> MCPServer:
-    """Take the grant ``connector`` is waiting for, check it, list the app's
-    tools, and make it the Connector's; returns the row, committed. The
-    grant it replaced is revoked through ``defer`` — after the commit.
+    """Take the grant ``connector`` is waiting for, list the app's tools,
+    and make it the Connector's; returns the row, committed. The grant it
+    replaced is revoked through ``defer`` — after the commit.
 
     Raises:
         OAuthNotConfiguredError: Composio apps are not set up here.
@@ -174,80 +146,35 @@ async def finish_authorization(
         ConnectorAppUnavailableError: Composio could not be reached, or
             answered for someone else.
     """
-    accounts, toolkits = _services()
+    toolkits = _toolkits()
     connector_id, user_id, toolkit = connector.id, connector.user_id, _toolkit(connector)
-    # Taken, not read: the same return replayed — a reload, a second tab —
-    # finds nothing to finish.
-    account_id = _stored_account_id(await redis.getdel(_pending_key(connector_id)))
-    if account_id is None:
-        raise ConnectorAuthorizationExpiredError("No authorization in progress")
+    slot = _slot(connector_id, user_id)
     # Composio answers next, for as long as it takes; the row is re-read
     # under a lock before anything is written to it.
     await release_connection(db)
-    try:
-        account = await accounts.read(account_id)
-    except ComposioUnavailableError as error:
-        await revoke(account_id)
-        raise ConnectorAppUnavailableError(str(error)) from error
-    owner = composio_user_id(user_id)
-    if account.owner_id != owner:
-        # The id came from this Connector's own ``begin``, so this is
-        # Composio misbehaving, not the user — and the grant is not ours to
-        # revoke.
-        logger.error("Composio account %s is not under %s", account_id, owner)
-        raise ConnectorAppUnavailableError("Composio answered for another user")
-    if not account.active:
-        await revoke(account_id)
-        raise ConnectorAuthorizationIncompleteError("The provider did not grant access")
-    try:
-        tools = _offered_tools(await toolkits.tools(toolkit, read_only=True))
-    except ComposioUnavailableError as error:
-        # Without the list the worker would expose nothing; a grant that
-        # cannot be used yet is not kept.
-        await revoke(account_id)
-        raise ConnectorAppUnavailableError(str(error)) from error
-
-    try:
-        connector = await _locked_if_awaiting(db, redis, connector_id, user_id, account_id)
-    except (
-        ConnectorNotFoundError,
-        ConnectorAuthorizationExpiredError,
-        ConnectorAuthorizationSupersededError,
-    ):
-        await revoke(account_id)
-        raise
-    replaced = connector.composio_account_id
-    connector.composio_account_id = account_id
-    connector.connected = True
-    # A new grant is what both flags were asking for.
-    connector.oauth_reauthorization_required = False
-    connector.last_connect_failed = False
-    apply_tools(connector, tools)
-    await db.commit()
+    async with composio_grants.finishing(redis, slot) as grant:
+        try:
+            tools = _offered_tools(await toolkits.tools(toolkit, read_only=True))
+        except ComposioUnavailableError as error:
+            raise ConnectorAppUnavailableError(str(error)) from error
+        # ``populate_existing`` so the row is the one read under the lock,
+        # not the identity map's copy from before Composio answered.
+        locked = await db.get(MCPServer, connector_id, with_for_update=True, populate_existing=True)
+        if locked is None or locked.user_id != user_id:
+            raise ConnectorNotFoundError("Connector not found.")
+        await grant.still_awaited(redis)
+        replaced = locked.composio_account_id
+        locked.composio_account_id = grant.account_id
+        locked.composio_user_id = slot.owner_id
+        locked.connected = True
+        # A new grant is what both flags were asking for.
+        locked.oauth_reauthorization_required = False
+        locked.last_connect_failed = False
+        apply_tools(locked, tools)
+        await db.commit()
     if replaced is not None:
-        defer(revoke, replaced)
-    return connector
-
-
-async def _locked_if_awaiting(
-    db: AsyncSession, redis: aioredis.Redis, connector_id: int, user_id: int, account_id: str
-) -> MCPServer:
-    """The Connector, locked until the commit, if it still waits for
-    ``account_id``. ``populate_existing`` so the row is the one read under
-    the lock, not the identity map's copy from before Composio answered."""
-    connector = await db.get(MCPServer, connector_id, with_for_update=True, populate_existing=True)
-    if connector is None or connector.user_id != user_id:
-        raise ConnectorNotFoundError("Connector not found.")
-    awaited = _stored_account_id(await redis.get(_awaited_key(connector_id)))
-    if awaited is None:
-        raise ConnectorAuthorizationExpiredError(
-            "this connector is no longer waiting to be authorized; connect it again to start over"
-        )
-    if awaited != account_id:
-        raise ConnectorAuthorizationSupersededError(
-            "a newer authorization was started for this connector; finish that one instead"
-        )
-    return connector
+        defer(composio_grants.revoke, replaced)
+    return locked
 
 
 async def list_tools(connector: MCPServer) -> list[dict[str, str]]:
@@ -257,9 +184,8 @@ async def list_tools(connector: MCPServer) -> list[dict[str, str]]:
         OAuthNotConfiguredError: Composio apps are not set up here.
         ConnectorAppUnavailableError: Composio could not be reached.
     """
-    _, toolkits = _services()
     try:
-        return _offered_tools(await toolkits.tools(_toolkit(connector), read_only=True))
+        return _offered_tools(await _toolkits().tools(_toolkit(connector), read_only=True))
     except ComposioUnavailableError as error:
         raise ConnectorAppUnavailableError(str(error)) from error
 
@@ -278,27 +204,12 @@ async def release(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) 
     Composio app."""
     if connector.composio_toolkit is None:
         return
-    pending = _stored_account_id(await redis.getdel(_pending_key(connector.id)))
-    # What a finish already past taking the pending key checks before it
-    # writes: with this gone, that finish lands nothing.
-    await redis.delete(_awaited_key(connector.id))
+    pending = await composio_grants.release(redis, _slot(connector.id, connector.user_id))
     for account_id in (pending, connector.composio_account_id):
         if account_id is not None:
-            defer(revoke, account_id)
+            defer(composio_grants.revoke, account_id)
     connector.composio_account_id = None
-
-
-async def revoke(account_id: str) -> None:
-    """Revoke a grant no Connector names. Best effort: an account left at
-    Composio reads nothing of ours — no row names it, so no turn is handed
-    it — and is logged for cleanup."""
-    accounts = composio_accounts()
-    if accounts is None:
-        return
-    try:
-        await accounts.revoke(account_id)
-    except ComposioUnavailableError as error:
-        logger.warning("Could not revoke Composio account %s: %s", account_id, error)
+    connector.composio_user_id = None
 
 
 def _offered_tools(tools: list[AppTool]) -> list[dict[str, str]]:

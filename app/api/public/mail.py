@@ -25,6 +25,7 @@ from app.schemas.mail import (
     MailAuthorizationResponse,
     MailProviderResponse,
 )
+from app.services import composio_grants
 from app.services.mail import accounts
 from app.services.mail.deployment import offered_providers
 
@@ -76,10 +77,11 @@ async def connect_mail_account(
     try:
         await db.commit()
     except Exception:
-        await accounts.revoke(grant_id)
+        await composio_grants.revoke(grant_id)
         raise
     await db.refresh(account)
-    await accounts.revoke(replaced)
+    if replaced is not None:
+        await composio_grants.revoke(replaced)
     return MailAccountResponse.of(account)
 
 
@@ -87,10 +89,12 @@ async def connect_mail_account(
 async def disconnect_mail_account(
     account_id: int,
     db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
     """Disconnect the caller's mailbox: every session stops reading it, and
-    the grant is revoked."""
-    grant_id = await accounts.disconnect(db, current_user.id, account_id)
+    its grant — and any reconnect in progress — is revoked."""
+    grant_ids = await accounts.disconnect(db, redis, current_user.id, account_id)
     await db.commit()
-    await accounts.revoke(grant_id)
+    for grant_id in grant_ids:
+        await composio_grants.revoke(grant_id)

@@ -1227,6 +1227,17 @@ class ConnectorCatalogUrlTakenError(AppError):
     error_type = "connector_catalog_url_taken"
 
 
+class ConnectorCatalogAppRefusedError(AppError):
+    """The catalog will not offer this Composio app: Gmail and Outlook are
+    mailboxes (see *Mail accounts*), whose mail the worker hands the agent
+    as untrusted data and which only the user's click sends from. Their raw
+    tools as a Connector would bypass both. 400: connect a mailbox
+    instead."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "connector_catalog_app_refused"
+
+
 class ConnectorCatalogSourceFixedError(AppError):
     """An edit would give a Composio app's catalog entry a URL or another
     auth type. 400: an app has no endpoint of its own and its grant is

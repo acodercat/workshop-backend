@@ -24,11 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     CategoryNotFoundError,
+    ConnectorCatalogAppRefusedError,
     ConnectorCatalogCredentialError,
     ConnectorCatalogEntryNotFoundError,
     ConnectorCatalogSourceFixedError,
     ConnectorCatalogUrlTakenError,
 )
+from app.integrations.mail.composio import MAIL_TOOLKITS
 from app.models.connector_category import ConnectorCategory
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
@@ -115,12 +117,12 @@ async def create_composio_entry(
 
     ``auth_config_id`` is the Composio auth config users consent through,
     created beforehand (``scripts/manage_connector_catalog.py add-composio``
-    does both). Raises :class:`ConnectorCatalogUrlTakenError` for an app the
-    catalog already offers — check with :func:`assert_toolkit_free` before
-    creating the config, which would otherwise be left unused — and
-    :class:`CategoryNotFoundError` for a category it does not hold.
+    does both). Raises what :func:`assert_toolkit_offerable` does — check
+    with it before creating the config, which would otherwise be left
+    unused — and :class:`CategoryNotFoundError` for a category it does not
+    hold.
     """
-    await assert_toolkit_free(db, toolkit)
+    await assert_toolkit_offerable(db, toolkit)
     await _assert_category_exists(db, category_id)
     entry = MCPServerCatalogEntry(
         name=name,
@@ -340,9 +342,17 @@ async def _assert_url_free(db: AsyncSession, url: str) -> None:
         raise ConnectorCatalogUrlTakenError(f"The catalog already offers {url}.")
 
 
-async def assert_toolkit_free(db: AsyncSession, toolkit: str) -> None:
-    """Refuse a Composio app the catalog already offers — the same check as
-    :func:`_assert_url_free`, for the other source."""
+async def assert_toolkit_offerable(db: AsyncSession, toolkit: str) -> None:
+    """Refuse a Composio app the catalog must not offer: one it already
+    offers — the same check as :func:`_assert_url_free`, for the other
+    source — or a mail toolkit. Gmail and Outlook are mailboxes: as a
+    Connector their raw tools would reach the agent without the worker
+    wrapping mail as untrusted data, and their send tools without the
+    user's click."""
+    if toolkit in MAIL_TOOLKITS:
+        raise ConnectorCatalogAppRefusedError(
+            f"{toolkit!r} is a mailbox: connect it under mail accounts, not as a Connector."
+        )
     if await db.scalar(
         select(MCPServerCatalogEntry.id).where(MCPServerCatalogEntry.composio_toolkit == toolkit)
     ):

@@ -141,7 +141,7 @@ async def _add_composio(db: AsyncSession, args: argparse.Namespace) -> int:
         if category_id is None:
             return 1
     try:
-        await catalog.assert_toolkit_free(db, args.toolkit)
+        await catalog.assert_toolkit_offerable(db, args.toolkit)
         icon_url = await toolkits.logo(args.toolkit)
         auth_config_id = await create_auth_config(
             client, args.toolkit, f"HKGAI Office {args.toolkit}"

@@ -1,4 +1,4 @@
-"""Which implementations and providers a deployment's settings give
+"""Which providers and outbox a deployment's settings give
 (``app.services.mail.deployment``). Each is cached for the process, so every
 test starts and ends with the caches empty."""
 
@@ -10,7 +10,6 @@ from app.services.mail import deployment
 
 def _clear_caches() -> None:
     deployment._mail_client.cache_clear()
-    deployment.mail_authorizer.cache_clear()
     deployment.mail_outbox.cache_clear()
 
 

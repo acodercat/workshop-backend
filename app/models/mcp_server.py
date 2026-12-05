@@ -93,6 +93,11 @@ class MCPServer(Base):
     # until the user authorizes, and again once they disconnect: Composio is
     # told to forget a grant whenever this stops naming it.
     composio_account_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The Composio user that grant was made under, written with it: the
+    # worker opens its session under this name rather than rebuilding it from
+    # a prefix it would have to keep in step with
+    # :func:`app.services.composio.composio_user_id`.
+    composio_user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auth_type: Mapped[MCPServerAuthType] = mapped_column(
         SAEnum(
             MCPServerAuthType,
@@ -294,6 +299,12 @@ class MCPServer(Base):
             "(url IS NULL) <> (composio_toolkit IS NULL)"
             " AND (composio_toolkit IS NULL) = (auth_type <> 'COMPOSIO')",
             name="ck_mcp_server_one_source",
+        ),
+        # A grant and the user it was made under go together: one without the
+        # other is a session the worker cannot open.
+        CheckConstraint(
+            "(composio_account_id IS NULL) = (composio_user_id IS NULL)",
+            name="ck_mcp_server_composio_grant",
         ),
     )
 

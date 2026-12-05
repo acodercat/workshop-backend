@@ -11,7 +11,8 @@ account* (``ca_…``) that Composio keeps the tokens of and refreshes.
 - :mod:`.accounts` — a grant's lifecycle: start one, read it back, end it.
 - :mod:`.toolkits` — which tools an app offers, as Composio describes them.
 
-Two features stand on this: mailboxes (:mod:`app.integrations.mail`) and
-the Composio app Connectors (:mod:`app.services.connector.composio`). Nothing
-here sees a user row or the database.
+Two features stand on this, granting through one flow
+(:mod:`app.services.composio_grants`): mailboxes (:mod:`app.services.mail`)
+and the Composio app Connectors (:mod:`app.services.connector.composio`).
+Nothing here sees a user row or the database.
 """
