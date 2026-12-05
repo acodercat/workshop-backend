@@ -24,8 +24,10 @@ chat's later turns until the next pass. Once it has been failing for
 moved past it — so one turn the platform will never take cannot silence the
 chat. Measured in time, not passes: a pass runs whenever any turn anywhere
 ends, so a count of passes would give up on a platform's short bad spell as
-fast as the deployment is busy. The clock is the process's own; a restart
-starts every turn's afresh.
+fast as the deployment is busy. Only failures in a row count: a pass that
+finds the turn's channel closed restarts its clock, so the time a
+connection was down is not held against the first send after it is back.
+The clock is the process's own; a restart starts every turn's afresh.
 
 Only accounts whose channel this process holds are served — a reply goes
 out on the connection its account is on.
@@ -73,11 +75,21 @@ class Outbox:
             return 0
         async with AsyncSessionLocal() as db:
             due = await _due_turns(db, list(channels))
+        # A turn no longer due — sent by a pass elsewhere, its chat moved to
+        # another session, its account gone or held by another host — is
+        # never tried here again: its clock goes with it.
+        due_ids = {turn.id for _conversation, turn in due}
+        self._failing_since = {
+            turn_id: since for turn_id, since in self._failing_since.items() if turn_id in due_ids
+        }
         sent = 0
         stalled: set[int] = set()
         for conversation, turn in due:
             channel = channels.get(conversation.account_id)
-            if conversation.id in stalled or channel is None:
+            if channel is None:
+                self._failing_since.pop(turn.id, None)
+                continue
+            if conversation.id in stalled:
                 continue
             if await self._deliver(channel, conversation, turn):
                 sent += 1
@@ -90,11 +102,18 @@ class Outbox:
     ) -> bool:
         """Send one turn and move the cursor past it, or note the failure
         and, once the turn has failed for long enough, give it up. False
-        while it is still owed."""
+        while it is still owed.
+
+        No database session is open while the platform is called: a send
+        of several pieces can take a minute, and a connection held that
+        long is one the rest of the backend waits for."""
         try:
-            async with AsyncSessionLocal() as db:
-                await _send(db, channel, conversation, turn)
-                await _advance(db, conversation, turn)
+            message = await _compose(turn)
+            if message is not None:
+                await channel.send(
+                    Recipient(conversation.external_chat_id, conversation.reply_context), message
+                )
+            await _advance(conversation, turn)
         except Exception as failure:
             failing_for = time.monotonic() - self._failing_since.setdefault(
                 turn.id, time.monotonic()
@@ -105,8 +124,7 @@ class Outbox:
             logger.error(
                 "im outbox: turn %s given up after %.0f s — %r", turn.id, failing_for, failure
             )
-            async with AsyncSessionLocal() as db:
-                await _advance(db, conversation, turn)
+            await _advance(conversation, turn)
         self._failing_since.pop(turn.id, None)
         return True
 
@@ -128,32 +146,29 @@ async def _due_turns(
     return [(conversation, turn) for conversation, turn in rows.all()]
 
 
-async def _send(
-    db: AsyncSession, channel: ChatChannel, conversation: ImConversation, turn: SessionTurn
-) -> None:
-    """Send what the chat is owed for ``turn``, if anything."""
-    blocks = await _answer_blocks(db, turn)
+async def _compose(turn: SessionTurn) -> OutboundMessage | None:
+    """What the chat is owed for ``turn``, or ``None`` if nothing."""
+    async with AsyncSessionLocal() as db:
+        blocks = await _answer_blocks(db, turn)
     markdown = render_turn(turn.status, turn.termination_reason, blocks, _signed(blocks))
     if markdown is None:
-        return
-    await channel.send(
-        Recipient(conversation.external_chat_id, conversation.reply_context),
-        OutboundMessage(idempotency_key=f"turn-{turn.id}", markdown=markdown),
-    )
+        return None
+    return OutboundMessage(idempotency_key=f"turn-{turn.id}", markdown=markdown)
 
 
-async def _advance(db: AsyncSession, conversation: ImConversation, turn: SessionTurn) -> None:
+async def _advance(conversation: ImConversation, turn: SessionTurn) -> None:
     """Move the chat's cursor past ``turn`` — never backwards, whatever
     order two passes land in."""
-    await db.execute(
-        update(ImConversation)
-        .where(
-            ImConversation.id == conversation.id,
-            ImConversation.delivered_turn_id < turn.id,
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(ImConversation)
+            .where(
+                ImConversation.id == conversation.id,
+                ImConversation.delivered_turn_id < turn.id,
+            )
+            .values(delivered_turn_id=turn.id)
         )
-        .values(delivered_turn_id=turn.id)
-    )
-    await db.commit()
+        await db.commit()
 
 
 async def _answer_blocks(db: AsyncSession, turn: SessionTurn) -> list[dict[str, Any]]:

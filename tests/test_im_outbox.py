@@ -45,6 +45,7 @@ class _Db:
     """Records statements and commits; every read answers empty."""
 
     instances: list["_Db"] = []
+    open = 0
 
     def __init__(self) -> None:
         self.statements: list = []
@@ -52,10 +53,11 @@ class _Db:
         _Db.instances.append(self)
 
     async def __aenter__(self) -> "_Db":
+        _Db.open += 1
         return self
 
     async def __aexit__(self, *_exc) -> None:
-        return None
+        _Db.open -= 1
 
     async def execute(self, statement):
         self.statements.append(statement)
@@ -68,6 +70,7 @@ class _Db:
 @pytest.fixture
 def db(monkeypatch) -> type[_Db]:
     _Db.instances = []
+    _Db.open = 0
     monkeypatch.setattr(outbox, "AsyncSessionLocal", _Db)
     return _Db
 
@@ -154,6 +157,19 @@ class TestDeliver:
         assert tries == [False] * 50 + [True]
         assert len(_cursor_moves(db)) == 1
 
+    async def test_no_database_session_is_open_while_the_platform_is_called(self, db) -> None:
+        # A send of several pieces can take a minute; a connection held
+        # that long is one the rest of the backend waits for.
+        open_during_send = []
+
+        class _Watching(FakeChannel):
+            async def send(self, to, message) -> None:
+                open_during_send.append(db.open)
+                await super().send(to, message)
+
+        assert await outbox.Outbox()._deliver(_Watching(), _conversation(), _turn(9))
+        assert open_during_send == [0]
+
     async def test_a_turn_that_owes_nothing_only_moves_the_cursor(self, db, monkeypatch) -> None:
         monkeypatch.setattr(outbox, "_answer_blocks", AsyncMock(return_value=[]))
         turn = _turn(9, SessionTurnStatus.CANCELLED)
@@ -197,6 +213,44 @@ class TestDeliverDue:
         # In order within a chat; another chat is not held up by it.
         assert attempted == [10, 12]
         assert self.sent == 1
+
+    async def test_a_pass_without_the_channel_restarts_the_turns_clock(
+        self, db, monkeypatch
+    ) -> None:
+        # Failing, then the connection down for a long while: back up, the
+        # first failed send is a new bad spell, not the end of the old one.
+        monkeypatch.setattr(
+            outbox, "_answer_blocks", AsyncMock(return_value=[{"type": "text", "content": "好"}])
+        )
+        now = [1000.0]
+        monkeypatch.setattr(outbox.time, "monotonic", lambda: now[0])
+        due = [(_conversation(1), _turn(10))]
+        monkeypatch.setattr(outbox, "_due_turns", AsyncMock(return_value=due))
+        sender = outbox.Outbox()
+        failing = FakeChannel(ChannelUnavailable("down"))
+
+        await sender.deliver_due({5: failing})
+        await sender.deliver_due({6: FakeChannel()})  # account 5's channel closed
+        now[0] += outbox._GIVE_UP_AFTER_SECONDS
+        sent = await sender.deliver_due({5: failing})
+
+        assert sent == 0
+        assert _cursor_moves(db) == []
+
+    async def test_a_turn_no_longer_due_loses_its_clock(self, db, monkeypatch) -> None:
+        monkeypatch.setattr(
+            outbox, "_answer_blocks", AsyncMock(return_value=[{"type": "text", "content": "好"}])
+        )
+        due = AsyncMock(return_value=[(_conversation(1), _turn(10))])
+        monkeypatch.setattr(outbox, "_due_turns", due)
+        sender = outbox.Outbox()
+        await sender.deliver_due({5: FakeChannel(ChannelUnavailable("down"))})
+        assert set(sender._failing_since) == {10}
+
+        due.return_value = []
+        await sender.deliver_due({5: FakeChannel()})
+
+        assert sender._failing_since == {}
 
     async def test_a_chat_whose_channel_just_closed_waits(self, monkeypatch) -> None:
         due = [(_conversation(1, account_id=6), _turn(10))]
