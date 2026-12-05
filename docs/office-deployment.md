@@ -243,7 +243,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - 共享库 `hkgai_office` 在 `9e4b2d7a6c13`（连接器加上 Composio 应用，2026-12-05），本地与服务器的代码都认得它。
 - Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。同日删除了港會通目录项（id 8，没有用户连接过），目录顺序改为这 10 个在前、原有的在后；连接器页上 Gmail、Outlook 两张邮箱卡片排最前。**还没用真实账号走过授权和智能体调用。**
 - 服务器后端：`office@38a4c4a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
-- 服务器前端：`office@6f96eb9`（2026-12-05 部署）。其他分支不再维护。
+- 服务器前端：`office@3b42942`（2026-12-05 部署）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：
   - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
   - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复；Outlook 还没用真实邮箱测过；
