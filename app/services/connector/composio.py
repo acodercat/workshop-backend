@@ -41,7 +41,6 @@ from app.integrations.composio.client import ComposioUnavailableError
 from app.integrations.composio.tools import AppTool, ComposioToolkits
 from app.models.mcp_server import MCPServer
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
-from app.schemas.mcp_server import MAX_DISABLED_TOOLS
 from app.services.composio import composio_accounts, composio_toolkits, composio_user_id
 from app.services.mcp.authorization import Defer
 from config import settings
@@ -52,6 +51,13 @@ logger = logging.getLogger(__name__)
 _PENDING_TTL_SECONDS = 600
 # A tool's description as the preview keeps it — the probe's bound.
 _MAX_DESCRIPTION_CHARS = 500
+# Every listed tool's schema enters the model's context on every step of a
+# turn, so an app offers at most this many. Most apps fit whole (Drive has 40
+# read-only tools); past it — GitHub has 693, Jira 115, Slack 72 — only the
+# ones Composio marks important are kept, a set chosen for being the useful
+# core rather than the first N of an arbitrary order. Well under
+# ``MAX_DISABLED_TOOLS``, so the user can still switch off any of them.
+_MAX_APP_TOOLS = 64
 
 
 @dataclass(frozen=True)
@@ -242,14 +248,11 @@ async def revoke(account_id: str) -> None:
 
 def _preview(tools: list[AppTool]) -> list[dict[str, str]]:
     """``tools`` in ``tools_preview``'s shape — the probe's
-    ``{"name", "description"}`` — at most as many as a user can switch off.
-
-    Composio's essentials first: past the bound (GitHub has hundreds of
-    read-only tools) they are what is kept, and they lead the list the user
-    reads either way.
-    """
-    ranked = sorted(tools, key=lambda tool: not tool.important)
+    ``{"name", "description"}`` — all of them, or for an app with more than
+    ``_MAX_APP_TOOLS`` only its important ones."""
+    if len(tools) > _MAX_APP_TOOLS:
+        tools = [tool for tool in tools if tool.important][:_MAX_APP_TOOLS]
     return [
         {"name": tool.slug, "description": tool.description[:_MAX_DESCRIPTION_CHARS]}
-        for tool in ranked[:MAX_DISABLED_TOOLS]
+        for tool in tools
     ]

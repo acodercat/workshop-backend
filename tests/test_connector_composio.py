@@ -476,15 +476,26 @@ class TestReadOnlyListing:
         with pytest.raises(ComposioUnavailableError):
             await toolkits.read_only_tools("slack")
 
-    def test_the_preview_has_the_probes_shape_essentials_first_and_bounded(self):
-        tools = [AppTool(f"T{n}", "x" * 900, important=n % 2 == 1) for n in range(300)]
+    def test_an_app_that_fits_offers_every_read_only_tool(self):
+        tools = [AppTool(f"T{n}", "x" * 900, important=n == 0) for n in range(40)]
 
         preview = composio._preview(tools)
 
-        assert len(preview) == MAX_DISABLED_TOOLS
+        assert [item["name"] for item in preview] == [f"T{n}" for n in range(40)]
         assert set(preview[0]) == {"name", "description"}
         assert len(preview[0]["description"]) == 500
-        assert all(int(item["name"][1:]) % 2 == 1 for item in preview[:150])
+
+    def test_every_offered_tool_can_be_switched_off(self):
+        # ``disabled_tools`` holds at most MAX_DISABLED_TOOLS names.
+        assert composio._MAX_APP_TOOLS <= MAX_DISABLED_TOOLS
+
+    def test_a_large_app_offers_only_its_important_tools(self):
+        # Every listed schema is in the model's context on every step.
+        tools = [AppTool(f"T{n}", "d", important=n % 10 == 0) for n in range(300)]
+
+        preview = composio._preview(tools)
+
+        assert [item["name"] for item in preview] == [f"T{n}" for n in range(0, 300, 10)]
 
 
 class TestTheCatalog:
