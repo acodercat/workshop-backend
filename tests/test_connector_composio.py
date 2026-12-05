@@ -140,6 +140,12 @@ def _db(auth_config_id: str | None = "ac_slack", row: MCPServer | None = None) -
     )
 
 
+def _locked(held: str | None) -> MagicMock:
+    """The session as a release sees it: ``scalar`` answers the locked read
+    of the grant the row holds."""
+    return MagicMock(scalar=AsyncMock(return_value=held))
+
+
 async def _begun(redis: FakeRedis, connector: MCPServer | None = None) -> None:
     await composio.begin_authorization(_db(), redis, connector or _connector())
 
@@ -255,7 +261,9 @@ class TestFinishing:
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
         row = _connector()
-        toolkits.meanwhile = lambda: composio.release(redis, row, defer=lambda *_call: None)
+        toolkits.meanwhile = lambda: composio.release(
+            _locked(None), redis, row, defer=lambda *_call: None
+        )
 
         with pytest.raises(ConnectorAuthorizationExpiredError):
             await _finish(redis, row)
@@ -307,7 +315,9 @@ class TestReleasing:
         )
         deferred: list[tuple] = []
 
-        await composio.release(redis, connector, defer=lambda *call: deferred.append(call))
+        await composio.release(
+            _locked("ca_held"), redis, connector, defer=lambda *call: deferred.append(call)
+        )
 
         assert (connector.composio_account_id, connector.composio_user_id) == (None, None)
         assert sorted(args[1] for args in deferred) == ["ca_1", "ca_held"]
@@ -319,9 +329,26 @@ class TestReleasing:
         deferred: list[tuple] = []
         connector = _connector(composio_toolkit=None, url="https://mcp.example.com/mcp")
 
-        await composio.release(FakeRedis(), connector, defer=lambda *call: deferred.append(call))
+        await composio.release(
+            _locked(None), FakeRedis(), connector, defer=lambda *call: deferred.append(call)
+        )
 
         assert deferred == []
+
+    async def test_the_grant_revoked_is_the_one_the_locked_row_names(self, accounts):
+        # A finish holding the row lock may record a newer grant than the
+        # copy this request loaded; once it lets go, that newer one is held.
+        connector = _connector(composio_account_id="ca_loaded", connected=True)
+        locked = _locked("ca_recorded_meanwhile")
+        deferred: list[tuple] = []
+
+        await composio.release(
+            locked, FakeRedis(), connector, defer=lambda *call: deferred.append(call)
+        )
+
+        assert deferred == [(composio_grants.revoke, "ca_recorded_meanwhile")]
+        statement = locked.scalar.await_args.args[0]
+        assert statement._for_update_arg is not None
 
 
 class TestTheEndpoints:
@@ -337,7 +364,9 @@ class TestTheEndpoints:
 
     async def test_deleting_revokes_the_grant(self, accounts, owned):
         tasks = BackgroundTasks()
-        db = MagicMock(delete=AsyncMock(), commit=AsyncMock())
+        db = MagicMock(
+            delete=AsyncMock(), commit=AsyncMock(), scalar=AsyncMock(return_value="ca_held")
+        )
 
         await endpoint.delete_connector(owned.id, tasks, db, FakeRedis(), MagicMock(id=USER_ID))
         await tasks()
@@ -347,7 +376,9 @@ class TestTheEndpoints:
 
     async def test_disconnecting_gives_the_grant_up(self, accounts, owned):
         tasks = BackgroundTasks()
-        db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
+        db = MagicMock(
+            commit=AsyncMock(), refresh=AsyncMock(), scalar=AsyncMock(return_value="ca_held")
+        )
 
         await endpoint.update_connector.__wrapped__(
             MagicMock(),

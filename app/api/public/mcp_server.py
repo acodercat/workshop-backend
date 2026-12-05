@@ -410,7 +410,7 @@ async def update_connector(
             # what the provider delegated to us goes back, and reconnecting asks
             # for it again. How to *ask* is kept, which is the whole difference
             # from deleting the Connector.
-            await _release_grant(redis, connector, defer=background_tasks.add_task)
+            await _release_grant(db, redis, connector, defer=background_tasks.add_task)
         connector.connected = body.connected
     if body.disabled_tools is not None:
         # Not validated against the live tool list: that would cost a network
@@ -601,7 +601,7 @@ async def delete_connector(
     # the provider has to be told. Clearing columns on a row about to be deleted
     # is redundant, and left in anyway: one call at all three endings is worth
     # more than saving three assignments at one of them.
-    await _release_grant(redis, connector, defer=background_tasks.add_task)
+    await _release_grant(db, redis, connector, defer=background_tasks.add_task)
     await db.delete(connector)
     await db.commit()
 
@@ -718,11 +718,13 @@ def _is_authorized(connector: MCPServer) -> bool:
     return True
 
 
-async def _release_grant(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
+async def _release_grant(
+    db: AsyncSession, redis: aioredis.Redis, connector: MCPServer, *, defer: Defer
+) -> None:
     """Give up whatever grant the Connector holds — an OAuth one here, or a
     Composio app's. Each is inert for the other kind of row."""
     await authorization.release(redis, connector, defer=defer)
-    await composio.release(redis, connector, defer=defer)
+    await composio.release(db, redis, connector, defer=defer)
 
 
 async def _probe_after_authorization(db: AsyncSession, connector: MCPServer) -> None:

@@ -197,15 +197,27 @@ def apply_tools(connector: MCPServer, tools: list[dict[str, str]]) -> None:
     connector.tool_count = len(tools)
 
 
-async def release(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
+async def release(
+    db: AsyncSession, redis: aioredis.Redis, connector: MCPServer, *, defer: Defer
+) -> None:
     """Give up the grant ``connector`` holds, and stop waiting for any in
     progress. The revocations run through ``defer`` — after the response,
     so after the change commits. Inert for a Connector that is not a
-    Composio app."""
+    Composio app.
+
+    The held grant is read under the row lock, not off ``connector``: a
+    finish holding that lock may be about to record a newer grant, and the
+    one to revoke is whichever the row names once it lets go. Taken before
+    the awaited key is cleared, a finish that has not reached the lock yet
+    then finds nothing awaited and lands nothing.
+    """
     if connector.composio_toolkit is None:
         return
+    held = await db.scalar(
+        select(MCPServer.composio_account_id).where(MCPServer.id == connector.id).with_for_update()
+    )
     pending = await composio_grants.release(redis, _slot(connector.id, connector.user_id))
-    for account_id in (pending, connector.composio_account_id):
+    for account_id in (pending, held):
         if account_id is not None:
             defer(composio_grants.revoke, account_id)
     connector.composio_account_id = None
