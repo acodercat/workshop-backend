@@ -250,7 +250,10 @@ class TestHold:
             await gateway._hold(5, "sealed")
 
         assert channel_cancelled.is_set()
-        assert holding.writes[0] == ("record_channel_fault", 5, ImChannelFault.UNAVAILABLE)
+        # The host that took the lease may have the account running fine:
+        # this one has no fault to write over what that one wrote.
+        assert ("record_channel_fault", 5, ImChannelFault.UNAVAILABLE) not in holding.writes
+        assert holding.waits[0] == im_gateway._RECONNECT_FLOOR_SECONDS
 
 
 class _RenewingLock:

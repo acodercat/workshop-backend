@@ -166,7 +166,13 @@ class _Gateway:
 
     async def _hold(self, account_id: int, sealed_credential: str) -> None:
         """Keep the account's channel open until its credential stops
-        working. Never raises: one account's trouble is its own."""
+        working. Never raises: one account's trouble is its own.
+
+        Faults are written only while holding the lease. A host that never
+        had it, or lost it, has nothing to say about the account: another
+        host may be running it fine, and the write — conditioned on the
+        credential, which is the same on every host — would overwrite what
+        that host wrote."""
         delay = _RECONNECT_FLOOR_SECONDS
         while True:
             opened_at = time.monotonic()
@@ -182,6 +188,9 @@ class _Gateway:
                 continue
             except _LeaseLost:
                 logger.warning("im gateway: lease on account %s lost", account_id)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, _RECONNECT_CEILING_SECONDS)
+                continue
             except (ChannelAuthExpired, CredentialUnreadable) as failure:
                 fault = (
                     ImChannelFault.AUTH_EXPIRED

@@ -10,6 +10,7 @@ from app.errors import ImAccountTakenError
 from app.integrations.im.protocol import ChannelUnavailable, Connected, Platform
 from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
+from app.services.im.platforms import PlatformNotOffered
 from tests.compiled_sql import compiled_sql
 from tests.im_fakes import FakeRedis
 
@@ -326,6 +327,18 @@ class TestRelease:
 
         await accounts.release(
             accounts.StaleCredential(Platform.WECOM, credentials.seal({"session": "s-1"}))
+        )
+
+    async def test_a_platform_no_longer_offered_is_not_an_error(self, monkeypatch) -> None:
+        # WhatsApp unbound after its bridge was taken out of the config: the
+        # account is deleted and committed, and the answer must not be a 500.
+        def not_offered(platform):
+            raise PlatformNotOffered(platform)
+
+        monkeypatch.setattr(accounts, "spec_for", not_offered)
+
+        await accounts.release(
+            accounts.StaleCredential(Platform.WHATSAPP, credentials.seal({"session": "s-1"}))
         )
 
     async def test_a_credential_that_will_not_open_is_not_an_error(self, released) -> None:

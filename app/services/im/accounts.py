@@ -24,9 +24,9 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ImAccountNotFoundError, ImAccountTakenError
-from app.integrations.im.protocol import ChannelError, Connected, Platform
+from app.integrations.im.protocol import Connected, Platform
 from app.models.im_account import ImAccount, ImAccountStatus, ImChannelFault
-from app.services.im.credentials import CredentialUnreadable, seal, unseal
+from app.services.im.credentials import seal, unseal
 from app.services.im.platforms import spec_for
 from app.services.redis import IM_ACCOUNTS_CHANNEL
 
@@ -183,12 +183,13 @@ async def release(stale: StaleCredential | None) -> None:
     """Have the platform give up what it holds for a credential no account
     uses any more. After the commit, and never raising: the account is gone
     on our side either way, so a platform that cannot be told, or a
-    credential that will not open, is left with a log line."""
+    credential that will not open, or a platform this deployment no longer
+    offers, is left with a log line."""
     if stale is None:
         return
     try:
         await spec_for(stale.platform).release(unseal(stale.sealed_credential))
-    except (ChannelError, CredentialUnreadable):
+    except Exception:  # noqa: BLE001 - after the commit: any failure is only logged
         logger.warning(
             "im accounts: a %s credential was not released", stale.platform, exc_info=True
         )
