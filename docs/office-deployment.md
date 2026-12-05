@@ -240,14 +240,14 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-05）
 
-- 共享库 `hkgai_office` 在 `7c3e9a51d2f4`（连接器加上 Composio 应用，2026-12-05）。新增的列都可空，服务器上的旧后端照常读写；但在服务器后端和 worker 部署新代码之前，库里不能有 Composio 连接器（见上一节「先部署再发布」）。
-- Composio 应用连接器（2026-12-05）：三个仓库的代码已提交，**服务器还没部署**。共享库已迁移到 `7c3e9a51d2f4`（服务器上的旧代码照常能跑：新增的列和枚举值它用不到，新目录项也都没发布）。10 个目录项已建、**都未发布**（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。本地 `.env` 已有 `connector_authorization_return_url`，服务器的还没加。
-- 服务器后端：`office@99bb75a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）。
-- 服务器前端：`office@47b78c4`（2026-12-05 部署）。其他分支不再维护。
+- 共享库 `hkgai_office` 在 `9e4b2d7a6c13`（连接器加上 Composio 应用，2026-12-05），本地与服务器的代码都认得它。
+- Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。**还没用真实账号走过授权和智能体调用。**
+- 服务器后端：`office@38a4c4a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
+- 服务器前端：`office@a722676`（2026-12-05 部署）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：
   - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
   - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复；Outlook 还没用真实邮箱测过；
-  - sandbox worker 更新到 `hkgai-office@8b248b8`（2026-12-05）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测。
+  - sandbox worker 现为 `hkgai-office@a2ac878`（2026-12-05 第二次更新）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
