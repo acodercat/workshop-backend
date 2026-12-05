@@ -15,6 +15,7 @@ import hashlib
 
 import httpx
 
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelError,
@@ -46,6 +47,7 @@ class WeixinChannel:
         self._cursor = cursor or ""
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
+        self._sent = SentPieces()
 
     async def run(self, sink: InboundSink) -> None:
         hold_seconds = api.LONG_POLL_SECONDS
@@ -64,8 +66,7 @@ class WeixinChannel:
                 self._http = None
 
     async def send(self, to: Recipient, message: OutboundMessage) -> None:
-        pieces = split_text(plain_text(message.markdown), _TEXT_MAX_CHARS)
-        for index, piece in enumerate(pieces):
+        async def send_one(index: int, piece: str) -> None:
             # Checked per piece: the feed may end between two of them, and
             # its client with it.
             http = self._http
@@ -82,6 +83,9 @@ class WeixinChannel:
                 )
             except (api.WeixinRefused, httpx.HTTPError) as failure:
                 raise _channel_error("send", failure) from None
+
+        pieces = split_text(plain_text(message.markdown), _TEXT_MAX_CHARS)
+        await self._sent.send(message.idempotency_key, pieces, send_one)
 
     async def _poll(self, http: httpx.AsyncClient, hold_seconds: float) -> dict:
         try:

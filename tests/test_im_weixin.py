@@ -386,9 +386,10 @@ class TestSend:
         assert message["client_id"].startswith("wx-")
 
     async def test_the_same_message_carries_the_same_client_id_every_attempt(self) -> None:
-        sending = _Sending([{"ret": 0}, {"ret": 0}])
+        sending = _Sending([{"ret": 500, "errmsg": "busy"}, {"ret": 0}])
         async with sending as channel:
-            await channel.send(Recipient("user-1", "c"), OutboundMessage("turn-9", "一"))
+            with pytest.raises(ChannelUnavailable):
+                await channel.send(Recipient("user-1", "c"), OutboundMessage("turn-9", "一"))
             await channel.send(Recipient("user-1", "c"), OutboundMessage("turn-9", "一"))
 
         first, second = sending.ilink.bodies("sendmessage")
@@ -402,6 +403,22 @@ class TestSend:
             )
 
         assert len(sending.ilink.bodies("sendmessage")) == 2
+
+    async def test_a_retried_answer_skips_the_pieces_already_delivered(self) -> None:
+        # The first piece went, the second was refused: the outbox sends the
+        # whole answer again, and the user must not see the first twice.
+        sending = _Sending([{"ret": 0}, {"ret": 500, "errmsg": "busy"}, {"ret": 0}])
+        answer = OutboundMessage("k", "甲" * 3000 + "\n\n" + "乙" * 3000)
+        async with sending as channel:
+            with pytest.raises(ChannelUnavailable):
+                await channel.send(Recipient("user-1", "c"), answer)
+            await channel.send(Recipient("user-1", "c"), answer)
+
+        texts = [
+            body["msg"]["item_list"][0]["text_item"]["text"][0]
+            for body in sending.ilink.bodies("sendmessage")
+        ]
+        assert texts == ["甲", "乙", "乙"]
 
     async def test_a_message_wechat_refuses_may_be_tried_again(self) -> None:
         # WeChat does not say which refusals are final; the outbox decides

@@ -81,7 +81,10 @@ class InboundSink(Protocol):
 
     async def receive(self, message: InboundMessage) -> None:
         """Take one message. Returns once it is durably taken, so the
-        adapter may acknowledge it to the platform."""
+        adapter may acknowledge it to the platform. A message it could not
+        take is retried and given up on here, not raised: an adapter that
+        lets an exception from it end :meth:`ChatChannel.run` reconnects,
+        and one that receives apart from its connection logs it."""
         ...
 
     async def checkpoint(self, cursor: str) -> None:
@@ -100,7 +103,12 @@ class ChatChannel(Protocol):
 
     async def send(self, to: Recipient, message: OutboundMessage) -> None:
         """Send one message. Usable only while :meth:`run` is connected —
-        otherwise :class:`ChannelUnavailable`."""
+        otherwise :class:`ChannelUnavailable`.
+
+        A message too long for the platform goes as several. Sent again
+        under the same idempotency key after a failure, the pieces this
+        channel already delivered are not sent again
+        (:class:`~app.integrations.im.pieces.SentPieces`)."""
         ...
 
 

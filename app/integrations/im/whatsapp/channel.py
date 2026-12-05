@@ -18,6 +18,7 @@ this one stands down; anything else may pass.
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelSuperseded,
@@ -50,6 +51,7 @@ class WhatsappChannel:
         self._bridge = bridge
         self._session = credential[SESSION]
         self._account: Account | None = None
+        self._sent = SentPieces()
 
     async def run(self, sink: InboundSink) -> None:
         try:
@@ -80,11 +82,16 @@ class WhatsappChannel:
         if to.chat_id not in self._account.ids:
             # Never into anyone else's conversation, whatever asked for it.
             raise ChannelUnavailable("not the account's own chat")
-        for piece in split_text(plain_text(message.markdown), _TEXT_MAX_CHARS):
+
+        async def send_one(_index: int, piece: str) -> None:
             try:
                 await self._bridge.send_text(self._session, to.chat_id, piece)
             except BridgeError as failure:
                 raise ChannelUnavailable(f"send: {failure}") from None
+
+        # The bridge dedupes nothing: what was delivered is skipped here.
+        pieces = split_text(plain_text(message.markdown), _TEXT_MAX_CHARS)
+        await self._sent.send(message.idempotency_key, pieces, send_one)
 
     async def _resume(self) -> None:
         """Take up the session where it stands, bringing it up if it is

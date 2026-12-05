@@ -26,6 +26,7 @@ import uuid
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
+from app.integrations.im.pieces import SentPieces
 from app.integrations.im.protocol import (
     ChannelAuthExpired,
     ChannelError,
@@ -73,6 +74,7 @@ class WecomChannel:
         self._ping_seconds = ping_seconds
         self._answer_seconds = answer_seconds
         self._socket: ClientConnection | None = None
+        self._sent = SentPieces()
         # Whether WeCom took the subscription: until it has, a frame sent on
         # the socket goes out as no bot.
         self._subscribed = False
@@ -117,12 +119,15 @@ class WecomChannel:
     async def send(self, to: Recipient, message: OutboundMessage) -> None:
         if not self._subscribed:
             raise ChannelUnavailable("not subscribed yet")
-        pieces = split_text(message.markdown, frames.MARKDOWN_MAX_BYTES, size=utf8_size)
-        for index, piece in enumerate(pieces):
+
+        async def send_one(index: int, piece: str) -> None:
             req_id = f"{message.idempotency_key}-{index}"
             answer = await self._ask(req_id, frames.send_markdown(req_id, to.chat_id, piece))
             if not answer.ok:
                 raise ChannelUnavailable(f"send: {answer.errcode} {answer.errmsg}")
+
+        pieces = split_text(message.markdown, frames.MARKDOWN_MAX_BYTES, size=utf8_size)
+        await self._sent.send(message.idempotency_key, pieces, send_one)
 
     async def _subscribe(self) -> None:
         req_id = uuid.uuid4().hex
