@@ -35,9 +35,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_redis
 from app.auth import authenticate_and_get_user
-from app.database import release_connection
+from app.database import release_connection, violated_constraint
 from app.errors import (
+    ConnectorAppFixedError,
+    ConnectorAppTakenError,
     ConnectorNotAuthorizedError,
+    ConnectorNotComposioError,
     ConnectorNotFoundError,
     ConnectorNotOAuthError,
     ConnectorOAuthChangeUnsupportedError,
@@ -45,7 +48,7 @@ from app.errors import (
     ConnectorUrlConflictError,
 )
 from app.models.connector_category import ConnectorCategory
-from app.models.mcp_server import MCPServer, MCPServerAuthType
+from app.models.mcp_server import ONE_PER_APP, ONE_PER_URL, MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.models.user import User
 from app.rate_limit import limiter
@@ -200,9 +203,10 @@ async def create_connector(
     """Persist a Connector, from the official catalog or a custom definition.
 
     Probes the server first, except for OAuth — which can't be probed until the
-    user authorizes (see ``/connectors/{id}/authorizations``). Adding the same
-    catalog entry twice collides on the per-user URL uniqueness and surfaces as
-    the usual 409.
+    user authorizes (see ``/connectors/{id}/authorizations``), and a Composio
+    app, which has nothing to probe until then either. Adding the same catalog
+    entry twice collides on the per-user uniqueness of its URL or its app and
+    surfaces as a 409 (``connector_url_conflict`` / ``connector_app_taken``).
 
     ``locale`` decides which of a catalog entry's names is copied onto the new
     row — the one the user was reading. It is a snapshot from then on.
@@ -278,7 +282,8 @@ async def create_connector_composio_authorization(
 ) -> ConnectorResponse:
     """Finish authorizing a Composio app, once the user is back from its
     consent page: record the grant, connect the Connector, and list the
-    app's read-only tools.
+    app's read-only tools
+    (:func:`app.services.connector.composio.finish_authorization`).
 
     No body: the grant to finish is the one this Connector started last,
     kept server-side — nothing the browser brings back is trusted. The
@@ -286,18 +291,10 @@ async def create_connector_composio_authorization(
     """
     connector = await _get_owned_connector(db, connector_id, current_user.id)
     if connector.auth_type != MCPServerAuthType.COMPOSIO:
-        raise ConnectorNotOAuthError("connector is not a Composio app")
-    grant = await composio.finish_authorization(db, redis, connector)
-    try:
-        connector = await _get_owned_connector(db, connector_id, current_user.id)
-    except ConnectorNotFoundError:
-        # Deleted while the user was at the provider: the grant has no row.
-        background_tasks.add_task(composio.revoke, grant.account_id)
-        raise
-    replaced = composio.record_grant(connector, grant)
-    await db.commit()
-    if replaced is not None:
-        background_tasks.add_task(composio.revoke, replaced)
+        raise ConnectorNotComposioError("connector is not a Composio app")
+    connector = await composio.finish_authorization(
+        db, redis, connector, defer=background_tasks.add_task
+    )
     await db.refresh(connector)
     return _to_response(connector)
 
@@ -508,14 +505,15 @@ def _reject_unprovisionable(
     Refusing says so up front, rather than half-clearing the row and leaving
     the user to discover that Reconnect now fails.
 
-    A Composio app takes neither change at all: it has no endpoint to point
-    elsewhere, and its grant is Composio's whatever auth type is asked for.
+    A Composio app takes neither change at all, nor MCP resources: it has
+    no endpoint to point elsewhere, its grant is Composio's whatever auth
+    type is asked for, and Composio offers it tools only.
     """
     if connector.auth_type == MCPServerAuthType.COMPOSIO and (
-        body.url is not None or body.auth_type is not None
+        body.url is not None or body.auth_type is not None or body.resources_enabled
     ):
-        raise ConnectorOAuthChangeUnsupportedError(
-            "a Composio app's URL and auth can't be changed; it has neither of its own"
+        raise ConnectorAppFixedError(
+            "a Composio app has no URL, auth or resources of its own to change"
         )
     if body.auth_type == MCPServerAuthType.OAUTH:
         raise ConnectorOAuthChangeUnsupportedError(
@@ -620,7 +618,8 @@ async def _build_catalog_connector(
 
     Same two paths as a hand-added Connector, just with the fields copied from
     the entry: OAuth registers its client now (``/authorizations`` needs one
-    stored), everything else is probed so a broken entry fails at add time.
+    stored), everything else is probed so a broken entry fails at add time. A
+    Composio app takes neither: its grant and its tools come from authorizing.
     *credential* is the user's own token for a BEARER entry — encrypted onto
     the row and used for that probe; ``build_connector`` rejects a mismatch
     between it and what the entry takes.
@@ -891,15 +890,23 @@ async def _reject_duplicate_app(db: AsyncSession, user_id: int, toolkit: str) ->
         MCPServer.composio_toolkit == toolkit,
     )
     if (await db.execute(stmt)).first() is not None:
-        raise ConnectorUrlConflictError(f"a connector for {toolkit} already exists for this user")
+        raise ConnectorAppTakenError(f"a connector for {toolkit} already exists for this user")
 
 
 async def _commit_or_conflict(db: AsyncSession, connector: MCPServer) -> None:
-    source = connector.url or connector.composio_toolkit
+    """Commit, reading a lost race for the server or the app as the conflict
+    it is — and any other constraint's refusal as the bug it would be."""
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConnectorUrlConflictError(
-            f"a connector for {source} already exists for this user"
-        ) from exc
+        constraint = violated_constraint(exc)
+        if constraint == ONE_PER_URL:
+            raise ConnectorUrlConflictError(
+                f"a connector for {connector.url} already exists for this user"
+            ) from exc
+        if constraint == ONE_PER_APP:
+            raise ConnectorAppTakenError(
+                f"a connector for {connector.composio_toolkit} already exists for this user"
+            ) from exc
+        raise

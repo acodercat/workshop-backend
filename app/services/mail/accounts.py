@@ -41,8 +41,7 @@ from app.errors import (
 )
 from app.integrations.mail.protocol import MailAuthorizer, MailAuthorizerError, MailProvider
 from app.models.mail_account import MailAccount
-from app.services.composio import composio_user_id
-from app.services.mail.deployment import mail_authorizer
+from app.services.mail.deployment import authorizer_user_id, mail_authorizer
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -69,12 +68,6 @@ def _stored_grant_id(stored: object) -> str | None:
     if stored is None:
         return None
     return stored.decode() if isinstance(stored, bytes) else str(stored)
-
-
-def authorizer_user_id(user_id: int) -> str:
-    """The name a user's grants are made under at the authorizer: the one
-    their every Composio grant is made under."""
-    return composio_user_id(user_id)
 
 
 def _authorizer_for(provider: MailProvider) -> MailAuthorizer:

@@ -29,12 +29,13 @@ from app.integrations.mail.protocol import (
 from app.models.mail_account import MailAccount
 from app.models.session_turn import SessionTurn
 from app.services.mail import accounts
+from app.services.mail.deployment import authorizer_user_id
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
 from tests.redis_fakes import FakeRedis
 
 USER_ID = 7
-OWNER = accounts.authorizer_user_id(USER_ID)
+OWNER = authorizer_user_id(USER_ID)
 
 
 class FakeAuthorizer:
@@ -175,7 +176,7 @@ class TestFinishing:
         # to revoke.
         redis = FakeRedis()
         await _begun(redis)
-        authorizer.grants["ca_1"] = _grant(owner_id=accounts.authorizer_user_id(8))
+        authorizer.grants["ca_1"] = _grant(owner_id=authorizer_user_id(8))
         db = _db()
 
         with pytest.raises(MailProviderUnavailableError):

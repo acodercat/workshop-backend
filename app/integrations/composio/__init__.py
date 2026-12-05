@@ -9,7 +9,7 @@ account* (``ca_…``) that Composio keeps the tokens of and refreshes.
 - :mod:`.client` — the SDK client and running its synchronous calls off the
   event loop; Composio's refusals that mean a grant is gone.
 - :mod:`.accounts` — a grant's lifecycle: start one, read it back, end it.
-- :mod:`.tools` — which tools an app offers, as Composio describes them.
+- :mod:`.toolkits` — which tools an app offers, as Composio describes them.
 
 Two features stand on this: mailboxes (:mod:`app.integrations.mail`) and
 the Composio app Connectors (:mod:`app.services.connector.composio`). Nothing

@@ -40,6 +40,12 @@ from sqlalchemy.sql import func
 
 from app.database import Base
 
+# The constraints that hold a user to one Connector per server and one per
+# Composio app; a create or an edit that loses a race for either is refused
+# by it.
+ONE_PER_URL = "uq_mcp_server_user_id_url"
+ONE_PER_APP = "uq_mcp_server_user_id_composio_toolkit"
+
 
 class MCPServerAuthType(StrEnum):
     NONE = "NONE"
@@ -238,7 +244,9 @@ class MCPServer(Base):
     # "it needs reconnecting". Cleared only where the grant is actually replaced
     # or given up — the OAuth callback and disconnect — never by a probe or a
     # connect: those prove the *server* answers, not that this grant revived.
-    # ``oauth_``-prefixed like its siblings — only the OAuth path can set it.
+    # ``oauth_``-prefixed like its siblings. A Composio app's grant is OAuth
+    # too, only held at Composio: the worker sets this when Composio refuses
+    # the connected account, and finishing a new authorization clears it.
     oauth_reauthorization_required: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -275,13 +283,11 @@ class MCPServer(Base):
         # same tools twice in a turn's catalog and two credentials to keep in
         # step. Matched on the exact string — a trailing slash makes a second
         # URL, the same way it always did for names.
-        UniqueConstraint("user_id", "url", name="uq_mcp_server_user_id_url"),
+        UniqueConstraint("user_id", "url", name=ONE_PER_URL),
         # The same for an app: one grant per app per user. Both constraints
         # coexist because a unique constraint lets NULLs repeat, and every
         # row leaves one of the two columns NULL.
-        UniqueConstraint(
-            "user_id", "composio_toolkit", name="uq_mcp_server_user_id_composio_toolkit"
-        ),
+        UniqueConstraint("user_id", "composio_toolkit", name=ONE_PER_APP),
         # Exactly one source, and an app always under COMPOSIO auth — no
         # other auth type has anything to say about a grant Composio holds.
         CheckConstraint(

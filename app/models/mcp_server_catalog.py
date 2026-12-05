@@ -30,6 +30,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -72,7 +73,7 @@ class MCPServerCatalogEntry(Base):
     # managed OAuth app users consent to. The config id is no secret — it is
     # useless without the project key — and kept here rather than in a setting
     # so adding an app is a catalog row, not a deploy.
-    composio_toolkit: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    composio_toolkit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     composio_auth_config_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     auth_type: Mapped[MCPServerAuthType] = mapped_column(
         SAEnum(
@@ -154,12 +155,15 @@ class MCPServerCatalogEntry(Base):
         ),
         # An entry is a remote server or a Composio app, and is whole as one:
         # an app has its config and no URL, a server a URL and no app.
+        # An app is offered once, as a server is (``url``'s own constraint).
+        UniqueConstraint("composio_toolkit", name="uq_mcp_server_catalog_composio_toolkit"),
         CheckConstraint(
             "(composio_toolkit IS NULL) = (composio_auth_config_id IS NULL)",
             name="ck_mcp_server_catalog_composio_complete",
         ),
+        # Worded as the user row's ``ck_mcp_server_one_source``.
         CheckConstraint(
-            "(composio_toolkit IS NULL) = (url IS NOT NULL)"
+            "(url IS NULL) <> (composio_toolkit IS NULL)"
             " AND (composio_toolkit IS NULL) = (auth_type <> 'COMPOSIO')",
             name="ck_mcp_server_catalog_one_source",
         ),

@@ -6,9 +6,9 @@ consents to. A grant's lifecycle is the shared one
 (:class:`~app.integrations.composio.accounts.ComposioAccounts`); what is
 mail's own is the judgement on top — whether a grant can read the mailbox.
 
-The deployment's one Composio client (:mod:`app.services.composio`) serves
-the authorizer here and the outbox
-(:mod:`app.integrations.mail.composio_outbox`).
+One client, pinned at :data:`TOOLKIT_VERSIONS`, serves the authorizer here
+and the outbox (:mod:`app.integrations.mail.composio_outbox`); which one is
+the deployment's choice (:mod:`app.services.mail.deployment`).
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -72,13 +72,13 @@ class ComposioMailAuthorizer:
         return provider in self._auth_config_ids
 
     async def begin(self, owner_id: str, provider: MailProvider, return_url: str) -> PendingGrant:
-        link = await _speaking_mail(
+        link = await _as_mail_error(
             lambda: self._accounts.link(owner_id, self._auth_config_ids[provider], return_url)
         )
         return PendingGrant(grant_id=link.account_id, authorization_url=link.authorization_url)
 
     async def read(self, grant_id: str) -> MailGrant:
-        account = await _speaking_mail(lambda: self._accounts.read(grant_id))
+        account = await _as_mail_error(lambda: self._accounts.read(grant_id))
         provider = self._providers_by_config.get(account.auth_config_id)
         display_name = account.data.get("displayName")
         return MailGrant(
@@ -90,11 +90,11 @@ class ComposioMailAuthorizer:
         )
 
     async def revoke(self, grant_id: str) -> None:
-        await _speaking_mail(lambda: self._accounts.revoke(grant_id))
+        await _as_mail_error(lambda: self._accounts.revoke(grant_id))
 
 
-async def _speaking_mail(call: Callable[[], Awaitable[_T]]) -> _T:
-    """``call``, its failure in the mail contract's terms."""
+async def _as_mail_error(call: Callable[[], Awaitable[_T]]) -> _T:
+    """``call``, with Composio's failure raised as the mail contract's."""
     try:
         return await call()
     except ComposioUnavailableError as error:

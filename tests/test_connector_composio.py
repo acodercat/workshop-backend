@@ -5,36 +5,43 @@ Composio is faked: its accounts by a stand-in recording what was linked and
 revoked, its tool listing by an HTTP transport answering with the shapes
 its API returns. These pin the rules around it — which grant a return
 finishes, what is refused, that no grant is left with no row naming it,
-and that only read-only tools are ever listed.
+and that only read-only tools are ever offered.
 """
 
 import json
 from argparse import Namespace
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi import BackgroundTasks
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from app.api.public import mcp_server as endpoint
 from app.errors import (
+    ConnectorAppFixedError,
+    ConnectorAppTakenError,
+    ConnectorAppUnavailableError,
     ConnectorAuthorizationExpiredError,
     ConnectorAuthorizationIncompleteError,
+    ConnectorAuthorizationSupersededError,
     ConnectorCatalogEntryNotFoundError,
     ConnectorCatalogSourceFixedError,
     ConnectorCatalogUrlTakenError,
     ConnectorNotAuthorizedError,
+    ConnectorNotComposioError,
     ConnectorNotFoundError,
-    ConnectorOAuthChangeUnsupportedError,
-    ConnectorUnreachableError,
+    ConnectorUrlConflictError,
     OAuthNotConfiguredError,
 )
 from app.integrations.composio.accounts import AccountLink, ConnectedAccount
 from app.integrations.composio.client import ComposioUnavailableError
-from app.integrations.composio.tools import AppTool, ComposioToolkits
-from app.models.mcp_server import MCPServer, MCPServerAuthType
+from app.integrations.composio.toolkits import AppTool, ComposioToolkits
+from app.models.mcp_server import ONE_PER_APP, ONE_PER_URL, MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.schemas.mcp_server import (
     MAX_DISABLED_TOOLS,
@@ -45,7 +52,7 @@ from app.schemas.mcp_server import (
 from app.services.composio import composio_user_id
 from app.services.connector import catalog, composio
 from app.services.localized_text import DEFAULT_LOCALE
-from app.services.mail import accounts as mail_accounts
+from app.services.mail import deployment as mail_deployment
 from scripts import manage_connector_catalog as script
 from tests.compiled_sql import compiled_sql
 from tests.redis_fakes import FakeRedis
@@ -78,15 +85,34 @@ class FakeAccounts:
         self.revoked.append(account_id)
 
 
-class FakeToolkits:
-    def __init__(self, tools: list[AppTool] | None = None) -> None:
-        self.tools = tools if tools is not None else [AppTool("SLACK_LIST_CHANNELS", "List.", True)]
-        self.down = False
+def _app_tool(slug: str, **overrides: object) -> AppTool:
+    values: dict[str, object] = {
+        "slug": slug,
+        "description": "d",
+        "read_only": True,
+        "destructive": False,
+        "deprecated": False,
+        "important": False,
+    }
+    return AppTool(**(values | overrides))  # type: ignore[arg-type]
 
-    async def read_only_tools(self, toolkit: str) -> list[AppTool]:
+
+class FakeToolkits:
+    """Composio's tool listing. ``meanwhile`` runs while it answers — what
+    happens elsewhere while a finish waits on Composio."""
+
+    def __init__(self) -> None:
+        self.listed = [_app_tool("SLACK_LIST_CHANNELS", description="List.")]
+        self.down = False
+        self.meanwhile: Callable[[], Awaitable[object]] | None = None
+
+    async def tools(self, toolkit: str, *, read_only: bool = False) -> list[AppTool]:
+        assert read_only
+        if self.meanwhile is not None:
+            await self.meanwhile()
         if self.down:
             raise ComposioUnavailableError("down")
-        return self.tools
+        return self.listed
 
 
 @pytest.fixture
@@ -131,12 +157,34 @@ def _account(**overrides: object) -> ConnectedAccount:
     return ConnectedAccount(**(values | overrides))  # type: ignore[arg-type]
 
 
-def _db(auth_config_id: str | None = "ac_slack") -> MagicMock:
-    return MagicMock(scalar=AsyncMock(return_value=auth_config_id))
+def _db(auth_config_id: str | None = "ac_slack", row: MCPServer | None = None) -> MagicMock:
+    """The session: ``scalar`` answers the auth config lookup, ``get`` the
+    locked re-read of the Connector."""
+    return MagicMock(
+        scalar=AsyncMock(return_value=auth_config_id),
+        get=AsyncMock(return_value=row),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
 
 
 async def _begun(redis: FakeRedis, connector: MCPServer | None = None) -> None:
     await composio.begin_authorization(_db(), redis, connector or _connector())
+
+
+async def _finish(
+    redis: FakeRedis, row: MCPServer | None, *, connector: MCPServer | None = None
+) -> tuple[MCPServer, list[tuple]]:
+    """Finish ``connector`` (by default ``row``) with ``row`` as what the
+    locked re-read finds; returns it and the revocations deferred."""
+    deferred: list[tuple] = []
+    finished = await composio.finish_authorization(
+        _db(row=row),
+        redis,
+        connector or row or _connector(),
+        defer=lambda *call: deferred.append(call),
+    )
+    return finished, deferred
 
 
 class TestBeginning:
@@ -147,18 +195,18 @@ class TestBeginning:
 
         assert url == "https://consent"
         assert accounts.linked == [(OWNER, "ac_slack", f"{RETURN_URL}?connector=11")]
-        assert list(redis.values.values()) == ["ca_1"]
+        assert set(redis.values.values()) == {"ca_1"}
 
     async def test_the_user_is_the_one_their_mailboxes_are_under(self):
         # One person is one Composio user, whichever feature granted what.
-        assert OWNER == mail_accounts.authorizer_user_id(USER_ID) == "hkgai-office:7"
+        assert OWNER == mail_deployment.authorizer_user_id(USER_ID) == "hkgai-office:7"
 
     async def test_a_second_attempt_revokes_the_first(self, toolkits, accounts):
         redis = FakeRedis()
         await _begun(redis)
         await _begun(redis)
 
-        assert list(redis.values.values()) == ["ca_2"]
+        assert set(redis.values.values()) == {"ca_2"}
         assert accounts.revoked == ["ca_1"]
 
     async def test_an_app_no_entry_offers_any_more_is_refused(self, toolkits, accounts):
@@ -167,13 +215,15 @@ class TestBeginning:
 
         assert accounts.linked == []
 
-    async def test_composio_unreachable_reads_as_unreachable(self, toolkits, accounts, monkeypatch):
+    async def test_composio_failing_reads_as_the_app_unavailable(
+        self, toolkits, accounts, monkeypatch
+    ):
         async def down(*_args):
             raise ComposioUnavailableError("down")
 
         monkeypatch.setattr(accounts, "link", down)
 
-        with pytest.raises(ConnectorUnreachableError):
+        with pytest.raises(ConnectorAppUnavailableError):
             await _begun(FakeRedis())
 
     @pytest.mark.parametrize("setting", ["composio_api_key", "connector_authorization_return_url"])
@@ -193,41 +243,59 @@ class TestFinishing:
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
-        connector = _connector(oauth_reauthorization_required=True, last_connect_failed=True)
+        row = _connector(oauth_reauthorization_required=True, last_connect_failed=True)
 
-        grant = await composio.finish_authorization(_db(), redis, connector)
-        replaced = composio.record_grant(connector, grant)
+        connector, deferred = await _finish(redis, row)
 
-        assert replaced is None
+        assert connector is row
         assert connector.composio_account_id == "ca_1"
         assert connector.connected
         assert not connector.oauth_reauthorization_required
         assert not connector.last_connect_failed
         assert connector.tools_preview == [{"name": "SLACK_LIST_CHANNELS", "description": "List."}]
         assert connector.tool_count == 1
+        assert deferred == []
         assert accounts.revoked == []
 
-    async def test_a_reauthorization_hands_back_the_grant_it_replaced(self, toolkits, accounts):
+    async def test_a_reauthorization_revokes_the_grant_it_replaced_after_the_commit(
+        self, toolkits, accounts
+    ):
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
-        connector = _connector(composio_account_id="ca_old", connected=True)
 
-        replaced = composio.record_grant(
-            connector, await composio.finish_authorization(_db(), redis, connector)
+        connector, deferred = await _finish(
+            redis, _connector(composio_account_id="ca_old", connected=True)
         )
 
-        assert replaced == "ca_old"
         assert connector.composio_account_id == "ca_1"
+        assert deferred == [(composio.revoke, "ca_old")]
+        assert accounts.revoked == []
+
+    async def test_the_grant_replaced_is_the_one_the_locked_row_holds(self, toolkits, accounts):
+        # Read under the lock, not off the copy from before Composio
+        # answered: a grant recorded meanwhile is the one this replaces.
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = _account()
+        db = _db(row=_connector(composio_account_id="ca_meanwhile"))
+        deferred: list[tuple] = []
+
+        await composio.finish_authorization(
+            db, redis, _connector(), defer=lambda *call: deferred.append(call)
+        )
+
+        assert deferred == [(composio.revoke, "ca_meanwhile")]
+        assert db.get.await_args.kwargs == {"with_for_update": True, "populate_existing": True}
 
     async def test_a_replayed_return_finds_nothing_to_finish(self, toolkits, accounts):
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
-        await composio.finish_authorization(_db(), redis, _connector())
+        await _finish(redis, _connector())
 
         with pytest.raises(ConnectorAuthorizationExpiredError):
-            await composio.finish_authorization(_db(), redis, _connector())
+            await _finish(redis, _connector())
 
     async def test_only_the_latest_attempt_finishes(self, toolkits, accounts):
         # The superseded one was revoked when the second began; finishing
@@ -237,9 +305,46 @@ class TestFinishing:
         await _begun(redis)
         accounts.accounts["ca_2"] = _account()
 
-        grant = await composio.finish_authorization(_db(), redis, _connector())
+        connector, _ = await _finish(redis, _connector())
 
-        assert grant.account_id == "ca_2"
+        assert connector.composio_account_id == "ca_2"
+        assert accounts.revoked == ["ca_1"]
+
+    async def test_a_disconnect_while_at_composio_lands_nothing(self, toolkits, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = _account()
+        row = _connector()
+        toolkits.meanwhile = lambda: composio.release(redis, row, defer=lambda *_call: None)
+
+        with pytest.raises(ConnectorAuthorizationExpiredError):
+            await _finish(redis, row)
+
+        assert row.composio_account_id is None and not row.connected
+        assert accounts.revoked == ["ca_1"]
+
+    async def test_a_newer_attempt_while_at_composio_wins(self, toolkits, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = _account()
+        row = _connector()
+        toolkits.meanwhile = lambda: _begun(redis)
+
+        with pytest.raises(ConnectorAuthorizationSupersededError):
+            await _finish(redis, row)
+
+        assert row.composio_account_id is None
+        assert accounts.revoked == ["ca_1"]
+        assert redis.values[composio._pending_key(row.id)] == "ca_2"
+
+    async def test_a_grant_finished_for_a_deleted_connector_is_revoked(self, toolkits, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = _account()
+
+        with pytest.raises(ConnectorNotFoundError):
+            await _finish(redis, None, connector=_connector())
+
         assert accounts.revoked == ["ca_1"]
 
     async def test_a_declined_grant_is_refused_and_revoked(self, toolkits, accounts):
@@ -248,7 +353,7 @@ class TestFinishing:
         accounts.accounts["ca_1"] = _account(active=False)
 
         with pytest.raises(ConnectorAuthorizationIncompleteError):
-            await composio.finish_authorization(_db(), redis, _connector())
+            await _finish(redis, _connector())
 
         assert accounts.revoked == ["ca_1"]
 
@@ -259,8 +364,8 @@ class TestFinishing:
         await _begun(redis)
         accounts.accounts["ca_1"] = _account(owner_id=composio_user_id(USER_ID + 1))
 
-        with pytest.raises(ConnectorUnreachableError):
-            await composio.finish_authorization(_db(), redis, _connector())
+        with pytest.raises(ConnectorAppUnavailableError):
+            await _finish(redis, _connector())
 
         assert accounts.revoked == []
 
@@ -269,8 +374,8 @@ class TestFinishing:
         await _begun(redis)
         accounts.unreadable = True
 
-        with pytest.raises(ConnectorUnreachableError):
-            await composio.finish_authorization(_db(), redis, _connector())
+        with pytest.raises(ConnectorAppUnavailableError):
+            await _finish(redis, _connector())
 
         assert accounts.revoked == ["ca_1"]
 
@@ -281,8 +386,8 @@ class TestFinishing:
         accounts.accounts["ca_1"] = _account()
         toolkits.down = True
 
-        with pytest.raises(ConnectorUnreachableError):
-            await composio.finish_authorization(_db(), redis, _connector())
+        with pytest.raises(ConnectorAppUnavailableError):
+            await _finish(redis, _connector())
 
         assert accounts.revoked == ["ca_1"]
 
@@ -370,38 +475,159 @@ class TestTheEndpoints:
         [
             ConnectorUpdate(url="https://mcp.example.com/mcp"),
             ConnectorUpdate(auth_type=MCPServerAuthType.NONE),
+            # Composio offers an app tools only; the worker would read
+            # resources from no one.
+            ConnectorUpdate(resources_enabled=True),
         ],
     )
-    def test_an_apps_source_and_auth_cannot_be_edited(self, body):
-        with pytest.raises(ConnectorOAuthChangeUnsupportedError):
+    def test_an_apps_source_auth_and_resources_cannot_be_edited(self, body):
+        with pytest.raises(ConnectorAppFixedError):
             endpoint._reject_unprovisionable(_connector(), body, url_changed=body.url is not None)
 
-    async def test_a_grant_finished_for_a_deleted_connector_is_revoked(
-        self, toolkits, accounts, monkeypatch
+    def test_switching_an_apps_resources_off_is_no_edit(self):
+        endpoint._reject_unprovisionable(
+            _connector(), ConnectorUpdate(resources_enabled=False), url_changed=False
+        )
+
+    async def test_finishing_connects_the_app_and_revokes_the_old_grant_after(
+        self, toolkits, accounts, owned
     ):
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
-        monkeypatch.setattr(
-            endpoint,
-            "_get_owned_connector",
-            AsyncMock(side_effect=[_connector(), ConnectorNotFoundError("gone")]),
-        )
         tasks = BackgroundTasks()
 
-        with pytest.raises(ConnectorNotFoundError):
-            await endpoint.create_connector_composio_authorization.__wrapped__(
-                MagicMock(), 11, tasks, _db(), redis, MagicMock(id=USER_ID)
-            )
+        response = await endpoint.create_connector_composio_authorization.__wrapped__(
+            MagicMock(), owned.id, tasks, _db(row=owned), redis, MagicMock(id=USER_ID)
+        )
+        assert accounts.revoked == []
         await tasks()
 
-        assert accounts.revoked == ["ca_1"]
+        assert response.authorized and response.connected
+        assert accounts.revoked == ["ca_held"]
+
+    async def test_finishing_is_only_for_an_app(self, accounts, owned):
+        owned.auth_type, owned.composio_toolkit = MCPServerAuthType.OAUTH, None
+        owned.url = "https://mcp.example.com/mcp"
+
+        with pytest.raises(ConnectorNotComposioError):
+            await endpoint.create_connector_composio_authorization.__wrapped__(
+                MagicMock(), owned.id, BackgroundTasks(), _db(), FakeRedis(), MagicMock(id=USER_ID)
+            )
+
+    async def test_relisting_an_apps_tools_asks_composio_not_a_server(
+        self, toolkits, accounts, owned, monkeypatch
+    ):
+        monkeypatch.setattr(endpoint, "release_connection", AsyncMock())
+        monkeypatch.setattr(endpoint, "probe", AsyncMock(side_effect=AssertionError("probed")))
+        toolkits.listed = [_app_tool("SLACK_A"), _app_tool("SLACK_B")]
+
+        response = await endpoint.create_connector_tool_listing.__wrapped__(
+            MagicMock(), owned.id, _db(), MagicMock(id=USER_ID)
+        )
+
+        assert [tool["name"] for tool in owned.tools_preview] == ["SLACK_A", "SLACK_B"]
+        assert response.tool_count == 2
+
+    async def test_relisting_when_composio_fails_reads_as_the_app_unavailable(
+        self, toolkits, accounts, owned, monkeypatch
+    ):
+        monkeypatch.setattr(endpoint, "release_connection", AsyncMock())
+        toolkits.down = True
+
+        with pytest.raises(ConnectorAppUnavailableError):
+            await endpoint.create_connector_tool_listing.__wrapped__(
+                MagicMock(), owned.id, _db(), MagicMock(id=USER_ID)
+            )
 
     def test_authorized_means_holding_a_grant(self):
         assert not endpoint._to_response(_with_timestamps(_connector())).authorized
         assert endpoint._to_response(
             _with_timestamps(_connector(composio_account_id="ca_1"))
         ).authorized
+
+
+class TestAdding:
+    """``POST /connectors`` with an app's catalog entry: nothing to probe,
+    and one per app per user."""
+
+    @pytest.fixture
+    def entry(self, monkeypatch) -> MCPServerCatalogEntry:
+        entry = MCPServerCatalogEntry(
+            id=3,
+            name="Slack",
+            composio_toolkit="slack",
+            composio_auth_config_id="ac_slack",
+            auth_type=MCPServerAuthType.COMPOSIO,
+        )
+        monkeypatch.setattr(catalog, "get_published_entry", AsyncMock(return_value=entry))
+        monkeypatch.setattr(endpoint, "probe", AsyncMock(side_effect=AssertionError("probed")))
+        return entry
+
+    def _db(self, *, taken: bool = False) -> MagicMock:
+        async def refresh(connector: MCPServer) -> None:
+            # What the insert's server defaults fill in.
+            connector.id = 11
+            connector.oauth_reauthorization_required = connector.last_connect_failed = False
+            _with_timestamps(connector)
+
+        found = MagicMock(first=MagicMock(return_value=(1,) if taken else None))
+        return MagicMock(
+            execute=AsyncMock(return_value=found),
+            commit=AsyncMock(),
+            refresh=AsyncMock(side_effect=refresh),
+        )
+
+    async def _add(self, db: MagicMock) -> ConnectorResponse:
+        return await endpoint.create_connector.__wrapped__(
+            MagicMock(), ConnectorCreate(catalog_id=3), db, MagicMock(id=USER_ID), DEFAULT_LOCALE
+        )
+
+    async def test_an_app_is_stored_disconnected_and_unprobed(self, entry):
+        db = self._db()
+
+        response = await self._add(db)
+
+        connector = db.add.call_args.args[0]
+        assert (connector.url, connector.composio_toolkit) == (None, "slack")
+        assert not response.connected and not response.authorized
+        db.commit.assert_awaited_once()
+
+    async def test_an_app_the_user_already_has_is_refused(self, entry):
+        db = self._db(taken=True)
+
+        with pytest.raises(ConnectorAppTakenError):
+            await self._add(db)
+
+        db.add.assert_not_called()
+
+
+def _refusal(constraint: str) -> IntegrityError:
+    """What the driver raises when ``constraint`` refuses a write."""
+    orig = Exception("constraint violated")
+    orig.diag = SimpleNamespace(constraint_name=constraint)  # type: ignore[attr-defined]
+    return IntegrityError("INSERT", {}, orig)
+
+
+class TestALostRace:
+    """A concurrent add that got there first is refused by the constraint,
+    and read as the conflict it names."""
+
+    async def _committed(self, constraint: str) -> None:
+        db = MagicMock(commit=AsyncMock(side_effect=_refusal(constraint)), rollback=AsyncMock())
+        await endpoint._commit_or_conflict(db, _connector())
+
+    async def test_for_the_app(self):
+        with pytest.raises(ConnectorAppTakenError):
+            await self._committed(ONE_PER_APP)
+
+    async def test_for_the_server(self):
+        with pytest.raises(ConnectorUrlConflictError):
+            await self._committed(ONE_PER_URL)
+
+    async def test_any_other_refusal_is_not_a_conflict(self):
+        with pytest.raises(IntegrityError):
+            await self._committed("mcp_server_user_id_fkey")
 
 
 def _with_timestamps(connector: MCPServer) -> MCPServer:
@@ -422,11 +648,12 @@ def _tool(slug: str, *tags: str, deprecated: bool = False, description: str = "d
     }
 
 
-class TestReadOnlyListing:
-    """Composio is asked for read-only tools, and its answer is checked
-    again: a tool is kept only tagged read-only and not destructive."""
+class TestTheListing:
+    """Composio's tool listing, read as it describes each tool."""
 
-    async def _listed(self, *pages: dict) -> tuple[list[AppTool], list[httpx.Request]]:
+    async def _listed(
+        self, *pages: dict, read_only: bool = True
+    ) -> tuple[list[AppTool], list[httpx.Request]]:
         requests: list[httpx.Request] = []
         answers = iter(pages)
 
@@ -435,29 +662,34 @@ class TestReadOnlyListing:
             return httpx.Response(200, json=next(answers))
 
         toolkits = ComposioToolkits("ak_test", transport=httpx.MockTransport(answer))
-        return await toolkits.read_only_tools("slack"), requests
+        return await toolkits.tools("slack", read_only=read_only), requests
 
-    async def test_only_read_only_tools_are_kept(self):
+    async def test_each_tool_carries_what_composio_says_of_it(self):
         tools, requests = await self._listed(
             {
                 "items": [
                     _tool("SLACK_LIST_CHANNELS", "readOnlyHint", "important"),
-                    _tool("SLACK_SEND_MESSAGE"),
                     _tool("SLACK_DELETE_FILE", "readOnlyHint", "destructiveHint"),
                     _tool("SLACK_OLD_SEARCH", "readOnlyHint", deprecated=True),
-                    _tool("SLACK_FIND_USERS", "readOnlyHint"),
+                    {"slug": "", "tags": ["readOnlyHint"]},
                 ],
                 "next_cursor": None,
             }
         )
 
         assert tools == [
-            AppTool("SLACK_LIST_CHANNELS", "d", important=True),
-            AppTool("SLACK_FIND_USERS", "d", important=False),
+            _app_tool("SLACK_LIST_CHANNELS", important=True),
+            _app_tool("SLACK_DELETE_FILE", destructive=True),
+            _app_tool("SLACK_OLD_SEARCH", deprecated=True),
         ]
         params = requests[0].url.params
         assert (params["toolkit_slug"], params["tags"]) == ("slack", "readOnlyHint")
         assert requests[0].headers["x-api-key"] == "ak_test"
+
+    async def test_unnarrowed_it_asks_for_every_tool(self):
+        _, requests = await self._listed({"items": [], "next_cursor": None}, read_only=False)
+
+        assert "tags" not in requests[0].url.params
 
     async def test_every_page_is_read(self):
         tools, requests = await self._listed(
@@ -468,34 +700,70 @@ class TestReadOnlyListing:
         assert [tool.slug for tool in tools] == ["A", "B"]
         assert requests[1].url.params["cursor"] == "c2"
 
+    async def test_a_listing_that_never_ends_is_composio_unavailable(self):
+        toolkits = ComposioToolkits(
+            "ak_test",
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, json={"items": [], "next_cursor": "again"})
+            ),
+        )
+
+        with pytest.raises(ComposioUnavailableError):
+            await toolkits.tools("slack", read_only=True)
+
     async def test_a_failed_listing_is_composio_unavailable(self):
         toolkits = ComposioToolkits(
             "ak_test", transport=httpx.MockTransport(lambda _request: httpx.Response(503))
         )
 
         with pytest.raises(ComposioUnavailableError):
-            await toolkits.read_only_tools("slack")
+            await toolkits.tools("slack", read_only=True)
 
-    def test_an_app_that_fits_offers_every_read_only_tool(self):
-        tools = [AppTool(f"T{n}", "x" * 900, important=n == 0) for n in range(40)]
 
-        preview = composio._preview(tools)
+class TestWhatAnAppOffers:
+    """Of the tools listed, which an agent is offered (``_offered_tools``):
+    every schema is in the model's context on every step."""
 
-        assert [item["name"] for item in preview] == [f"T{n}" for n in range(40)]
-        assert set(preview[0]) == {"name", "description"}
-        assert len(preview[0]["description"]) == 500
+    def test_only_tools_that_only_read_are_offered(self):
+        offered = composio._offered_tools(
+            [
+                _app_tool("READS"),
+                _app_tool("WRITES", read_only=False),
+                _app_tool("DESTROYS", destructive=True),
+                _app_tool("OLD", deprecated=True),
+            ]
+        )
+
+        assert [item["name"] for item in offered] == ["READS"]
+
+    def test_an_app_that_fits_offers_every_tool_in_composios_order(self):
+        tools = [_app_tool(f"T{n}", description="x" * 900, important=n == 5) for n in range(40)]
+
+        offered = composio._offered_tools(tools)
+
+        assert [item["name"] for item in offered] == ["T5"] + [f"T{n}" for n in range(40) if n != 5]
+        assert set(offered[0]) == {"name", "description"}
+        assert len(offered[0]["description"]) == 500
+
+    def test_a_large_app_offers_its_important_tools_first_then_fills_the_cap(self):
+        tools = [_app_tool(f"T{n}", important=n % 10 == 0) for n in range(300)]
+
+        offered = [item["name"] for item in composio._offered_tools(tools)]
+
+        important = [f"T{n}" for n in range(0, 300, 10)]
+        rest = [f"T{n}" for n in range(300) if n % 10]
+        assert offered == important + rest[: composio._MAX_APP_TOOLS - len(important)]
+
+    def test_a_large_app_with_nothing_marked_important_still_offers_the_cap(self):
+        tools = [_app_tool(f"T{n}") for n in range(100)]
+
+        offered = composio._offered_tools(tools)
+
+        assert [item["name"] for item in offered] == [f"T{n}" for n in range(64)]
 
     def test_every_offered_tool_can_be_switched_off(self):
         # ``disabled_tools`` holds at most MAX_DISABLED_TOOLS names.
         assert composio._MAX_APP_TOOLS <= MAX_DISABLED_TOOLS
-
-    def test_a_large_app_offers_only_its_important_tools(self):
-        # Every listed schema is in the model's context on every step.
-        tools = [AppTool(f"T{n}", "d", important=n % 10 == 0) for n in range(300)]
-
-        preview = composio._preview(tools)
-
-        assert [item["name"] for item in preview] == [f"T{n}" for n in range(0, 300, 10)]
 
 
 class TestTheCatalog:
@@ -600,11 +868,20 @@ class TestTheConstraints:
         assert checks["ck_mcp_server_catalog_composio_complete"] == (
             "(composio_toolkit IS NULL) = (composio_auth_config_id IS NULL)"
         )
+        # Worded as the user row's rule, so the two read as one.
         assert (
-            "(composio_toolkit IS NULL) = (url IS NOT NULL)"
-            in (checks["ck_mcp_server_catalog_one_source"])
+            checks["ck_mcp_server_catalog_one_source"]
+            == (self._checks(MCPServer)["ck_mcp_server_one_source"])
         )
-        assert MCPServerCatalogEntry.__table__.c.composio_toolkit.unique
+
+    def test_an_app_is_in_the_catalog_once(self):
+        uniques = {
+            constraint.name: [column.name for column in constraint.columns]
+            for constraint in MCPServerCatalogEntry.__table__.constraints
+            if constraint.name and constraint.name.startswith("uq_")
+        }
+
+        assert uniques["uq_mcp_server_catalog_composio_toolkit"] == ["composio_toolkit"]
 
 
 class TestTheCatalogScript:
@@ -659,10 +936,53 @@ class TestTheCatalogScript:
         assert created == []
         db.commit.assert_not_awaited()
 
+    def _addressed(self, entry: MCPServerCatalogEntry | None) -> MagicMock:
+        """A database whose lookup by address finds ``entry``; a category
+        lookup finds id 4."""
+        found = MagicMock(scalar_one_or_none=MagicMock(return_value=entry))
+        return MagicMock(
+            execute=AsyncMock(return_value=found),
+            scalar=AsyncMock(return_value=4),
+            commit=AsyncMock(),
+        )
+
+    def _app_entry(self) -> MCPServerCatalogEntry:
+        return MCPServerCatalogEntry(
+            name="Slack", composio_toolkit="slack", published=False, category_id=None
+        )
+
+    async def test_publish_addresses_an_app_by_its_toolkit(self):
+        entry = self._app_entry()
+        db = self._addressed(entry)
+
+        assert await script._set_published(db, Namespace(url=None, toolkit="slack"), True) == 0
+
+        assert entry.published
+        assert "composio_toolkit" in compiled_sql(db.execute.await_args.args[0])
+        db.commit.assert_awaited_once()
+
+    async def test_set_category_addresses_an_app_by_its_toolkit(self):
+        entry = self._app_entry()
+        db = self._addressed(entry)
+        args = Namespace(url=None, toolkit="slack", category="Productivity", clear=False)
+
+        assert await script._set_category(db, args) == 0
+
+        assert entry.category_id == 4
+
+    async def test_an_app_the_catalog_lacks_is_reported(self):
+        db = self._addressed(None)
+
+        assert await script._set_published(db, Namespace(url=None, toolkit="nope"), True) == 1
+
+        db.commit.assert_not_awaited()
+
 
 def test_the_preview_round_trips_as_json():
     # ``tools_preview`` is JSONB; the worker reads ``name`` from each item.
-    preview = composio._preview([AppTool("GITHUB_GET_A_PULL_REQUEST", "Get a PR.", True)])
+    preview = composio._offered_tools(
+        [_app_tool("GITHUB_GET_A_PULL_REQUEST", description="Get a PR.")]
+    )
 
     assert json.loads(json.dumps(preview)) == [
         {"name": "GITHUB_GET_A_PULL_REQUEST", "description": "Get a PR."}

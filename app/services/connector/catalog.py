@@ -179,8 +179,10 @@ async def update_entry(
     discover.
     """
     url = fields.get("url")
+    # The edit schema admits no COMPOSIO auth type, so any auth type asked
+    # for is another one.
     if entry.composio_toolkit is not None and (
-        url is not None or fields.get("auth_type") not in (None, MCPServerAuthType.COMPOSIO)
+        url is not None or fields.get("auth_type") is not None
     ):
         raise ConnectorCatalogSourceFixedError(
             f"{entry.name!r} is a Composio app: it takes no URL and no other auth type"

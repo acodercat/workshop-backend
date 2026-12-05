@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.search import ilike_contains
+from app.database import violated_constraint
 from app.errors import LibraryFileNameConflictError, LibraryFileNotFoundError
 from app.models.library_file import ONE_LIVE_FILE_PER_NAME, LibraryFile, LibraryFileOrigin
 from app.schemas.file import FileSource
@@ -117,8 +118,7 @@ async def _flush_name(db: AsyncSession, filename: str) -> None:
     try:
         await db.flush()
     except IntegrityError as exc:
-        diagnostics = getattr(exc.orig, "diag", None)
-        if getattr(diagnostics, "constraint_name", None) != ONE_LIVE_FILE_PER_NAME:
+        if violated_constraint(exc) != ONE_LIVE_FILE_PER_NAME:
             raise
         raise LibraryFileNameConflictError(
             f"The library already has a file named {filename!r}."

@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -56,3 +57,16 @@ async def release_connection(db: AsyncSession) -> None:
             "the read it belongs to, or move this call above the change"
         )
     await db.commit()
+
+
+def violated_constraint(exc: IntegrityError) -> str | None:
+    """Which database constraint this violation names, if it says.
+
+    ``psycopg`` carries it on the driver exception's diagnostics. Reading
+    the name rather than matching the message keeps the check working
+    across locales and driver versions; ``None`` (a driver that does not
+    report one) is treated as "not ours", which fails toward the honest
+    generic path.
+    """
+    diagnostics = getattr(exc.orig, "diag", None)
+    return getattr(diagnostics, "constraint_name", None)

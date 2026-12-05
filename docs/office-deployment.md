@@ -202,7 +202,7 @@ cd backend-office
 for args in \
   "googledrive|Google Drive" "googledocs|Google Docs" "googlesheets|Google Sheets" \
   "googlecalendar|Google Calendar" "googleslides|Google Slides" "googletasks|Google Tasks" \
-  "slack|Slack" "github|GitHub" "linear|Linear" "jira|Jira" "confluence|Confluence"; do
+  "slack|Slack" "github|GitHub" "jira|Jira" "confluence|Confluence"; do
   uv run python -m scripts.manage_connector_catalog add-composio \
     --toolkit "${args%%|*}" --name "${args#*|}"   # 可加 --name-i18n "zh-CN=…" --category 名称
 done
@@ -210,8 +210,8 @@ uv run python -m scripts.manage_connector_catalog list          # 应用显示�
 uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 ```
 
-- 目录里已经有一个远程 MCP 的 Linear（OAuth，已发布）。两个都发布会出现两张 Linear 卡片，发布 Composio 的 Linear 前先决定留哪个。
-- 工具只取 Composio 标为只读（`readOnlyHint`）且不带 `destructiveHint` 的，连上时写进 `tools_preview`，worker 只放行这里面的工具。一个应用的只读工具不超过 64 个就全给，超过的只给 Composio 标为常用（important）的：GitHub 693 → 39、Jira 115 → 39、Slack 72 → 21。每个工具的 schema 每一步都在模型的上下文里，所以不能全放。
+- Linear 不建 Composio 目录项：目录里已有远程 MCP 的 Linear（OAuth，已发布），两个都在会出现两张 Linear 卡片。
+- 工具只取 Composio 标为只读（`readOnlyHint`）且不带 `destructiveHint` 的，连上时写进 `tools_preview`，worker 只放行这里面的工具。每个工具的 schema 每一步都在模型的上下文里，所以一个应用有上限：Composio 标为常用（important）的排前面，其余按 Composio 的顺序补满（上限与各应用的数目见 `app/services/connector/composio.py#_MAX_APP_TOOLS`）。
 - **先部署再发布**：旧代码（服务器后端、worker）不认得没有 URL 的连接器，有人连上这种连接器后，旧后端列他的连接器会出错。所以服务器后端和 worker 都换上新代码之前，不要发布这些目录项，本地也不要去连。
 
 ## 更新 worker（只在 agent-worker 有改动时）

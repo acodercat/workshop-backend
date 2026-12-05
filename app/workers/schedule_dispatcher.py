@@ -42,7 +42,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
-from app.database import AsyncSessionLocal
+from app.database import AsyncSessionLocal, violated_constraint
 from app.errors import (
     ConcurrentTaskLimitError,
     InsufficientCreditsError,
@@ -325,7 +325,7 @@ async def _process_one(
                 await _settle_skip(db, schedule_id, occurrence, _skip_reason_for(exc))
             return True
     except IntegrityError as exc:
-        if _constraint_of(exc) != _OCCURRENCE_INDEX:
+        if violated_constraint(exc) != _OCCURRENCE_INDEX:
             # Some *other* constraint failed inside the enqueue — a credit
             # ledger idempotency key, a file binding. Treating it as "already
             # recorded" would advance the clock, write no history row at all,
@@ -407,19 +407,6 @@ async def _pause_unresolvable(db: AsyncSession, schedule: Schedule, occurrence: 
     _record(db, schedule, occurrence, skip=ScheduleSkipReason.MISCONFIGURED)
     schedule.status = ScheduleStatus.PAUSED
     await db.commit()
-
-
-def _constraint_of(exc: IntegrityError) -> str | None:
-    """Which database constraint this violation names, if it says.
-
-    ``psycopg`` carries it on the driver exception's diagnostics. Reading
-    the name rather than matching the message keeps the check working
-    across locales and driver versions; ``None`` (a driver that does not
-    report one) is treated as "not ours", which fails toward the honest
-    generic path.
-    """
-    diagnostics = getattr(exc.orig, "diag", None)
-    return getattr(diagnostics, "constraint_name", None)
 
 
 def _skip_reason_for(exc: Exception) -> ScheduleSkipReason:

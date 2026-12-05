@@ -1026,8 +1026,7 @@ class ConnectorNotMcpEndpointError(ConnectorUnreachableError):
 
 class ConnectorUrlConflictError(AppError):
     """The user already has a Connector pointing at this server
-    (``uq_mcp_server_user_id_url``), or reading this Composio app
-    (``uq_mcp_server_user_id_composio_toolkit``).
+    (``uq_mcp_server_user_id_url``).
 
     The server is what a Connector *is*; the name is only the label the user
     put on it. Two rows at one URL are the same Connector added twice however
@@ -1036,6 +1035,37 @@ class ConnectorUrlConflictError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "connector_url_conflict"
+
+
+class ConnectorAppTakenError(AppError):
+    """The user already has a Connector reading this Composio app
+    (``uq_mcp_server_user_id_composio_toolkit``): one grant per app per
+    user. 409, like :class:`ConnectorUrlConflictError` for a server — the
+    remedy is the Connector they already have."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "connector_app_taken"
+
+
+class ConnectorAppUnavailableError(AppError):
+    """Composio, which holds a Composio app's grant and lists its tools,
+    could not be reached or refused the request. 502 — upstream, and
+    retrying later is the remedy. Not :class:`ConnectorUnreachableError`,
+    whose copy tells the user to check a server of their own; an app has
+    none."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_type = "connector_app_unavailable"
+
+
+class ConnectorAppFixedError(AppError):
+    """An edit asked of a Composio app's Connector that only a remote
+    server's can take: another URL or auth type, or MCP resources. 400: an
+    app has no endpoint of its own, its grant is Composio's, and Composio
+    offers it tools only."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "connector_app_fixed"
 
 
 class ConnectorCredentialUnreadableError(AppError):
@@ -1053,6 +1083,15 @@ class ConnectorNotOAuthError(AppError):
 
     status_code = status.HTTP_400_BAD_REQUEST
     error_type = "connector_not_oauth"
+
+
+class ConnectorNotComposioError(AppError):
+    """A Composio authorization was asked to finish on a Connector that is
+    not a Composio app. 400: the request describes something the row is
+    not."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "connector_not_composio"
 
 
 class ConnectorNotAuthorizedError(AppError):
@@ -1120,7 +1159,8 @@ class ConnectorOAuthChangeUnsupportedError(AppError):
 
 class OAuthNotConfiguredError(AppError):
     """This deployment cannot run the flow at all: it has no OAuth redirect
-    URI, or — for a Composio app — no Composio key or page to return to. 500 rather than the 502 its neighbours use: those name a third party
+    URI, or — for a Composio app — no Composio key or page to return to.
+    500 rather than the 502 its neighbours use: those name a third party
     having a bad day, and a caller reads them as "retry, or go fix your OAuth
     app". Nothing here is the caller's, and no amount of retrying helps."""
 

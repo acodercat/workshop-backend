@@ -214,7 +214,8 @@ async def _set_oauth_client(db: AsyncSession, args: argparse.Namespace) -> int:
 async def _set_category(db: AsyncSession, args: argparse.Namespace) -> int:
     """File an entry under a category, or return it to uncategorised.
 
-    Shaped like ``set-oauth-client``: one address (``--url``), and a
+    Shaped like ``set-oauth-client``: one address (``--url`` or
+    ``--toolkit``), and a
     ``--clear`` flag rather than an empty ``--category``, so removing a
     value is spelled as its own instruction.
     """

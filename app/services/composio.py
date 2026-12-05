@@ -1,9 +1,13 @@
-"""This deployment's Composio: one client on the project key, shared by
+"""This deployment's Composio: the project key, and the name each user's
+grants are made under — shared by every feature that stands on Composio:
 mailboxes (:mod:`app.services.mail`) and the Composio app Connectors
 (:mod:`app.services.connector.composio`).
 
-Each is None without ``composio_api_key``; the features standing on them
-then offer nothing.
+Each accessor is None without ``composio_api_key``; the features standing
+on them then offer nothing. A feature that runs tools pins their versions
+on a client of its own
+(:func:`~app.integrations.composio.client.pinned_composio`); the client
+here only manages grants, which carry no version.
 """
 
 from functools import lru_cache
@@ -11,20 +15,16 @@ from functools import lru_cache
 from composio import Composio
 
 from app.integrations.composio.accounts import ComposioAccounts
-from app.integrations.composio.client import pinned_composio
-from app.integrations.composio.tools import ComposioToolkits
-from app.integrations.mail.composio import TOOLKIT_VERSIONS
+from app.integrations.composio.toolkits import ComposioToolkits
 from config import settings
 
 
 @lru_cache(maxsize=1)
 def composio_client() -> Composio | None:
-    """The SDK client. Pinned at the mail toolkits' versions: the outbox is
-    the only caller here that runs tools — the rest only manage grants,
-    which carry no version."""
+    """The SDK client, unpinned: for grants, not for running tools."""
     if not settings.composio_api_key:
         return None
-    return pinned_composio(settings.composio_api_key, TOOLKIT_VERSIONS)
+    return Composio(api_key=settings.composio_api_key)
 
 
 def composio_accounts() -> ComposioAccounts | None:
