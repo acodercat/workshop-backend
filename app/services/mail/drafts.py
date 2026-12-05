@@ -287,12 +287,19 @@ async def _session_mailbox(
 
 
 def _edited(proposed: ProposedDraft, approved: MailDraftCreate) -> bool:
+    """Whether the user changed the draft. Addresses compare without regard
+    to case — mail services ignore it, and so does the card's own check, so
+    the agent is never told of an edit the card did not show."""
     return (
-        tuple(approved.to) != proposed.to
-        or tuple(approved.cc) != proposed.cc
+        _folded(approved.to) != _folded(proposed.to)
+        or _folded(approved.cc) != _folded(proposed.cc)
         or approved.subject != proposed.subject
         or approved.body != proposed.body
     )
+
+
+def _folded(addresses: Sequence[str]) -> tuple[str, ...]:
+    return tuple(address.lower() for address in addresses)
 
 
 def _addresses(value: Any) -> tuple[str, ...]:

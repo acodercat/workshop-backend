@@ -189,6 +189,12 @@ class TestActing:
 
         assert draft.edited is False
 
+    async def test_an_address_in_another_case_is_not_an_edit(self, outbox):
+        # Mail services ignore the case, and so does the card's own check.
+        draft = await _act(_db(), _approved(to=["Ann@Example.com"]))
+
+        assert draft.edited is False
+
     async def test_saving_asks_for_a_draft_not_a_send(self, outbox):
         await _act(_db(), _approved(action=MailDraftAction.SAVE))
 
