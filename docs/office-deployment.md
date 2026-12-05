@@ -207,11 +207,15 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **WhatsApp 连上了，给自己发消息没反应**：看 `logs/background.log` 里有没有 `im gateway: account <id> channel down`；没有的话，是消息没被认成用户自己的对话，规则在 `app/integrations/im/whatsapp/events.py`。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
-## 当前状态（2026-12-04）
+## 当前状态（2026-12-05）
 
-- 共享库 `hkgai_office` 在 `bcbb629e1968`，本地与服务器的代码都认得它。
-- 服务器后端：`office@1d3cb54`（2026-12-04 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）。
-- 服务器前端：`office@50dc226`（2026-12-04 部署）。其他分支不再维护。
+- 共享库 `hkgai_office` 在 `5861ead1afc7`（`email_draft_outcome` 表），本地与服务器的代码都认得它。
+- 服务器后端：`office@99bb75a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）。
+- 服务器前端：`office@47b78c4`（2026-12-05 部署）。其他分支不再维护。
+- 邮箱连接器在服务器上线（2026-12-05）：
+  - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
+  - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复；Outlook 还没用真实邮箱测过；
+  - **sandbox worker 还停在旧提交**：拟稿工具 `email_draft` 和 Outlook 工具改名的修正要等它更新到 `hkgai-office@8b248b8` 才生效，更新前确认它的 `.env` 有 `composio_api_key`。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
