@@ -432,6 +432,14 @@ class Settings(BaseSettings):
         default="20/hour",
         description="Per-IP registration and password-reset attempts",
     )
+    rate_limit_mail_draft: str = Field(
+        default="10/minute;100/day",
+        description=(
+            "Per-user sends and saves of the agent's email drafts. Each is "
+            "the user's own click, so a person never comes near it; the cap "
+            "bounds what a hijacked account can send from the user's mailbox."
+        ),
+    )
 
     @field_validator(
         "rate_limit_default",
@@ -442,6 +450,7 @@ class Settings(BaseSettings):
         "rate_limit_share_unlock",
         "rate_limit_verification_code",
         "rate_limit_account_request",
+        "rate_limit_mail_draft",
     )
     @classmethod
     def _a_rate_limit(cls, rate: str) -> str:

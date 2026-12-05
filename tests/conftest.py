@@ -289,6 +289,7 @@ def run_enqueue(monkeypatch) -> Callable[[AsyncMock], Awaitable[list[str]]]:
         (enqueue, "_enforce_concurrent_task_limit", None),
         (enqueue, "_release_held_queue", None),
         (enqueue.session_connectors, "configured_ids", []),
+        (enqueue.mail_drafts, "report_handled", []),
         (enqueue.credits, "settle_open_for_user", None),
         (enqueue.credits, "reserve_for_turn", None),
         (enqueue.file_storage, "clear_orphan_tags", None),

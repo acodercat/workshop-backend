@@ -26,7 +26,7 @@ from app.schemas.mail import (
     MailProviderResponse,
 )
 from app.services.mail import accounts
-from app.services.mail.authorizer import offered_providers
+from app.services.mail.deployment import offered_providers
 
 router = APIRouter(tags=["mail"])
 

@@ -66,6 +66,7 @@ from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.session import AnsweredQuestion, FileRef, MeetingReference
 from app.services import credits, file_storage
+from app.services.mail import drafts as mail_drafts
 from app.services.redis import (
     SESSION_STREAM_PREFIX,
     publish_wake,
@@ -217,6 +218,10 @@ async def queue_user_message(
         await session_connectors.configured_ids(db, session.id),
     )
     readable_mailboxes = await _resolve_mail_accounts(db, session.user_id, session.id)
+    # What became of the emails the agent drafted since it was last told:
+    # sending them was the user's click, between turns, with no turn to say
+    # it on but this one.
+    mail_draft_reports = await mail_drafts.report_handled(db, session.id)
 
     # Before the reservation, which locks the user row: binding confirms each
     # file's size with a HEAD against OSS, and that round trip must not hold
@@ -240,7 +245,7 @@ async def queue_user_message(
         skills=accepted_skills,
         mcp_servers=accepted_connectors,
         mail_accounts=readable_mailboxes,
-        reminders=reminders or [],
+        reminders=[*(reminders or []), *mail_draft_reports],
         timezone=timezone,
         status=SessionTurnStatus.PENDING,
     )

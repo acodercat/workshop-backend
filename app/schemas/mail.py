@@ -1,16 +1,29 @@
-"""Schemas for the /api/mail-accounts surface: the mailboxes a user lets
-their agent read.
+"""Schemas for the mailbox surfaces: the /api/mail-accounts a user lets their
+agent read, and what they do with the emails it drafts.
 
 No response carries the authorizer's ids for the grant or its owner — the
 page has no use for them.
 """
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.integrations.mail.protocol import MailProvider
 from app.models.mail_account import MailAccount
+from app.models.mail_draft import MailDraft, MailDraftAction, MailDraftStatus
+
+# A bare address — no display name, no list. The worker's ``email_draft``
+# holds the agent to the same rule, so what it proposes the user can send.
+MAIL_ADDRESS_PATTERN = r'^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$'
+# Recipients of one message, To and Cc together: past this a draft is a
+# mailing, not an email.
+MAX_MAIL_RECIPIENTS = 20
+
+MailAddress = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=320, pattern=MAIL_ADDRESS_PATTERN)
+]
 
 
 class MailAccountResponse(BaseModel):
@@ -61,3 +74,53 @@ class MailAccountCreate(BaseModel):
     made on ``provider``."""
 
     provider: MailProvider
+
+
+class MailDraftCreate(BaseModel):
+    """The user's click on a drafted email: what to do with it, and the
+    message as they approved it — edited or not. For a reply the provider
+    decides some of it (see :class:`~app.integrations.mail.protocol.OutgoingMail`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: MailDraftAction
+    to: list[MailAddress] = Field(default_factory=list, max_length=MAX_MAIL_RECIPIENTS)
+    cc: list[MailAddress] = Field(default_factory=list, max_length=MAX_MAIL_RECIPIENTS)
+    subject: str = Field(default="", max_length=300)
+    body: str = Field(max_length=50_000)
+
+    @model_validator(mode="after")
+    def _a_message(self) -> "MailDraftCreate":
+        if len(self.to) + len(self.cc) > MAX_MAIL_RECIPIENTS:
+            raise ValueError(f"at most {MAX_MAIL_RECIPIENTS} recipients in all")
+        if not self.body.strip():
+            raise ValueError("the message has no text")
+        return self
+
+
+class MailDraftResponse(BaseModel):
+    """What became of a drafted email, keyed by the call that drafted it.
+    ``PENDING`` until the provider answers — for good, if the request that
+    asked it never heard back."""
+
+    tool_use_id: str
+    action: MailDraftAction
+    status: MailDraftStatus
+    to: list[str]
+    cc: list[str]
+    subject: str
+    body: str
+    completed_at: datetime | None
+
+    @classmethod
+    def of(cls, draft: MailDraft) -> "MailDraftResponse":
+        return cls(
+            tool_use_id=draft.tool_use_id,
+            action=draft.action,
+            status=draft.status,
+            to=list(draft.to),
+            cc=list(draft.cc),
+            subject=draft.subject,
+            body=draft.body,
+            completed_at=draft.completed_at,
+        )

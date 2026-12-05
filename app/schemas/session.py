@@ -9,6 +9,7 @@ from app.common.timezones import is_known_timezone
 from app.integrations.im.protocol import Platform
 from app.integrations.mail.protocol import MailProvider
 from app.models.session import AgentType, SessionStatus, Tier
+from app.schemas.mail import MailDraftResponse
 from app.schemas.message_feedback import FeedbackResponse
 from config import settings
 
@@ -347,6 +348,9 @@ class SessionDetailResponse(BaseModel):
     has_more_messages: bool = False
     # Messages sent while a turn was running, in the order they go out.
     queued_messages: list[QueuedMessageResponse] = Field(default_factory=list)
+    # What the user did with the emails the agent drafted, by the call that
+    # drafted each; a draft not here is still waiting for them.
+    mail_drafts: list[MailDraftResponse] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 

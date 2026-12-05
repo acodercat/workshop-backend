@@ -2,9 +2,10 @@
 
 A user grants access to a mailbox out of band — at the provider's consent
 page — and the application only ever sees the result: a *grant*, named by
-the authorizer's own id, that it can read back and revoke. The tokens stay
-with the authorizer, so swapping Composio for an OAuth app of our own
-replaces the implementation of :class:`MailAuthorizer` and nothing else.
+the authorizer's own id, that it can read back and revoke
+(:class:`MailAuthorizer`), and send mail through (:class:`MailOutbox`). The
+tokens stay with the authorizer, so swapping Composio for an OAuth app of
+our own replaces the implementations of these two and nothing else.
 """
 
 from dataclasses import dataclass
@@ -73,4 +74,60 @@ class MailAuthorizer(Protocol):
 
     async def revoke(self, grant_id: str) -> None:
         """Withdraw the grant and forget its tokens. Idempotent."""
+        ...
+
+
+class MailDeliveryError(Exception):
+    """Mail could not be sent or saved. ``access_lost`` when the grant no
+    longer allows it — revoked, expired, or made without the permission —
+    which only connecting the mailbox again mends; otherwise the service
+    failed, and trying again later may work."""
+
+    def __init__(self, message: str, *, access_lost: bool = False) -> None:
+        super().__init__(message)
+        self.access_lost = access_lost
+
+
+@dataclass(frozen=True)
+class Mailbox:
+    """One user's mailbox, as the authorizer names it."""
+
+    provider: MailProvider
+    grant_id: str
+    # The authorizer's id for the user the grant was made for.
+    owner_id: str
+
+
+@dataclass(frozen=True)
+class OutgoingMail:
+    """A message the user has approved, as plain text.
+
+    ``reply_to`` is the provider's id of the message this answers, or None
+    for a new message. A reply goes into that message's conversation; what
+    ``to`` and ``subject`` then mean is the provider's: Gmail addresses it to
+    ``to`` (the original sender when empty) and keeps the conversation's
+    subject; Outlook answers the original sender and ignores both.
+    """
+
+    to: tuple[str, ...]
+    cc: tuple[str, ...]
+    subject: str
+    body: str
+    reply_to: str | None
+
+
+class MailOutbox(Protocol):
+    """Sends mail, or saves it to the mailbox's drafts, on a user's grant.
+
+    Every method may raise :class:`MailDeliveryError`. Nothing here is
+    retried: a send that may have gone out must not go out twice.
+    """
+
+    async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+        """Send ``mail`` from ``mailbox``."""
+        ...
+
+    async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+        """Save ``mail`` to ``mailbox``'s drafts, for the user to send from
+        the mailbox itself."""
         ...

@@ -15,7 +15,7 @@ from composio.exceptions import ComposioError
 
 from app.integrations.mail.composio import ComposioMailAuthorizer
 from app.integrations.mail.protocol import MailAuthorizerError, MailProvider
-from app.services.mail import authorizer as authorizer_module
+from app.services.mail import deployment
 
 GMAIL_CONFIG = "ac_gmail"
 OUTLOOK_CONFIG = "ac_outlook"
@@ -199,9 +199,11 @@ class TestRevokingAGrant:
 class TestWhatIsOffered:
     @pytest.fixture(autouse=True)
     def _fresh(self):
-        authorizer_module.mail_authorizer.cache_clear()
+        deployment.mail_authorizer.cache_clear()
+        deployment._client.cache_clear()
         yield
-        authorizer_module.mail_authorizer.cache_clear()
+        deployment.mail_authorizer.cache_clear()
+        deployment._client.cache_clear()
 
     def _configure(self, monkeypatch, **values) -> None:
         defaults = {
@@ -211,21 +213,21 @@ class TestWhatIsOffered:
             "mail_authorization_return_url": "https://app/cb",
         }
         for name, value in (defaults | values).items():
-            monkeypatch.setattr(authorizer_module.settings, name, value)
+            monkeypatch.setattr(deployment.settings, name, value)
 
     def test_a_provider_is_offered_once_its_config_is_set(self, monkeypatch):
         self._configure(monkeypatch)
 
-        assert authorizer_module.offered_providers() == (MailProvider.GMAIL,)
+        assert deployment.offered_providers() == (MailProvider.GMAIL,)
 
     def test_nothing_is_offered_without_the_key(self, monkeypatch):
         self._configure(monkeypatch, composio_api_key="")
 
-        assert authorizer_module.offered_providers() == ()
+        assert deployment.offered_providers() == ()
 
     def test_nothing_is_offered_without_a_page_to_return_to(self, monkeypatch):
         # Composio would send the user back nowhere, and the grant could
         # never be finished.
         self._configure(monkeypatch, mail_authorization_return_url="")
 
-        assert authorizer_module.offered_providers() == ()
+        assert deployment.offered_providers() == ()

@@ -22,6 +22,7 @@ from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.models.mail_account import MailAccount
+from app.models.mail_draft import MailDraft, MailDraftAction, MailDraftStatus
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.models.message import Message
@@ -69,6 +70,9 @@ __all__ = [
     "LibraryFile",
     "LibraryFileOrigin",
     "MailAccount",
+    "MailDraft",
+    "MailDraftAction",
+    "MailDraftStatus",
     "MCPServer",
     "MCPServerAuthType",
     "MCPServerCatalogEntry",

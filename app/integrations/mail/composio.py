@@ -9,6 +9,9 @@ the tokens of and refreshes.
 
 The SDK is synchronous, so every call runs in a worker thread rather than
 on the event loop.
+
+One client, made by :func:`pinned_composio`, serves the authorizer here and
+the outbox (:mod:`app.integrations.mail.composio_outbox`).
 """
 
 import asyncio
@@ -27,6 +30,19 @@ from app.integrations.mail.protocol import (
 )
 
 _T = TypeVar("_T")
+
+# The toolkit versions every tool is run at, pinned so that an upstream change
+# to a tool's arguments cannot reach a running deployment unannounced. A
+# tool's slug belongs to its version (Outlook's lost a doubled prefix along
+# the way), so the outbox's slugs are written against these. The worker pins
+# the same versions for the tools it reads with.
+TOOLKIT_VERSIONS: Mapping[str, str] = {"gmail": "20261125_00", "outlook": "20261204_00"}
+
+
+def pinned_composio(api_key: str) -> Composio:
+    """The deployment's Composio client, at the pinned toolkit versions."""
+    return Composio(api_key=api_key, toolkit_versions=dict(TOOLKIT_VERSIONS))
+
 
 # Each provider's consent page lets the user untick the mail permission and
 # still finish. Any one of these granted is enough to read the mailbox.
