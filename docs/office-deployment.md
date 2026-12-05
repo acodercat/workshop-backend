@@ -241,7 +241,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 ## 当前状态（2026-12-05）
 
 - 共享库 `hkgai_office` 在 `7c3e9a51d2f4`（连接器加上 Composio 应用，2026-12-05）。新增的列都可空，服务器上的旧后端照常读写；但在服务器后端和 worker 部署新代码之前，库里不能有 Composio 连接器（见上一节「先部署再发布」）。
-- Composio 应用连接器：后端代码已提交，**还没部署、还没建目录项**。11 个应用（Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Linear，Jira，Confluence）等 worker、前端完成后再用 `add-composio` 建出；本地和服务器的 `.env` 都还没有 `connector_authorization_return_url`。
+- Composio 应用连接器（2026-12-05）：三个仓库的代码已提交，**服务器还没部署**。共享库已迁移到 `7c3e9a51d2f4`（服务器上的旧代码照常能跑：新增的列和枚举值它用不到，新目录项也都没发布）。10 个目录项已建、**都未发布**（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。本地 `.env` 已有 `connector_authorization_return_url`，服务器的还没加。
 - 服务器后端：`office@99bb75a`（2026-12-05 部署）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）。
 - 服务器前端：`office@47b78c4`（2026-12-05 部署）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：
