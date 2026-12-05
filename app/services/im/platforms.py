@@ -25,7 +25,11 @@ class PlatformNotOffered(Exception):
 @lru_cache(maxsize=1)
 def offered_specs() -> tuple[PlatformSpec, ...]:
     """The platforms a user can connect an account on, in the order the
-    page lists them."""
+    page lists them. None without the key credentials are sealed with: a
+    scan would connect the account at the platform (a WeCom scan creates a
+    bot) and then fail to store it."""
+    if not settings.im_credential_encryption_key:
+        return ()
     specs = [weixin.SPEC, wecom.SPEC]
     if settings.im_whatsapp_bridge_url and settings.im_whatsapp_bridge_api_key:
         bridge = whatsapp.Bridge(

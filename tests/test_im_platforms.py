@@ -9,7 +9,9 @@ from app.services.im import platforms
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     """The offered platforms are worked out once per process; each test
-    here sets the deployment up its own way."""
+    here sets the deployment up its own way — with a credential key unless
+    it says otherwise."""
+    monkeypatch.setattr(platforms.settings, "im_credential_encryption_key", "a-key")
     platforms.offered_specs.cache_clear()
     yield
     platforms.offered_specs.cache_clear()
@@ -48,3 +50,12 @@ def test_with_the_bridge_whatsapp_is_offered_last(monkeypatch) -> None:
         Platform.WHATSAPP,
     ]
     assert platforms.spec_for(Platform.WHATSAPP).platform is Platform.WHATSAPP
+
+
+def test_without_a_key_to_seal_credentials_nothing_is_offered(monkeypatch) -> None:
+    # A scan would connect the account at the platform — a WeCom scan
+    # creates a bot — and then fail to store it.
+    monkeypatch.setattr(platforms.settings, "im_credential_encryption_key", "")
+    _bridge(monkeypatch, "http://127.0.0.1:3080", "key")
+
+    assert platforms.offered_specs() == ()

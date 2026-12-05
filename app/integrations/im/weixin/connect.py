@@ -49,10 +49,13 @@ class WeixinConnect:
                 status = await self._status(http, api.DEFAULT_BASE_URL, handle)
                 if status.get("status") == "scaned_but_redirect" and status.get("redirect_host"):
                     # The login moved to another host; ask there.
-                    status = await self._status(http, f"https://{status['redirect_host']}", handle)
+                    redirect = api.wechat_base_url(str(status["redirect_host"]))
+                    status = await self._status(http, redirect, handle)
+            return _outcome(status)
         except httpx.HTTPError as failure:
             raise ChannelUnavailable(f"WeChat did not answer: {failure!r}") from None
-        return _outcome(status)
+        except api.UntrustedHost as failure:
+            raise ChannelUnavailable(str(failure)) from None
 
     async def abandon(self, handle: str) -> None:
         """WeChat keeps nothing for an unscanned code."""
@@ -67,7 +70,9 @@ def _outcome(status: dict) -> QrPending | QrExpired | Connected:
             return Connected(
                 credential={
                     TOKEN: str(status["bot_token"]),
-                    BASE_URL: str(status.get("baseurl") or api.DEFAULT_BASE_URL),
+                    BASE_URL: api.wechat_base_url(
+                        str(status.get("baseurl") or api.DEFAULT_BASE_URL)
+                    ),
                 },
                 account_id=str(status["ilink_bot_id"]),
                 owner_id=str(status["ilink_user_id"]) if status.get("ilink_user_id") else None,

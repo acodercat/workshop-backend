@@ -54,6 +54,14 @@ def order(monkeypatch) -> tuple[MagicMock, list[str]]:
 
 
 async def test_lists_every_platform_with_the_callers_account(monkeypatch) -> None:
+    monkeypatch.setattr(
+        endpoint,
+        "offered_specs",
+        lambda: (
+            SimpleNamespace(platform=Platform.WEIXIN),
+            SimpleNamespace(platform=Platform.WECOM),
+        ),
+    )
     mine = _account(channel_fault=ImChannelFault.UNAVAILABLE, owner_external_id="u-1")
     monkeypatch.setattr(endpoint.accounts, "list_accounts", AsyncMock(return_value=[mine]))
 

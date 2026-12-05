@@ -14,6 +14,7 @@ import base64
 import secrets
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -47,6 +48,26 @@ _FINISHED = 2
 LONG_POLL_SECONDS = 35.0
 _LONG_POLL_GRACE_SECONDS = 10.0
 _CALL_SECONDS = 15.0
+
+
+# The domain every WeChat host is under. An account's calls carry its bot
+# token to the address WeChat named at login, and a login may be sent on to
+# another host: both come from an answer, so neither is followed off it.
+_WECHAT_DOMAIN = "qq.com"
+
+
+class UntrustedHost(Exception):
+    """An answer named a host that is not WeChat's, or one not on HTTPS."""
+
+
+def wechat_base_url(address: str) -> str:
+    """``address`` — a base URL, or a bare host — as an HTTPS base URL, if
+    it is one of WeChat's. Raises :class:`UntrustedHost` otherwise."""
+    url = urlsplit(address if "://" in address else f"https://{address}")
+    host = (url.hostname or "").lower()
+    if url.scheme != "https" or not (host == _WECHAT_DOMAIN or host.endswith(f".{_WECHAT_DOMAIN}")):
+        raise UntrustedHost(f"not a WeChat address: {address!r}")
+    return f"https://{url.netloc}{url.path}".rstrip("/")
 
 
 class WeixinRefused(Exception):

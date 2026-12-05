@@ -22,7 +22,7 @@ from app.integrations.im.weixin import SPEC, api
 from app.integrations.im.weixin.channel import WeixinChannel
 from app.integrations.im.weixin.connect import WeixinConnect
 
-CREDENTIAL = {"token": "tok-1", "base_url": "https://bot.example"}
+CREDENTIAL = {"token": "tok-1", "base_url": "https://bot.weixin.qq.com"}
 
 
 class _Ilink:
@@ -94,7 +94,7 @@ class TestLogin:
             "status": "confirmed",
             "bot_token": "tok-1",
             "ilink_bot_id": "bot-1",
-            "baseurl": "https://bot.example",
+            "baseurl": "https://bot.weixin.qq.com",
             "ilink_user_id": "user-1",
         }
         ilink = _Ilink(get_qrcode_status=[confirmed])
@@ -106,13 +106,40 @@ class TestLogin:
     async def test_a_login_wechat_moved_is_followed_to_its_host(self) -> None:
         ilink = _Ilink(
             get_qrcode_status=[
-                {"status": "scaned_but_redirect", "redirect_host": "sh.ilink.example"},
+                {"status": "scaned_but_redirect", "redirect_host": "sh.ilinkai.weixin.qq.com"},
                 {"status": "scaned"},
             ]
         )
 
         assert await WeixinConnect(ilink.transport).poll("qr-1") == QrPending(scanned=True)
-        assert ilink.requests[1].url.host == "sh.ilink.example"
+        assert ilink.requests[1].url.host == "sh.ilinkai.weixin.qq.com"
+
+    @pytest.mark.parametrize(
+        "redirect_host", ["evil.example", "qq.com.evil.example", "http://sh.weixin.qq.com"]
+    )
+    async def test_a_login_is_not_followed_off_wechat(self, redirect_host) -> None:
+        # The host comes from an answer: followed anywhere, the login (and
+        # later the bot token) would go there.
+        ilink = _Ilink(
+            get_qrcode_status=[{"status": "scaned_but_redirect", "redirect_host": redirect_host}]
+        )
+
+        with pytest.raises(ChannelUnavailable):
+            await WeixinConnect(ilink.transport).poll("qr-1")
+        assert len(ilink.requests) == 1
+
+    @pytest.mark.parametrize("baseurl", ["https://evil.example", "http://bot.weixin.qq.com"])
+    async def test_an_account_served_off_wechat_is_not_connected(self, baseurl) -> None:
+        # Every call of the account would carry its bot token there.
+        confirmed = {
+            "status": "confirmed",
+            "bot_token": "tok-1",
+            "ilink_bot_id": "bot-1",
+            "baseurl": baseurl,
+        }
+
+        with pytest.raises(ChannelUnavailable):
+            await WeixinConnect(_Ilink(get_qrcode_status=[confirmed]).transport).poll("qr-1")
 
     async def test_a_poll_wechat_holds_past_our_patience_is_still_waiting(self) -> None:
         ilink = _Ilink(get_qrcode_status=[httpx.ReadTimeout("held")])
@@ -210,7 +237,7 @@ class TestFeed:
         assert first["get_updates_buf"] == "c-1"
         assert second["get_updates_buf"] == "c-2"
         request = ilink.requests[0]
-        assert str(request.url) == "https://bot.example/ilink/bot/getupdates"
+        assert str(request.url) == "https://bot.weixin.qq.com/ilink/bot/getupdates"
         assert request.headers["Authorization"] == "Bearer tok-1"
 
     async def test_the_bots_own_messages_are_not_arrivals(self) -> None:
