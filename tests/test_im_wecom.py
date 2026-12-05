@@ -23,6 +23,7 @@ from app.integrations.im.protocol import (
 from app.integrations.im.wecom import SPEC, frames
 from app.integrations.im.wecom.channel import WecomChannel
 from app.integrations.im.wecom.connect import WecomConnect
+from tests.im_fakes import QueueSink, eventually, soon
 
 CREDENTIAL = {"bot_id": "bot-1", "secret": "s3cret"}
 
@@ -294,23 +295,12 @@ class _Wecom:
         return [frame for frame in self.received if frame["cmd"] == cmd]
 
 
-class _Sink:
-    def __init__(self) -> None:
-        self.messages: asyncio.Queue[InboundMessage] = asyncio.Queue()
-
-    async def receive(self, message: InboundMessage) -> None:
-        self.messages.put_nowait(message)
-
-    async def checkpoint(self, cursor: str) -> None:
-        raise AssertionError("WeCom pushes; it has no cursor")
-
-
 class _Connected:
     """A channel running against ``wecom``, for the length of a block."""
 
     def __init__(self, wecom: _Wecom, **options) -> None:
         self.wecom = wecom
-        self.sink = _Sink()
+        self.sink = QueueSink()
         self._options = options
 
     async def __aenter__(self) -> "_Connected":
@@ -330,10 +320,8 @@ class _Connected:
         """Until the channel has WeCom's answer to its subscription — the
         stand-in's own signal comes as it sends that answer, before the
         channel has read it."""
-        await _soon(self.wecom.subscribed.wait())
-        async with asyncio.timeout(5):
-            while not self.channel._subscribed:
-                await asyncio.sleep(0.01)
+        await soon(self.wecom.subscribed.wait())
+        await eventually(lambda: self.channel._subscribed)
 
     async def ended(self) -> BaseException | None:
         """How ``run`` ended."""
@@ -349,11 +337,6 @@ def _no_proxy(monkeypatch) -> None:
     for name in ("http_proxy", "https_proxy", "all_proxy", "ws_proxy", "wss_proxy"):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.upper(), raising=False)
-
-
-async def _soon(awaitable):
-    async with asyncio.timeout(5):
-        return await awaitable
 
 
 class TestChannel:
@@ -377,7 +360,7 @@ class TestChannel:
 
             await connected.wecom.connection.send(_callback(body))
 
-            message = await _soon(connected.sink.messages.get())
+            message = await soon(connected.sink.messages.get())
             assert message.text == "你好"
             assert message.chat_id == "zhang"
 
@@ -385,7 +368,7 @@ class TestChannel:
         async with _Connected(_Wecom()) as connected:
             await connected.ready()
 
-            await _soon(
+            await soon(
                 connected.channel.send(
                     Recipient("zhang", None), OutboundMessage("turn-9", "**好的**")
                 )
@@ -402,7 +385,7 @@ class TestChannel:
             await connected.ready()
             paragraph = "汉" * 5000  # 15000 bytes
 
-            await _soon(
+            await soon(
                 connected.channel.send(
                     Recipient("zhang", None),
                     OutboundMessage("turn-9", f"{paragraph}\n\n{paragraph}"),
@@ -441,7 +424,7 @@ class TestChannel:
 
             await connected.wecom.connection.send(_callback(body))
 
-            await _soon(replied.wait())
+            await soon(replied.wait())
 
     async def test_a_message_wecom_refuses_may_be_tried_again(self) -> None:
         # WeCom does not say which refusals are final; the outbox decides
@@ -450,7 +433,7 @@ class TestChannel:
             await connected.ready()
 
             with pytest.raises(ChannelUnavailable):
-                await _soon(
+                await soon(
                     connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
                 )
 
@@ -459,7 +442,7 @@ class TestChannel:
             await connected.ready()
 
             with pytest.raises(ChannelUnavailable):
-                await _soon(
+                await soon(
                     connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
                 )
 
@@ -475,7 +458,7 @@ class TestChannel:
 
         wecom.handle = never_answer
         async with _Connected(wecom, answer_seconds=5) as connected:
-            await _soon(subscribe_seen.wait())
+            await soon(subscribe_seen.wait())
 
             with pytest.raises(ChannelUnavailable):
                 await connected.channel.send(Recipient("zhang", None), OutboundMessage("k", "hi"))
@@ -561,7 +544,7 @@ class TestChannel:
                 }
                 await connected.wecom.connection.send(_callback(body))
 
-            await _soon(done.wait())
+            await soon(done.wait())
 
             assert taken == ["m-2"]
             assert not connected.running.done()
@@ -578,14 +561,13 @@ class TestChannel:
         channel = WecomChannel(CREDENTIAL, url="ws://127.0.0.1:1")
 
         with pytest.raises(ChannelUnavailable):
-            await _soon(channel.run(_Sink()))
+            await soon(channel.run(QueueSink()))
 
     async def test_pings_to_keep_the_connection(self) -> None:
         async with _Connected(_Wecom(), ping_seconds=0.05) as connected:
             await connected.ready()
-            await asyncio.sleep(0.2)
 
-            assert connected.wecom.sent("ping")
+            await eventually(lambda: connected.wecom.sent("ping"))
 
     async def test_a_ping_wecom_does_not_answer_means_the_connection_is_dead(self) -> None:
         wecom = _Wecom()

@@ -33,6 +33,7 @@ from app.integrations.im.whatsapp.bridge import Bridge, BridgeError
 from app.integrations.im.whatsapp.channel import WhatsappChannel
 from app.integrations.im.whatsapp.connect import WhatsappConnect
 from app.integrations.im.whatsapp.sweep import unnamed_sessions
+from tests.im_fakes import QueueSink, eventually, soon
 
 ME = {"id": "85291234567@c.us", "lid": "111222333@lid", "pushName": "Zhang"}
 ACCOUNT = events.account_of(ME)
@@ -237,8 +238,7 @@ class TestConnect:
         monkeypatch.setattr(whatsapp.connect, "_FIRST_CODE_PAUSE_SECONDS", 0.01)
         bridge = _Bridge()
         begin = asyncio.create_task(WhatsappConnect(bridge.client()).begin())
-        while not bridge.sessions:
-            await asyncio.sleep(0.01)
+        await eventually(lambda: bridge.sessions)
 
         begin.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -325,24 +325,13 @@ class TestConnect:
         assert outcome == QrPending(scanned=False, qr_content=None)
 
 
-class _Sink:
-    def __init__(self) -> None:
-        self.messages: asyncio.Queue[InboundMessage] = asyncio.Queue()
-
-    async def receive(self, message: InboundMessage) -> None:
-        self.messages.put_nowait(message)
-
-    async def checkpoint(self, cursor: str) -> None:
-        raise AssertionError("the bridge pushes; it has no cursor")
-
-
 class _Running:
     """A channel for session ``s`` running against ``bridge``, for the
     length of a block."""
 
     def __init__(self, bridge: _Bridge) -> None:
         self.bridge = bridge
-        self.sink = _Sink()
+        self.sink = QueueSink()
 
     async def __aenter__(self) -> "_Running":
         self._server = await serve(self.bridge.handle, "127.0.0.1", 0)
@@ -361,9 +350,7 @@ class _Running:
 
     async def connected(self) -> None:
         """Until the channel knows the account it is running for."""
-        async with asyncio.timeout(5):
-            while self.channel._account is None:
-                await asyncio.sleep(0.01)
+        await eventually(lambda: self.channel._account is not None)
 
     async def ended(self) -> BaseException | None:
         async with asyncio.timeout(5):
@@ -375,11 +362,6 @@ def _working() -> _Bridge:
     bridge = _Bridge()
     bridge.sessions["s"] = {"status": "WORKING", "me": ME}
     return bridge
-
-
-async def _soon(awaitable):
-    async with asyncio.timeout(5):
-        return await awaitable
 
 
 TO_SELF = Recipient(ME["lid"], None)
@@ -420,7 +402,7 @@ class TestChannel:
 
             await running.bridge.push(_message())
 
-            assert (await _soon(running.sink.messages.get())).text == "帮我写周报"
+            assert (await soon(running.sink.messages.get())).text == "帮我写周报"
 
     async def test_someone_elses_message_never_reaches_the_sink(self) -> None:
         async with _Running(_working()) as running:
@@ -429,7 +411,7 @@ class TestChannel:
             await running.bridge.push(_message(**{"from": OTHER, "fromMe": False}))
             await running.bridge.push(_message(body="之后这条才是我的"))
 
-            assert (await _soon(running.sink.messages.get())).text == "之后这条才是我的"
+            assert (await soon(running.sink.messages.get())).text == "之后这条才是我的"
             assert running.sink.messages.empty()
 
     async def test_sends_plain_text_to_the_chat_it_answers(self) -> None:
@@ -471,7 +453,7 @@ class TestChannel:
         bridge = _Bridge()
         bridge.sessions["s"] = {"status": "STARTING", "me": None}
         async with _Running(bridge) as running:
-            await _soon(bridge.listening.wait())
+            await soon(bridge.listening.wait())
 
             with pytest.raises(ChannelUnavailable):
                 await running.channel.send(TO_SELF, OutboundMessage("turn-9", "hi"))
@@ -481,7 +463,7 @@ class TestChannel:
         bridge = _Bridge()
         bridge.sessions["s"] = {"status": "STARTING", "me": None}
         async with _Running(bridge) as running:
-            await _soon(bridge.listening.wait())
+            await soon(bridge.listening.wait())
             await bridge.push(_status("WORKING", me=ME))
 
             await running.connected()
@@ -492,7 +474,7 @@ class TestChannel:
         bridge = _Bridge()
         bridge.sessions["s"] = {"status": status, "me": None}
         async with _Running(bridge):
-            await _soon(bridge.listening.wait())
+            await soon(bridge.listening.wait())
             async with asyncio.timeout(5):
                 while ("POST", "/api/sessions/s/restart") not in bridge.calls:
                     await asyncio.sleep(0.01)
@@ -526,11 +508,20 @@ class TestChannel:
             await running.connected()
 
             await running.bridge.push(_status("STARTING"))
-            await asyncio.sleep(0.05)
 
+            # Not working: nothing is sent until it is again — and the
+            # channel waits rather than ending.
+            async def refused() -> bool:
+                try:
+                    await running.channel.send(TO_SELF, OutboundMessage("k", "hi"))
+                except ChannelUnavailable:
+                    return True
+                return False
+
+            async with asyncio.timeout(5):
+                while not await refused():
+                    await asyncio.sleep(0.01)
             assert not running.running.done()
-            # Not working: nothing is taken or sent until it is again.
-            assert running.channel._account is None
 
     async def test_the_bridge_closing_the_connection_ends_as_unavailable(self) -> None:
         async with _Running(_working()) as running:
@@ -544,7 +535,7 @@ class TestChannel:
         channel = WhatsappChannel(_Bridge().client("http://127.0.0.1:1"), {"session": "s"})
 
         with pytest.raises(ChannelUnavailable):
-            await channel.run(_Sink())
+            await channel.run(QueueSink())
 
 
 class TestSpec:

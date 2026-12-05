@@ -1,9 +1,52 @@
 """Stand-ins for the IM tests: a channel that records what it was asked to
-send, and the sliver of Redis the claim codes use."""
+send, a sink for a pushed feed, the sliver of Redis the services use, and
+waiting with a deadline."""
 
+import asyncio
 import fnmatch
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
 
-from app.integrations.im.protocol import ChannelError, InboundSink, OutboundMessage, Recipient
+from app.integrations.im.protocol import (
+    ChannelError,
+    InboundMessage,
+    InboundSink,
+    OutboundMessage,
+    Recipient,
+)
+
+_T = TypeVar("_T")
+
+# Long enough for anything a test waits on here; a hang fails rather than
+# stalling the suite.
+_DEADLINE_SECONDS = 5
+
+
+async def soon(awaitable: Awaitable[_T]) -> _T:
+    """``awaitable``'s result, within the deadline."""
+    async with asyncio.timeout(_DEADLINE_SECONDS):
+        return await awaitable
+
+
+async def eventually(check: Callable[[], object]) -> None:
+    """Until ``check()`` is true, within the deadline."""
+    async with asyncio.timeout(_DEADLINE_SECONDS):
+        while not check():
+            await asyncio.sleep(0.01)
+
+
+class QueueSink:
+    """The sink of a platform that pushes: what arrives, queued. Such a
+    platform has no feed position, so a checkpoint is a test failure."""
+
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue[InboundMessage] = asyncio.Queue()
+
+    async def receive(self, message: InboundMessage) -> None:
+        self.messages.put_nowait(message)
+
+    async def checkpoint(self, cursor: str) -> None:
+        raise AssertionError("a pushed feed has no cursor")
 
 
 class FakeChannel:
