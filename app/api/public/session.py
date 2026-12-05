@@ -99,6 +99,7 @@ from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
 )
+from app.services.mail import accounts as mail_accounts
 from app.services.meeting.briefing import render_meeting_reminder
 from app.services.project import ownership as project_ownership
 from app.services.redis import SESSION_STREAM_PREFIX, cancel_channel, stream_key
@@ -107,6 +108,7 @@ from app.services.session import (
     cancel_unclaimed_turn,
     connectors as session_connectors,
     generate_title,
+    mail_accounts as session_mail_accounts,
     pinning as session_pinning,
     queue_user_message,
     stream_events,
@@ -328,6 +330,7 @@ async def create_session(
     configured = await connector_ownership.require_owned_connectors(
         db, user_id=current_user.id, ids=body.connectors
     )
+    mailboxes = await mail_accounts.require_owned(db, current_user.id, body.mail_accounts)
     # Locked, so the project cannot be deleted while a session is created in
     # it — see ``app/models/project.py``.
     project = (
@@ -345,6 +348,7 @@ async def create_session(
         agent_type=body.agent_type,
         thinking_enabled=body.thinking_enabled,
         connector_ids=configured,
+        mail_account_ids=mailboxes,
         project_id=body.project_id,
     )
     if project is not None:
@@ -699,6 +703,7 @@ async def get_session(
         agent_type=session.agent_type,
         project_id=session.project_id,
         connectors=await session_connectors.configured_ids(db, session_id),
+        mail_accounts=await session_mail_accounts.configured_ids(db, session_id),
         thinking_enabled=session.thinking_enabled,
         created_at=session.created_at,
         updated_at=session.updated_at,
@@ -806,6 +811,47 @@ async def remove_session_connector(
     """
     await _get_or_404(db, session_id, current_user.id)
     await session_connectors.remove(db, session_id, connector_id)
+    await db.commit()
+
+
+@router.put(
+    "/sessions/{session_id}/mail-accounts/{account_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@limiter.limit("30/minute")
+async def add_session_mail_account(
+    request: Request,
+    session_id: uuid.UUID,
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """Let this session's agent read one of the caller's mailboxes, from the
+    next turn on. Idempotent. One mailbox per request, like the Connector
+    switches, so two tabs flipping different mailboxes do not collide."""
+    await _get_or_404(db, session_id, current_user.id)
+    await mail_accounts.get_account(db, current_user.id, account_id)
+    await session_mail_accounts.add(db, session_id, account_id)
+    await db.commit()
+
+
+@router.delete(
+    "/sessions/{session_id}/mail-accounts/{account_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@limiter.limit("30/minute")
+async def remove_session_mail_account(
+    request: Request,
+    session_id: uuid.UUID,
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """Stop this session's agent reading a mailbox. Idempotent, and like the
+    Connector switch it does not require the mailbox to still exist: one
+    disconnected in another tab is already off here by cascade."""
+    await _get_or_404(db, session_id, current_user.id)
+    await session_mail_accounts.remove(db, session_id, account_id)
     await db.commit()
 
 

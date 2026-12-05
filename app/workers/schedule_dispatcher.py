@@ -515,6 +515,9 @@ async def _enqueue(
         # An unattended run therefore produces a worse answer rather than an
         # error, and ``schedule_run`` cannot see the difference.
         connector_ids=await schedule_connectors.configured_ids(db, schedule.id),
+        # A schedule has no mailboxes: reading someone's mail unattended is
+        # a choice the schedule form would have to offer first.
+        mail_account_ids=[],
         project_id=await _project_to_run_in(db, schedule),
     )
     _settle(db, schedule, occurrence, session_id=session.id)

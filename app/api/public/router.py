@@ -22,6 +22,7 @@ from app.api.public import (
     feedback,
     im,
     library,
+    mail,
     mcp_server,
     meeting,
     meeting_library,
@@ -42,6 +43,7 @@ public_router.include_router(credits.router)
 public_router.include_router(feedback.router)
 public_router.include_router(im.router)
 public_router.include_router(library.router)
+public_router.include_router(mail.router)
 public_router.include_router(mcp_server.router)
 public_router.include_router(meeting.router)
 public_router.include_router(meeting_library.router)

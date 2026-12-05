@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 from app.common.filenames import validate_input_filename
 from app.common.timezones import is_known_timezone
 from app.integrations.im.protocol import Platform
+from app.integrations.mail.protocol import MailProvider
 from app.models.session import AgentType, SessionStatus, Tier
 from app.schemas.message_feedback import FeedbackResponse
 from config import settings
@@ -55,6 +56,9 @@ class SessionCreate(BaseModel):
     # What the session starts configured with; the ``?connector=`` deep
     # link is the one caller that arrives with any.
     connectors: list[int] = Field(default_factory=list, max_length=CONNECTORS_MAX)
+    # The mailboxes the session starts with on — the new-session page's
+    # switches. One per provider at most.
+    mail_accounts: list[int] = Field(default_factory=list, max_length=len(MailProvider))
     # Start the session in this project. Ownership is checked in the
     # endpoint.
     project_id: UUID | None = None
@@ -332,6 +336,7 @@ class SessionDetailResponse(BaseModel):
     project_id: UUID | None
     # What the composer renders its switches from on open.
     connectors: list[int]
+    mail_accounts: list[int]
     thinking_enabled: bool
     created_at: datetime
     updated_at: datetime

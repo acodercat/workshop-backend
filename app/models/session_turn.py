@@ -166,6 +166,19 @@ class SessionTurn(Base):
         server_default=text("'[]'::jsonb"),
         default=list,
     )
+    # Per-turn mailboxes: the session's ``session_mail_account`` switches,
+    # resolved at enqueue into ``{"id", "provider", "external_account_id",
+    # "external_user_id"}`` — what the worker hands the authorizer to read
+    # mail as that user. Neither id is a secret (``mail_account``'s
+    # docstring), so unlike Connectors the snapshot carries them and the
+    # worker never reads ``mail_account``. Same collection convention as
+    # ``mcp_servers``: NOT NULL DEFAULT '[]'.
+    mail_accounts: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+        default=list,
+    )
     # Per-turn system reminders: model-facing context the backend renders
     # at enqueue time, which the worker appends verbatim to this turn's
     # ``Agent.run(reminders=...)`` — each string its own

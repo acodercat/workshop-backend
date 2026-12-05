@@ -697,6 +697,50 @@ class ImPlatformUnavailableError(AppError):
     error_type = "im_platform_unavailable"
 
 
+# ── Mail accounts ───────────────────────────────────────────────────────────
+
+
+class MailProviderUnavailableError(AppError):
+    """This deployment does not offer the mailbox provider, or the service
+    that holds mailbox access could not be reached. Not the user's doing."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "mail_provider_unavailable"
+
+
+class MailAccountNotFoundError(AppError):
+    """No connected mailbox with that id among the caller's. One answer for
+    someone else's and one that never existed, so ids are not leaked."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "mail_account_not_found"
+
+
+class MailAuthorizationExpiredError(AppError):
+    """The caller came back from the provider with no connection of theirs
+    in progress: it ran out, or was already finished. They start again."""
+
+    status_code = status.HTTP_410_GONE
+    error_type = "mail_authorization_expired"
+
+
+class MailAuthorizationIncompleteError(AppError):
+    """The provider did not grant access: the user declined, or closed the
+    page before finishing."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "mail_authorization_incomplete"
+
+
+class MailScopeMissingError(AppError):
+    """The user finished at the provider but left the mail permission
+    unticked, so the grant cannot read the mailbox. It has been withdrawn;
+    connecting again with the permission ticked is the fix."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "mail_scope_missing"
+
+
 # ── Skills ──────────────────────────────────────────────────────────────────
 
 

@@ -55,11 +55,13 @@ from app.errors import (
     GenerationInProgressError,
     SessionNotFoundError,
 )
+from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus
 from app.models.session_files import SessionFile, SessionFileOrigin
+from app.models.session_mail_account import SessionMailAccount
 from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.session import AnsweredQuestion, FileRef, MeetingReference
@@ -214,6 +216,7 @@ async def queue_user_message(
         session.user_id,
         await session_connectors.configured_ids(db, session.id),
     )
+    readable_mailboxes = await _resolve_mail_accounts(db, session.user_id, session.id)
 
     # Before the reservation, which locks the user row: binding confirms each
     # file's size with a HEAD against OSS, and that round trip must not hold
@@ -236,6 +239,7 @@ async def queue_user_message(
         files=file_dicts,
         skills=accepted_skills,
         mcp_servers=accepted_connectors,
+        mail_accounts=readable_mailboxes,
         reminders=reminders or [],
         timezone=timezone,
         status=SessionTurnStatus.PENDING,
@@ -549,6 +553,39 @@ async def filter_invokable_skills(
         if existing is None or row_user_id is not None:
             by_name[name] = snapshot
     return [by_name[name] for name in requested_unique if name in by_name]
+
+
+async def _resolve_mail_accounts(
+    db: AsyncSession, user_id: int, session_id: UUID
+) -> list[dict[str, str | int]]:
+    """Snapshot what the worker needs to read each mailbox the session has on.
+
+    Joined to ``mail_account`` with the user's id, so a switch can only ever
+    hand the worker this user's own mailboxes; one disconnected since is
+    already gone by cascade. The ids are the authorizer's names for the
+    grant and its owner — not secrets, so they ride on the turn and the
+    worker never reads ``mail_account``.
+    """
+    rows = await db.execute(
+        select(
+            MailAccount.id,
+            MailAccount.provider,
+            MailAccount.external_account_id,
+            MailAccount.external_user_id,
+        )
+        .join(SessionMailAccount, SessionMailAccount.mail_account_id == MailAccount.id)
+        .where(SessionMailAccount.session_id == session_id, MailAccount.user_id == user_id)
+        .order_by(MailAccount.id)
+    )
+    return [
+        {
+            "id": account_id,
+            "provider": provider.value,
+            "external_account_id": external_account_id,
+            "external_user_id": external_user_id,
+        }
+        for account_id, provider, external_account_id, external_user_id in rows.all()
+    ]
 
 
 async def _resolve_mcp_servers(

@@ -166,6 +166,24 @@ PY
 - **停掉桥**（`docker compose down`）会让所有 WhatsApp 账号的通道断开，页面上显示正在重试；桥回来后网关自己接上。
 - **key 要换的话**：按「首次部署」重新生成，同时改桥的 `.env` 和后端的 `.env`，然后重建桥、重启后端。已关联的会话不受影响。
 
+## 邮箱连接器（Gmail / Outlook）
+
+后端和 worker 的 `.env` 都要有 Composio 的项目 key（`ak_…`，同一把）。只有后端需要另外几项：
+
+```bash
+# 后端 .env
+composio_api_key=ak_…
+composio_gmail_auth_config_id=ac_…
+composio_outlook_auth_config_id=ac_…
+mail_authorization_return_url=https://office-test.hkgai.net/api/mail-accounts/callback
+# worker .env
+composio_api_key=ak_…
+```
+
+- 两个 `auth_config_id` 每个 Composio 项目只建一次：`uv run python -m scripts.create_mail_auth_configs`，把打印的两行抄进 `.env`。本地和服务器用同一个项目就共用这两个 id。
+- `mail_authorization_return_url` 必须是用户浏览器能打开的前端地址，本地是 `http://localhost:3366/api/mail-accounts/callback`。
+- 任何一项没配，连接器页就不出现邮箱；不影响其它功能。
+
 ## 更新 worker（只在 agent-worker 有改动时）
 
 ```bash

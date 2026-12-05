@@ -79,6 +79,9 @@ class FakeRedis:
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
         self.values[key] = value
 
+    async def getdel(self, key: str) -> str | None:
+        return self.values.pop(key, None)
+
     async def delete(self, *keys: str) -> None:
         for key in keys:
             self.values.pop(key, None)

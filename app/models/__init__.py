@@ -21,6 +21,7 @@ from app.models.im_inbound import ImInbound
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.library_file import LibraryFile, LibraryFileOrigin
+from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.models.message import Message
@@ -40,6 +41,7 @@ from app.models.schedule_mcp_server import ScheduleMCPServer
 from app.models.session import Session
 from app.models.session_context import SessionContext
 from app.models.session_files import SessionFile
+from app.models.session_mail_account import SessionMailAccount
 from app.models.session_mcp_server import SessionMCPServer
 from app.models.session_share import SessionShare
 from app.models.sidebar_layout import SidebarLayout
@@ -59,6 +61,7 @@ __all__ = [
     "IdentitySession",
     "ImAccount",
     "ImAccountStatus",
+    "MailAccount",
     "ImConversation",
     "ImInbound",
     "InviteCode",
@@ -85,6 +88,7 @@ __all__ = [
     "Session",
     "SessionContext",
     "SessionFile",
+    "SessionMailAccount",
     "SessionMCPServer",
     "SessionShare",
     "SidebarLayout",

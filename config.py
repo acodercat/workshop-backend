@@ -295,6 +295,29 @@ class Settings(BaseSettings):
         default="",
         description="API key the WhatsApp bridge accepts",
     )
+    # Mailboxes (``app.services.mail``): Composio holds the OAuth apps and
+    # the users' tokens. A provider is offered only where the key, its auth
+    # config and the return URL are all set;
+    # ``scripts/create_mail_auth_configs.py`` creates the configs once per
+    # Composio project.
+    composio_api_key: str = Field(
+        default="",
+        description="Composio project API key (ak_…) for mailbox access",
+    )
+    composio_gmail_auth_config_id: str = Field(
+        default="",
+        description="Composio auth config (ac_…) users connect Gmail through",
+    )
+    composio_outlook_auth_config_id: str = Field(
+        default="",
+        description="Composio auth config (ac_…) users connect Outlook through",
+    )
+    # Where the provider's consent page sends the user back: the frontend's
+    # callback page, which finishes the connection.
+    mail_authorization_return_url: str = Field(
+        default="",
+        description="Public URL of the mailbox authorization callback page",
+    )
     # How stale the provider's word about a live session may get. Every
     # ``interval`` a request re-asks Meeting whether the session still
     # stands, so a sign-out or a ban over there reaches us within that

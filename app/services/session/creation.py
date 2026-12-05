@@ -24,7 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import UnconfiguredTierError
 from app.models.session import AgentType, Session, SessionStatus, Tier
 from app.services.credits.rates import snapshot_rate
-from app.services.session import connectors as session_connectors
+from app.services.session import (
+    connectors as session_connectors,
+    mail_accounts as session_mail_accounts,
+)
 from config import settings
 
 
@@ -75,11 +78,13 @@ async def build_session(
     agent_type: AgentType,
     thinking_enabled: bool,
     connector_ids: list[int],
+    mail_account_ids: list[int],
     project_id: uuid.UUID | None,
 ) -> Session:
     """Add a new session to *db* and flush it, without committing.
 
-    ``connector_ids`` must already be ownership-filtered, and ``project_id``
+    ``connector_ids`` and ``mail_account_ids`` must already be
+    ownership-filtered, and ``project_id``
     must name a project the caller owns and has locked — both checks read
     a request's untrusted input and belong to whoever accepted it.
 
@@ -102,6 +107,7 @@ async def build_session(
     # only assigns at flush.
     await db.flush()
     await session_connectors.replace(db, _session_id(session), connector_ids)
+    await session_mail_accounts.replace(db, _session_id(session), mail_account_ids)
     return session
 
 

@@ -288,6 +288,7 @@ async def _open_session(db: AsyncSession, account: ImAccount, first_message: str
         agent_type=AgentType.FULL,
         thinking_enabled=True,
         connector_ids=[],
+        mail_account_ids=[],
         project_id=None,
     )
     session.im_platform = account.platform
