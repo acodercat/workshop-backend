@@ -22,7 +22,7 @@ from app.integrations.im.protocol import (
 from app.services.im import qr_logins
 from app.services.im.platforms import PlatformNotOffered
 from app.services.redis import LockHeld
-from tests.im_fakes import FakeRedis
+from tests.redis_fakes import FakeRedis
 
 
 class _Scanner:

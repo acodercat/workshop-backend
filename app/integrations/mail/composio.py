@@ -20,8 +20,8 @@ from composio import Composio
 from composio.exceptions import ComposioError
 
 from app.integrations.mail.protocol import (
-    MailAccess,
     MailAuthorizerError,
+    MailGrant,
     MailProvider,
     PendingGrant,
 )
@@ -30,6 +30,7 @@ _T = TypeVar("_T")
 
 # Each provider's consent page lets the user untick the mail permission and
 # still finish. Any one of these granted is enough to read the mailbox.
+# Compared lower-cased: Microsoft reports ``Mail.Read`` in either spelling.
 _MAIL_SCOPES: Mapping[MailProvider, frozenset[str]] = {
     MailProvider.GMAIL: frozenset(
         {
@@ -56,8 +57,8 @@ class ComposioMailAuthorizer:
     provider without one is not offered.
     """
 
-    def __init__(self, api_key: str, auth_config_ids: Mapping[MailProvider, str]) -> None:
-        self._client = Composio(api_key=api_key)
+    def __init__(self, client: Composio, auth_config_ids: Mapping[MailProvider, str]) -> None:
+        self._client = client
         self._auth_config_ids = dict(auth_config_ids)
         self._providers_by_config = {config: p for p, config in self._auth_config_ids.items()}
 
@@ -70,40 +71,38 @@ class ComposioMailAuthorizer:
                 owner_id,
                 self._auth_config_ids[provider],
                 callback_url=return_url,
-                # A reconnect starts while the old access is still active; it
+                # A reconnect starts while the old grant is still active; it
                 # is revoked once the new one is recorded.
                 allow_multiple=True,
             )
         )
         if not request.redirect_url:
             raise MailAuthorizerError("Composio returned no authorization URL")
-        return PendingGrant(access_id=request.id, authorization_url=request.redirect_url)
+        return PendingGrant(grant_id=request.id, authorization_url=request.redirect_url)
 
-    async def read(self, access_id: str) -> MailAccess:
-        account = await self._call(lambda: self._client.connected_accounts.get(access_id))
+    async def read(self, grant_id: str) -> MailGrant:
+        account = await self._call(lambda: self._client.connected_accounts.get(grant_id))
         provider = self._providers_by_config.get(account.auth_config.id)
         data: Mapping[str, Any] = account.data or {}
-        granted = {scope.lower() for scope in str(data.get("scope") or "").split()}
         display_name = data.get("displayName")
-        return MailAccess(
-            access_id=account.id,
+        return MailGrant(
             owner_id=account.user_id,
-            active=account.status == "ACTIVE",
+            active=account.status == "ACTIVE" and not account.is_disabled,
             can_read_mail=provider is not None
-            and not granted.isdisjoint(scope.lower() for scope in _MAIL_SCOPES[provider]),
+            and not _granted_scopes(data.get("scope")).isdisjoint(_MAIL_SCOPES[provider]),
             address=display_name if isinstance(display_name, str) and display_name else None,
         )
 
-    async def revoke(self, access_id: str) -> None:
+    async def revoke(self, grant_id: str) -> None:
         # Revoking withdraws the tokens at the provider where the toolkit
         # supports it; deleting makes Composio forget the connection either
-        # way. Only the delete decides success: revocation is refused for an
-        # access already revoked, which a second disconnect must not fail on.
+        # way. Only the delete decides success: revocation is refused for a
+        # grant already revoked, which a second disconnect must not fail on.
         try:
-            await self._call(lambda: self._client.connected_accounts.revoke(access_id))
+            await self._call(lambda: self._client.connected_accounts.revoke(grant_id))
         except MailAuthorizerError:
             pass
-        await self._call(lambda: self._client.connected_accounts.delete(access_id))
+        await self._call(lambda: self._client.connected_accounts.delete(grant_id))
 
     async def _call(self, call: Callable[[], _T]) -> _T:
         try:
@@ -111,3 +110,14 @@ class ComposioMailAuthorizer:
         # The SDK's own errors, and those of the HTTP client it wraps.
         except (ComposioError, composio_client.ComposioError) as error:
             raise MailAuthorizerError(f"{type(error).__name__}: {error}") from error
+
+
+def _granted_scopes(scope: object) -> frozenset[str]:
+    """The scopes a grant reports, lower-cased. Composio passes on what the
+    provider's token endpoint said: OAuth's space-separated string, or —
+    for some providers — a list."""
+    if isinstance(scope, str):
+        return frozenset(part.lower() for part in scope.split())
+    if isinstance(scope, list):
+        return frozenset(part.lower() for part in scope if isinstance(part, str))
+    return frozenset()

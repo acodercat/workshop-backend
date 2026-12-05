@@ -2,31 +2,40 @@
 
 Connecting takes two requests around a visit to the provider's consent page.
 :func:`begin_connection` asks the authorizer for a grant and remembers, in
-Redis, which grant this user is making on this provider; :func:`finish_connection`,
-called when the user comes back, reads that grant back and records it.
+Redis, which grant this user is making on this provider;
+:func:`finish_connection`, called when the user comes back, reads that grant
+back and records it.
 
 Nothing the user's browser brings back is trusted: the grant to finish is
 the one this user started last, looked up by user and provider, and the
 authorizer is asked who it belongs to and what it covers. Two refusals are
-the user's to fix at the provider — they declined (:class:`MailAuthorizationIncompleteError`),
-or finished with the mail permission unticked (:class:`MailScopeMissingError`) —
-and in both the half-made grant is withdrawn rather than left behind.
+the user's to fix at the provider — they declined
+(:class:`MailAuthorizationIncompleteError`), or finished with the mail
+permission unticked (:class:`MailScopeMissingError`).
+
+**No grant is left behind.** One that will not become a mailbox — refused,
+unreadable, superseded by a newer attempt, beaten by a concurrent finish —
+is revoked here, since a grant no row names is access the user can neither
+see nor end. One that a change put out of use — replaced by a reconnect, or
+disconnected — is returned to the caller to revoke once the change has
+committed, so a rollback never leaves a row naming a revoked grant.
 
 A provider holds one mailbox per user. Reconnecting replaces the grant in
-place, so the sessions that had the mailbox on keep it; the old grant is
-returned to the caller to withdraw once the change has committed.
+place, so the sessions that had the mailbox on keep it.
 """
 
 import logging
 
 import redis.asyncio as aioredis
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     MailAccountNotFoundError,
     MailAuthorizationExpiredError,
     MailAuthorizationIncompleteError,
+    MailConnectionSupersededError,
     MailProviderUnavailableError,
     MailScopeMissingError,
 )
@@ -37,9 +46,19 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-# Longer than a user takes at a consent page; the grant itself expires at
-# the authorizer on its own schedule.
+# Longer than a user takes at a consent page. A grant the user never
+# finishes lapses at the authorizer; one they finish after this is revoked
+# by the next attempt, or left for cleanup.
 _PENDING_TTL_SECONDS = 600
+
+# What a user's grants are made under at the authorizer: this prefix and
+# their user id. The local and server deployments share one database, and
+# so one set of user ids — sharing one Composio project is safe because of
+# that, and only because of that.
+_AUTHORIZER_USER_PREFIX = "hkgai-office"
+
+# The one-mailbox-per-provider rule, which a concurrent finish runs into.
+_ONE_PER_PROVIDER = "uq_mail_account_user_id_provider"
 
 
 def _pending_key(user_id: int, provider: MailProvider) -> str:
@@ -49,9 +68,17 @@ def _pending_key(user_id: int, provider: MailProvider) -> str:
     return f"mail_authorization:{user_id}:{provider.value}"
 
 
-def external_user_id(user_id: int) -> str:
+def _stored_grant_id(stored: object) -> str | None:
+    """A grant id as Redis hands it back. The client decodes responses, but
+    its type stubs cannot know that and promise bytes too."""
+    if stored is None:
+        return None
+    return stored.decode() if isinstance(stored, bytes) else str(stored)
+
+
+def authorizer_user_id(user_id: int) -> str:
     """The name a user's grants are made under at the authorizer."""
-    return f"hkgai-office:{user_id}"
+    return f"{_AUTHORIZER_USER_PREFIX}:{user_id}"
 
 
 def _authorizer_for(provider: MailProvider) -> MailAuthorizer:
@@ -106,7 +133,8 @@ async def require_owned(db: AsyncSession, user_id: int, ids: list[int]) -> list[
 
 async def begin_connection(redis: aioredis.Redis, user_id: int, provider: MailProvider) -> str:
     """Start connecting a mailbox; returns the consent page to send the
-    user to.
+    user to. An attempt this replaces is revoked: finished late in another
+    tab, it would otherwise become a grant nothing names.
 
     Raises:
         MailProviderUnavailableError: the provider is not offered, or the
@@ -115,18 +143,24 @@ async def begin_connection(redis: aioredis.Redis, user_id: int, provider: MailPr
     authorizer = _authorizer_for(provider)
     return_url = f"{settings.mail_authorization_return_url}?provider={provider.value}"
     try:
-        grant = await authorizer.begin(external_user_id(user_id), provider, return_url)
+        pending = await authorizer.begin(authorizer_user_id(user_id), provider, return_url)
     except MailAuthorizerError as error:
         raise MailProviderUnavailableError(str(error)) from error
-    await redis.set(_pending_key(user_id, provider), grant.access_id, ex=_PENDING_TTL_SECONDS)
-    return grant.authorization_url
+    superseded = _stored_grant_id(
+        await redis.set(
+            _pending_key(user_id, provider), pending.grant_id, ex=_PENDING_TTL_SECONDS, get=True
+        )
+    )
+    if superseded is not None:
+        await _revoke(authorizer, superseded)
+    return pending.authorization_url
 
 
 async def finish_connection(
     db: AsyncSession, redis: aioredis.Redis, user_id: int, provider: MailProvider
 ) -> tuple[MailAccount, str | None]:
     """Record the grant the user just made. Returns the mailbox and the
-    grant it replaced, for the caller to withdraw once this has committed.
+    grant it replaced, for the caller to revoke once this has committed.
 
     Does not commit.
 
@@ -134,24 +168,35 @@ async def finish_connection(
         MailAuthorizationExpiredError: no grant of this user's is in progress.
         MailAuthorizationIncompleteError: the provider granted nothing.
         MailScopeMissingError: the grant does not cover the mailbox.
-        MailProviderUnavailableError: the authorizer could not be reached.
+        MailConnectionSupersededError: a concurrent finish recorded the
+            mailbox first.
+        MailProviderUnavailableError: the authorizer could not be reached,
+            or answered for someone else.
     """
     authorizer = _authorizer_for(provider)
-    access_id = await redis.getdel(_pending_key(user_id, provider))
-    if access_id is None:
+    # Taken, not read: the same return replayed — a reload, a second tab —
+    # finds nothing to finish.
+    grant_id = _stored_grant_id(await redis.getdel(_pending_key(user_id, provider)))
+    if grant_id is None:
         raise MailAuthorizationExpiredError("No mailbox connection in progress")
-    access_id = access_id.decode() if isinstance(access_id, bytes) else str(access_id)
     try:
-        access = await authorizer.read(access_id)
+        grant = await authorizer.read(grant_id)
     except MailAuthorizerError as error:
+        await _revoke(authorizer, grant_id)
         raise MailProviderUnavailableError(str(error)) from error
 
-    owner = external_user_id(user_id)
-    if access.owner_id != owner or not access.active:
-        await _withdraw(authorizer, access_id)
+    owner = authorizer_user_id(user_id)
+    if grant.owner_id != owner:
+        # The id came from this user's own ``begin``, so this is the
+        # authorizer misbehaving, not the user — and the grant is not ours
+        # to revoke.
+        logger.error("Mailbox grant %s is not under %s at the authorizer", grant_id, owner)
+        raise MailProviderUnavailableError("The authorizer answered for another user")
+    if not grant.active:
+        await _revoke(authorizer, grant_id)
         raise MailAuthorizationIncompleteError("The provider did not grant access")
-    if not access.can_read_mail:
-        await _withdraw(authorizer, access_id)
+    if not grant.can_read_mail:
+        await _revoke(authorizer, grant_id)
         raise MailScopeMissingError("The grant does not cover the mailbox")
 
     account = await db.scalar(
@@ -164,44 +209,62 @@ async def finish_connection(
         account = MailAccount(
             user_id=user_id,
             provider=provider,
-            external_account_id=access_id,
+            external_account_id=grant_id,
             external_user_id=owner,
-            address=access.address,
+            address=grant.address,
         )
         db.add(account)
     else:
-        if account.external_account_id != access_id:
+        if account.external_account_id != grant_id:
             replaced = account.external_account_id
-        account.external_account_id = access_id
+        account.external_account_id = grant_id
         account.external_user_id = owner
-        account.address = access.address
-    await db.flush()
+        account.address = grant.address
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        # Nothing to lock while the row does not exist yet, so two finishes
+        # can both insert; the second runs into the one-per-provider rule.
+        if _ONE_PER_PROVIDER not in str(error.orig):
+            raise
+        await _revoke(authorizer, grant_id)
+        raise MailConnectionSupersededError("The mailbox was connected concurrently") from None
     return account, replaced
 
 
-async def disconnect(db: AsyncSession, account: MailAccount) -> str:
-    """Forget the mailbox; returns its grant, for the caller to withdraw
-    once this has committed. Does not commit."""
-    grant = account.external_account_id
-    await db.delete(account)
-    await db.flush()
-    return grant
+async def disconnect(db: AsyncSession, user_id: int, account_id: int) -> str:
+    """Forget the user's mailbox ``account_id``; returns the grant it named,
+    for the caller to revoke once this has committed. Read off the deleted
+    row itself, so a reconnect that replaced the grant in the meantime is the
+    one revoked, not the grant it replaced. Does not commit.
+
+    Raises:
+        MailAccountNotFoundError: no such mailbox of theirs.
+    """
+    grant_id = await db.scalar(
+        delete(MailAccount)
+        .where(MailAccount.id == account_id, MailAccount.user_id == user_id)
+        .returning(MailAccount.external_account_id)
+    )
+    if grant_id is None:
+        raise MailAccountNotFoundError(f"Mailbox {account_id} not found")
+    return grant_id
 
 
-async def withdraw(grant: str | None) -> None:
-    """Withdraw a grant no row refers to any more. Best effort: the row is
-    already gone, and an authorizer that cannot be reached now must not turn
-    a finished disconnect into an error."""
+async def revoke(grant_id: str | None) -> None:
+    """Revoke a grant no row names any more. Best effort: the row is already
+    gone, and an authorizer that cannot be reached now must not turn a
+    finished change into an error."""
     authorizer = mail_authorizer()
-    if grant is None or authorizer is None:
+    if grant_id is None or authorizer is None:
         return
-    await _withdraw(authorizer, grant)
+    await _revoke(authorizer, grant_id)
 
 
-async def _withdraw(authorizer: MailAuthorizer, grant: str) -> None:
+async def _revoke(authorizer: MailAuthorizer, grant_id: str) -> None:
     try:
-        await authorizer.revoke(grant)
+        await authorizer.revoke(grant_id)
     except MailAuthorizerError as error:
         # Left at the authorizer, the grant reads nothing of ours: no row
         # names it, so no turn is ever handed it. Logged for cleanup.
-        logger.warning("Could not withdraw mailbox grant %s: %s", grant, error)
+        logger.warning("Could not revoke mailbox grant %s: %s", grant_id, error)

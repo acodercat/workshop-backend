@@ -39,6 +39,10 @@ class MailProviderResponse(BaseModel):
     provider: MailProvider
     account: MailAccountResponse | None
 
+    @classmethod
+    def of(cls, provider: MailProvider, account: MailAccount | None) -> "MailProviderResponse":
+        return cls(provider=provider, account=MailAccountResponse.of(account) if account else None)
+
 
 class MailAuthorizationCreate(BaseModel):
     """Body of ``POST /api/mail-accounts/authorizations``."""

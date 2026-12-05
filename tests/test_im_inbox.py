@@ -28,7 +28,7 @@ from app.services.im import inbox
 from app.services.im.briefing import CHAT_REMINDER
 from app.services.im.notices import Notice
 from tests.compiled_sql import compiled_sql
-from tests.im_fakes import FakeRedis
+from tests.redis_fakes import FakeRedis
 
 OWNER = "owner-1"
 

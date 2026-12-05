@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 
 from app.integrations.im.protocol import ChannelUnavailable, Platform
 from app.services.im import credentials, qr_logins, sweep
-from tests.im_fakes import FakeRedis
+from tests.redis_fakes import FakeRedis
 
 
 @pytest.fixture(autouse=True)

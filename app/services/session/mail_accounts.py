@@ -31,8 +31,14 @@ async def configured_ids(db: AsyncSession, session_id: uuid.UUID) -> list[int]:
 
 
 async def replace(db: AsyncSession, session_id: uuid.UUID, mail_account_ids: list[int]) -> None:
-    """Make ``mail_account_ids`` the session's whole set. Both statements
-    are Core so the delete provably runs before the insert."""
+    """Make ``mail_account_ids`` the session's whole set.
+
+    Both statements are Core, so the delete provably precedes the insert:
+    through the session the unit of work would order them, and a set that
+    overlaps the old one would re-insert keys not yet deleted.
+
+    Does not commit: the caller owns the transaction.
+    """
     await db.execute(delete(SessionMailAccount).where(SessionMailAccount.session_id == session_id))
     if mail_account_ids:
         await db.execute(
@@ -45,7 +51,12 @@ async def replace(db: AsyncSession, session_id: uuid.UUID, mail_account_ids: lis
 
 
 async def add(db: AsyncSession, session_id: uuid.UUID, mail_account_id: int) -> None:
-    """Switch one mailbox on. Idempotent."""
+    """Switch one mailbox on. Idempotent: switching on what is already on
+    is not an error, and a second tab that got there first must not make it
+    one.
+
+    Does not commit — the caller owns the transaction.
+    """
     await db.execute(
         pg_insert(SessionMailAccount)
         .values(session_id=session_id, mail_account_id=mail_account_id)
@@ -54,7 +65,10 @@ async def add(db: AsyncSession, session_id: uuid.UUID, mail_account_id: int) -> 
 
 
 async def remove(db: AsyncSession, session_id: uuid.UUID, mail_account_id: int) -> None:
-    """Switch one mailbox off. Idempotent — a no-op when it was not on."""
+    """Switch one mailbox off. Idempotent — a no-op when it was not on.
+
+    Does not commit — the caller owns the transaction.
+    """
     await db.execute(
         delete(SessionMailAccount).where(
             SessionMailAccount.session_id == session_id,

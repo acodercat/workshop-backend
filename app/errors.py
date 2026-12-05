@@ -732,9 +732,17 @@ class MailAuthorizationIncompleteError(AppError):
     error_type = "mail_authorization_incomplete"
 
 
+class MailConnectionSupersededError(AppError):
+    """Another connection of the same mailbox finished at the same moment —
+    a second tab. That one is recorded; this attempt's grant was revoked."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "mail_connection_superseded"
+
+
 class MailScopeMissingError(AppError):
     """The user finished at the provider but left the mail permission
-    unticked, so the grant cannot read the mailbox. It has been withdrawn;
+    unticked, so the grant cannot read the mailbox. It has been revoked;
     connecting again with the permission ticked is the fix."""
 
     status_code = status.HTTP_409_CONFLICT

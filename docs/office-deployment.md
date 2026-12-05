@@ -181,6 +181,7 @@ composio_api_key=ak_…
 ```
 
 - 两个 `auth_config_id` 每个 Composio 项目只建一次：`uv run python -m scripts.create_mail_auth_configs`，把打印的两行抄进 `.env`。本地和服务器用同一个项目就共用这两个 id。
+- 共用一个 Composio 项目的前提是两边连的是同一个库（现在都是 `hkgai_office`）：授权挂在 `hkgai-office:{用户 id}` 名下，同一个库里用户 id 才不会撞。哪天服务器换了自己的库，就要给它单独建一个 Composio 项目。
 - `mail_authorization_return_url` 必须是用户浏览器能打开的前端地址，本地是 `http://localhost:3366/api/mail-accounts/callback`。
 - 任何一项没配，连接器页就不出现邮箱；不影响其它功能。
 

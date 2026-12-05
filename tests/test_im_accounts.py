@@ -13,7 +13,7 @@ from app.models.im_account import ImAccountStatus, ImChannelFault
 from app.services.im import accounts, credentials
 from app.services.im.platforms import PlatformNotOffered
 from tests.compiled_sql import compiled_sql
-from tests.im_fakes import FakeRedis
+from tests.redis_fakes import FakeRedis
 
 
 @pytest.fixture(autouse=True)

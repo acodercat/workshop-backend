@@ -8,12 +8,11 @@ never names Composio.
 
 from functools import lru_cache
 
+from composio import Composio
+
 from app.integrations.mail.composio import ComposioMailAuthorizer
 from app.integrations.mail.protocol import MailAuthorizer, MailProvider
 from config import settings
-
-# The order the connectors page lists them in.
-_PROVIDERS = (MailProvider.GMAIL, MailProvider.OUTLOOK)
 
 
 @lru_cache(maxsize=1)
@@ -32,12 +31,13 @@ def mail_authorizer() -> MailAuthorizer | None:
     }
     if not auth_config_ids:
         return None
-    return ComposioMailAuthorizer(settings.composio_api_key, auth_config_ids)
+    return ComposioMailAuthorizer(Composio(api_key=settings.composio_api_key), auth_config_ids)
 
 
 def offered_providers() -> tuple[MailProvider, ...]:
-    """The providers a user can connect a mailbox on, in the page's order."""
+    """The providers a user can connect a mailbox on, in the enum's order —
+    the order the connectors page lists them in."""
     authorizer = mail_authorizer()
     if authorizer is None:
         return ()
-    return tuple(provider for provider in _PROVIDERS if authorizer.offers(provider))
+    return tuple(provider for provider in MailProvider if authorizer.offers(provider))

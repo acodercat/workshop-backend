@@ -5,8 +5,9 @@ Connecting is two requests around the provider's consent page:
 the user to, and ``POST /mail-accounts`` — made when the user comes back —
 records the grant. The rules live in :mod:`app.services.mail.accounts`.
 
-A replaced or disconnected grant is withdrawn only after the change has
-committed, so a rollback never leaves a row pointing at a withdrawn grant.
+A replaced or disconnected grant is revoked only after the change has
+committed, so a rollback never leaves a row naming a revoked grant; a new
+grant whose commit fails is revoked instead, so it is not left behind.
 """
 
 import redis.asyncio as aioredis
@@ -41,12 +42,7 @@ async def list_mail_accounts(
         account.provider: account for account in await accounts.list_accounts(db, current_user.id)
     }
     return [
-        MailProviderResponse(
-            provider=provider,
-            account=(
-                MailAccountResponse.of(connected[provider]) if provider in connected else None
-            ),
-        )
+        MailProviderResponse.of(provider, connected.get(provider))
         for provider in offered_providers()
     ]
 
@@ -76,9 +72,14 @@ async def connect_mail_account(
     """Record the grant the caller just made on ``provider``; a reconnect
     replaces the mailbox's grant in place."""
     account, replaced = await accounts.finish_connection(db, redis, current_user.id, body.provider)
-    await db.commit()
+    grant_id = account.external_account_id
+    try:
+        await db.commit()
+    except Exception:
+        await accounts.revoke(grant_id)
+        raise
     await db.refresh(account)
-    await accounts.withdraw(replaced)
+    await accounts.revoke(replaced)
     return MailAccountResponse.of(account)
 
 
@@ -89,8 +90,7 @@ async def disconnect_mail_account(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
     """Disconnect the caller's mailbox: every session stops reading it, and
-    the grant is withdrawn."""
-    account = await accounts.get_account(db, current_user.id, account_id)
-    grant = await accounts.disconnect(db, account)
+    the grant is revoked."""
+    grant_id = await accounts.disconnect(db, current_user.id, account_id)
     await db.commit()
-    await accounts.withdraw(grant)
+    await accounts.revoke(grant_id)

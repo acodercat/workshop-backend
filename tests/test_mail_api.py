@@ -1,0 +1,200 @@
+"""The mailbox endpoints: what they return, what they commit, and that a
+grant is revoked only once nothing can still name it.
+
+The services are replaced; their own rules are tested beside them
+(``test_mail_accounts``). Rate-limited endpoints are called through
+``__wrapped__``, past the limiter, as in ``test_im_api``.
+"""
+
+import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from app.api.public import mail as endpoint, session as session_endpoint
+from app.errors import MailAccountNotFoundError
+from app.integrations.mail.protocol import MailProvider
+from app.schemas.mail import MailAccountCreate
+from app.schemas.session import SessionCreate
+
+USER = SimpleNamespace(id=7)
+
+
+def _account(**overrides: object) -> SimpleNamespace:
+    row = {
+        "id": 3,
+        "provider": MailProvider.GMAIL,
+        "address": "me@example.com",
+        "external_account_id": "ca_new",
+        "created_at": datetime(2026, 12, 5, tzinfo=UTC),
+    }
+    return SimpleNamespace(**(row | overrides))
+
+
+@pytest.fixture
+def events(monkeypatch) -> list[str]:
+    """What happened, in order: commits and revocations."""
+    happened: list[str] = []
+
+    async def revoke(grant_id: str | None) -> None:
+        if grant_id is not None:
+            happened.append(f"revoke {grant_id}")
+
+    monkeypatch.setattr(endpoint.accounts, "revoke", revoke)
+    return happened
+
+
+def _db(events: list[str], commit_error: Exception | None = None) -> MagicMock:
+    def commit() -> None:
+        if commit_error is not None:
+            raise commit_error
+        events.append("commit")
+
+    return MagicMock(commit=AsyncMock(side_effect=commit), refresh=AsyncMock())
+
+
+async def test_lists_every_offered_provider_with_the_callers_mailbox(monkeypatch) -> None:
+    monkeypatch.setattr(
+        endpoint, "offered_providers", lambda: (MailProvider.GMAIL, MailProvider.OUTLOOK)
+    )
+    monkeypatch.setattr(endpoint.accounts, "list_accounts", AsyncMock(return_value=[_account()]))
+
+    gmail, outlook = await endpoint.list_mail_accounts(db=None, current_user=USER)
+
+    assert gmail.provider is MailProvider.GMAIL
+    assert gmail.account is not None and gmail.account.address == "me@example.com"
+    assert outlook.provider is MailProvider.OUTLOOK and outlook.account is None
+
+
+async def test_no_response_carries_the_authorizers_ids(monkeypatch) -> None:
+    # A grant id is what the worker reads mail with; the browser never needs it.
+    monkeypatch.setattr(endpoint, "offered_providers", lambda: (MailProvider.GMAIL,))
+    monkeypatch.setattr(endpoint.accounts, "list_accounts", AsyncMock(return_value=[_account()]))
+
+    listed = await endpoint.list_mail_accounts(db=None, current_user=USER)
+
+    assert "ca_new" not in listed[0].model_dump_json()
+
+
+class TestConnecting:
+    async def test_the_replaced_grant_is_revoked_after_the_commit(self, monkeypatch, events):
+        monkeypatch.setattr(
+            endpoint.accounts,
+            "finish_connection",
+            AsyncMock(return_value=(_account(), "ca_old")),
+        )
+
+        await endpoint.connect_mail_account.__wrapped__(
+            request=None,
+            body=MailAccountCreate(provider=MailProvider.GMAIL),
+            db=_db(events),
+            redis=None,
+            current_user=USER,
+        )
+
+        assert events == ["commit", "revoke ca_old"]
+
+    async def test_a_failed_commit_revokes_the_new_grant_and_keeps_the_old(
+        self, monkeypatch, events
+    ):
+        # Nothing names the new grant once the commit is lost; the old one
+        # is still the row's.
+        monkeypatch.setattr(
+            endpoint.accounts,
+            "finish_connection",
+            AsyncMock(return_value=(_account(), "ca_old")),
+        )
+
+        with pytest.raises(RuntimeError):
+            await endpoint.connect_mail_account.__wrapped__(
+                request=None,
+                body=MailAccountCreate(provider=MailProvider.GMAIL),
+                db=_db(events, commit_error=RuntimeError("lost")),
+                redis=None,
+                current_user=USER,
+            )
+
+        assert events == ["revoke ca_new"]
+
+
+async def test_disconnecting_revokes_the_grant_after_the_commit(monkeypatch, events) -> None:
+    monkeypatch.setattr(endpoint.accounts, "disconnect", AsyncMock(return_value="ca_now"))
+
+    await endpoint.disconnect_mail_account(account_id=3, db=_db(events), current_user=USER)
+
+    assert events == ["commit", "revoke ca_now"]
+
+
+class TestSessionSwitches:
+    @pytest.fixture(autouse=True)
+    def _owned_session(self, monkeypatch) -> None:
+        monkeypatch.setattr(session_endpoint, "_get_or_404", AsyncMock())
+
+    async def test_switching_on_someone_elses_mailbox_is_not_found(self, monkeypatch):
+        add = AsyncMock()
+        monkeypatch.setattr(session_endpoint.session_mail_accounts, "add", add)
+        monkeypatch.setattr(
+            session_endpoint.mail_accounts,
+            "get_account",
+            AsyncMock(side_effect=MailAccountNotFoundError("no")),
+        )
+        db = MagicMock(commit=AsyncMock())
+
+        with pytest.raises(MailAccountNotFoundError):
+            await session_endpoint.add_session_mail_account.__wrapped__(
+                request=None, session_id=uuid.uuid4(), account_id=3, db=db, current_user=USER
+            )
+
+        add.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
+    async def test_switching_on_an_own_mailbox_commits(self, monkeypatch):
+        add = AsyncMock()
+        monkeypatch.setattr(session_endpoint.session_mail_accounts, "add", add)
+        monkeypatch.setattr(session_endpoint.mail_accounts, "get_account", AsyncMock())
+        db = MagicMock(commit=AsyncMock())
+        session_id = uuid.uuid4()
+
+        await session_endpoint.add_session_mail_account.__wrapped__(
+            request=None, session_id=session_id, account_id=3, db=db, current_user=USER
+        )
+
+        add.assert_awaited_once_with(db, session_id, 3)
+        db.commit.assert_awaited_once()
+
+    async def test_switching_off_needs_no_mailbox(self, monkeypatch):
+        # A mailbox disconnected in another tab is already off by cascade;
+        # switching it off here must not fail.
+        remove = AsyncMock()
+        monkeypatch.setattr(session_endpoint.session_mail_accounts, "remove", remove)
+        db = MagicMock(commit=AsyncMock())
+
+        await session_endpoint.remove_session_mail_account.__wrapped__(
+            request=None, session_id=uuid.uuid4(), account_id=3, db=db, current_user=USER
+        )
+
+        remove.assert_awaited_once()
+        db.commit.assert_awaited_once()
+
+
+async def test_a_new_session_starts_with_the_vetted_mailboxes(monkeypatch) -> None:
+    monkeypatch.setattr(
+        session_endpoint.connector_ownership, "require_owned_connectors", AsyncMock(return_value=[])
+    )
+    require_owned = AsyncMock(return_value=[2, 3])
+    monkeypatch.setattr(session_endpoint.mail_accounts, "require_owned", require_owned)
+    build = AsyncMock(return_value=SimpleNamespace())
+    monkeypatch.setattr(session_endpoint, "build_session", build)
+    monkeypatch.setattr(
+        session_endpoint.SessionResponse, "model_validate", classmethod(lambda cls, s: s)
+    )
+    db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
+
+    await session_endpoint.create_session.__wrapped__(
+        request=None, body=SessionCreate(mail_accounts=[3, 2]), db=db, current_user=USER
+    )
+
+    require_owned.assert_awaited_once_with(db, USER.id, [3, 2])
+    assert build.await_args.kwargs["mail_account_ids"] == [2, 3]
