@@ -135,38 +135,52 @@ async def _connect_account(
     ).scalar_one_or_none()
     if holder is not None and holder.user_id != user_id:
         raise ImAccountTakenError("This chat account is connected to another user.")
-    account = holder or await _account_on(db, user_id, platform)
-    replaced = None
-    if account is not None and account.external_account_id != connected.account_id:
-        replaced = await _forget(db, redis, account)
-        account = None
-    if account is None:
-        account = ImAccount(
-            user_id=user_id,
-            platform=platform,
-            external_account_id=connected.account_id,
-            owner_external_id=connected.owner_id,
-            encrypted_credential=seal(connected.credential),
-        )
-        db.add(account)
+    replaced: StaleCredential | None
+    if holder is not None:
+        replaced = _renew_credential(holder, connected)
+        account = holder
     else:
-        replaced = StaleCredential(platform, account.encrypted_credential)
-        account.encrypted_credential = seal(connected.credential)
-        account.receive_cursor = None
-        account.status = ImAccountStatus.ACTIVE
-        account.channel_fault = None
-        # An owner connecting tells us replaces one claimed in the chat;
-        # one it does not tell us leaves the claim standing.
-        account.owner_external_id = connected.owner_id or account.owner_external_id
+        previous = await _account_on(db, user_id, platform)
+        replaced = await _forget(db, redis, previous) if previous is not None else None
+        account = _new_account(user_id, platform, connected)
+        db.add(account)
+    await _flush_connected(db)
+    return account, replaced
+
+
+def _new_account(user_id: int, platform: Platform, connected: Connected) -> ImAccount:
+    return ImAccount(
+        user_id=user_id,
+        platform=platform,
+        external_account_id=connected.account_id,
+        owner_external_id=connected.owner_id,
+        encrypted_credential=seal(connected.credential),
+    )
+
+
+def _renew_credential(account: ImAccount, connected: Connected) -> StaleCredential:
+    """The same account connected again: a new credential, and a fresh
+    start in the feed. Returns the credential it replaced."""
+    replaced = StaleCredential(account.platform, account.encrypted_credential)
+    account.encrypted_credential = seal(connected.credential)
+    account.receive_cursor = None
+    account.status = ImAccountStatus.ACTIVE
+    account.channel_fault = None
+    # An owner connecting tells us replaces one claimed in the chat; one it
+    # does not tell us leaves the claim standing.
+    account.owner_external_id = connected.owner_id or account.owner_external_id
+    return replaced
+
+
+async def _flush_connected(db: AsyncSession) -> None:
     try:
         await db.flush()
     except IntegrityError as exc:
-        # Another user connected the account between the read above and
-        # this write. Any other violation stays the generic conflict.
+        # Another user connected the account between the read and this
+        # write. Any other violation stays the generic conflict.
         if _ACCOUNT_CONSTRAINT in str(exc.orig):
             raise ImAccountTakenError("This chat account is connected to another user.") from None
         raise
-    return account, replaced
 
 
 async def _account_on(db: AsyncSession, user_id: int, platform: Platform) -> ImAccount | None:
