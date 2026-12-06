@@ -248,7 +248,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - 邮箱连接器在服务器上线（2026-12-05）：
   - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
   - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复；Outlook 还没用真实邮箱测过；
-  - sandbox worker 现为 `hkgai-office@b22cb94`、axon `master@643f7c0`（2026-12-06 更新）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测。
+  - sandbox worker 现为 `hkgai-office@b22cb94`、axon `master@138a7cb`（2026-12-06 更新）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
