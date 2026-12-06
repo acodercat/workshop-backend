@@ -241,14 +241,14 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 ## 当前状态（2026-12-06）
 
-- 共享库 `hkgai_office` 在 `5b2e8c4f1d73`（邮件草稿的结果记下发出的附件，2026-12-06），本地与服务器的代码都认得它。
-- Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。同日删除了港會通目录项（id 8，没有用户连接过），目录顺序改为这 10 个在前、原有的在后；连接器页上 Gmail、Outlook 两张邮箱卡片排最前。**还没用真实账号走过授权和智能体调用。**
-- 服务器后端：`office@c1d4414`（2026-12-06 部署：邮件草稿可以带附件）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
-- 服务器前端：`office@c8d7b45`（2026-12-06 部署：草稿卡片显示附件）。其他分支不再维护。
+- 共享库 `hkgai_office` 在 `7c4a9e2d5b18`（`mail_account.access_lost`，2026-12-06 由服务器后端的部署执行）。本地后端还在跑旧代码，旧代码不读这一列，照常工作；要在本地用新的「邮箱」页，本地后端得先更新到 `a9ee702` 并重启。
+- Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。同日删除了港會通目录项（id 8，没有用户连接过），目录顺序改为这 10 个在前、原有的在后；邮箱已从连接器页移走（见下）。**还没用真实账号走过授权和智能体调用。**
+- 服务器后端：`office@a9ee702`（2026-12-06 部署：邮箱记下授权失效、跨会话的邮件处理记录 `GET /email-draft-outcomes`）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
+- 服务器前端：`office@2c187ef`（2026-12-06 部署：邮箱独立成 `/mail` 页面，侧栏「邮箱」；输入框里单独的「邮箱」开关，默认关闭；连接器页不再有邮箱）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：
   - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
   - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复，以及带附件的发信和存草稿；Outlook 还没用真实邮箱测过（含附件）；
-  - sandbox worker 现为 `hkgai-office@adc4869`、axon `master@138a7cb`（2026-12-06 更新）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测。
+  - sandbox worker 现为 `hkgai-office@8730775`、axon `master@138a7cb`（2026-12-06 更新：读信撞上授权失效时标记邮箱，提示去「邮箱」页）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测；`/mail` 页面（模板、处理记录、需要重新连接的状态）也还没在浏览器里走过。
 - 服务器没有部署 office 的管理后台（`app.admin_main`）。
 - IM 机器人在服务器上线：
   - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
