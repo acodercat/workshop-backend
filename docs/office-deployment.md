@@ -9,7 +9,7 @@
 |---|---|---|---|---|
 | 后端（服务器） | `159.138.155.17:/root/ai-computer/office-backend`（`ssh 159.138.155.17`，root） | `office` | uvicorn `app.public_main:app` `0.0.0.0:8015`，2 个 worker；后台进程 `python -m app.workers.run` | `logs/uvicorn.log`、`logs/background.log`、`logs/app.log`、`logs/error.log` |
 | 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | `office` | `next start`，`127.0.0.1:3315` | `frontend.log` |
-| nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M` | — |
+| nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M`；`set_real_ip_from 100.125.0.0/16` + `real_ip_header X-Forwarded-For` + `real_ip_recursive on`，从右往左跳过负载均衡器取用户 IP，限流才按每个用户计（没有它，所有请求的来源都是负载均衡器）。改前的备份：`/root/office-test.nginx.bak-20261206` | — |
 | WhatsApp 桥（服务器） | `159.138.155.17:/root/ai-computer/office-backend/deploy/whatsapp-bridge`，Docker 容器（WAHA，GOWS 引擎，镜像版本固定在 `compose.yaml` 里） | — | `127.0.0.1:3080`；数据目录 `sessions/` | `docker compose logs` |
 | Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
 | 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
@@ -242,12 +242,14 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **WhatsApp 扫码时一直转圈或提示平台连不上**：先看桥是否在跑（`docker ps | grep whatsapp-bridge`），再按「部署 WhatsApp 桥 → 验证」逐条试。桥的日志：在 `deploy/whatsapp-bridge` 里 `docker compose logs --tail 100`。
 - **WhatsApp 扫了码但提示二维码过期**：可能是这个账号被 WhatsApp 要求通行密钥，这种账号目前连不了。
 - **WhatsApp 连上了，给自己发消息没反应**：看 `logs/background.log` 里有没有 `im gateway: account <id> channel down`；没有的话，是消息没被认成用户自己的对话，规则在 `app/integrations/im/whatsapp/events.py`。
+- **限流把一群人当成一个人（大家一起被 429）**：看 `logs/uvicorn.log` 里请求的来源，若是 `100.125.x.x`，说明 nginx 的取真实 IP 那三行丢了（见「拓扑」的 nginx 一行）。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
 ## 当前状态（2026-12-06）
 
 - 共享库 `hkgai_office` 在 `9e4b7d2c6a15`（新表 `schedule_mail_account`，2026-12-06 由服务器后端的部署执行）。本地后端若还在跑旧代码，照常工作（旧代码不读这张表），但本地的定时任务表单存不了邮箱；更新到 `6c14db6` 并重启即可。
 - Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。同日删除了港會通目录项（id 8，没有用户连接过），目录顺序改为这 10 个在前、原有的在后；邮箱已从连接器页移走（见下）。**还没用真实账号走过授权和智能体调用。**
+- 服务器 nginx：`office-test` 加了取真实 IP 的三行（2026-12-06），后端日志里的来源从负载均衡器变成用户 IP；伪造的 `X-Forwarded-For` 不被采用。
 - 服务器后端：`office@e5820bc`（2026-12-06 部署：登录、验证码、注册、重设密码在按账号之外加回按 IP 的限流。此前同日 `0cb1712`：`agent.stopped` 带 `status`、`session.ready` 带 `turn_id`；后台进程的 Redis 有超时、IM 网关不再因 Redis 退出；会议归档结果不明时保留录音；登录与注册按账号限流、Meeting 账号接口 12s 超时；上传超限 413 `file_too_large`；库无变化。此前同日 `6c14db6`：定时任务可以打开邮箱，表 `schedule_mail_account`，每次触发在新会话里打开它们。此前同日 `be98432`：邮箱记下授权失效、跨会话的邮件处理记录 `GET /email-draft-outcomes`；之后同日：发信前先取工具定义，取不到时草稿仍可重试；主题只能一行；没有回音的存草稿按存草稿告知智能体；撤销 Composio 授权不再占着行锁；处理记录不列出 5 分钟内仍在发送中的草稿）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
 - 服务器前端：`office@bffb2fe`（2026-12-06 部署：补 `cross_site_request` 文案。此前同日 `606d8cc`，第一次用 `serve.sh deploy` 部署：一轮只由 `agent.stopped` 结束；拦截跨站写请求（经公网地址验证：本站 204、他站 403）；首次发送不再重复建会话；分享页凭证过期回到输入密码。此前同日 `9951d4c`：Outlook 提示去掉「改用个人帐户」。此前同日 `8a388cd`：定时任务表单里「去连接邮箱」在新标签页打开、保存只发仍连接的邮箱；Outlook 未连接时提示组织帐户可能需要管理员批准；邮箱页第 6 个示例「把会议纪要发给参会人」。此前同日 `0455d18`：定时任务表单可选邮箱，`/mail` 页「每日邮件简报」模板，定时任务弹窗加宽一档；`d516bd3`：邮箱独立成 `/mail` 页面，侧栏「邮箱」；输入框里单独的「邮箱」开关，默认关闭；连接器页不再有邮箱。之后同日：授权失效时草稿卡片给出「前往邮箱重新连接」，输入框「邮箱」按钮带红点，处理记录「未能确认」悬停说明，zh-HK 邮箱用词统一）。其他分支不再维护。
 - 邮箱连接器在服务器上线（2026-12-05）：
