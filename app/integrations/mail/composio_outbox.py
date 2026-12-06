@@ -168,7 +168,7 @@ class ComposioMailOutbox:
             lambda: self._client.tools.execute(
                 slug,
                 arguments,
-                connected_account_id=mailbox.grant_id,
+                connected_account_id=mailbox.account_id,
                 user_id=mailbox.owner_id,
             ),
             lambda error: _call_failure(slug, error),

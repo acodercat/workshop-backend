@@ -10,6 +10,7 @@ its row — and that only read-only tools are ever offered.
 """
 
 import json
+import sys
 from argparse import Namespace
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -28,7 +29,6 @@ from app.errors import (
     ConnectorAppTakenError,
     ConnectorAppUnavailableError,
     ConnectorAuthorizationExpiredError,
-    ConnectorAuthorizationIncompleteError,
     ConnectorCatalogAppRefusedError,
     ConnectorCatalogEntryNotFoundError,
     ConnectorCatalogSourceFixedError,
@@ -39,6 +39,7 @@ from app.errors import (
     ConnectorUrlConflictError,
     OAuthNotConfiguredError,
 )
+from app.integrations.composio.accounts import ConnectedAccount
 from app.integrations.composio.client import ComposioUnavailableError
 from app.integrations.composio.toolkits import AppTool, ComposioToolkits
 from app.models.mcp_server import ONE_PER_APP, ONE_PER_URL, MCPServer, MCPServerAuthType
@@ -125,8 +126,8 @@ def _connector(**overrides: object) -> MCPServer:
     return MCPServer(**(values | overrides))
 
 
-def _account(**overrides: object):
-    return connected_account(OWNER, **({"auth_config_id": "ac_slack"} | overrides))
+def _account(*, active: bool = True) -> ConnectedAccount:
+    return connected_account(OWNER, auth_config_id="ac_slack", active=active)
 
 
 def _db(auth_config_id: str | None = "ac_slack", row: MCPServer | None = None) -> MagicMock:
@@ -138,12 +139,6 @@ def _db(auth_config_id: str | None = "ac_slack", row: MCPServer | None = None) -
         commit=AsyncMock(),
         refresh=AsyncMock(),
     )
-
-
-def _locked(held: str | None) -> MagicMock:
-    """The session as a release sees it: ``scalar`` answers the locked read
-    of the grant the row holds."""
-    return MagicMock(scalar=AsyncMock(return_value=held))
 
 
 async def _begun(redis: FakeRedis, connector: MCPServer | None = None) -> None:
@@ -254,22 +249,6 @@ class TestFinishing:
         )
 
         assert deferred == [(composio_grants.revoke, "ca_meanwhile")]
-        assert db.get.await_args.kwargs == {"with_for_update": True, "populate_existing": True}
-
-    async def test_a_disconnect_while_at_composio_lands_nothing(self, toolkits, accounts):
-        redis = FakeRedis()
-        await _begun(redis)
-        accounts.accounts["ca_1"] = _account()
-        row = _connector()
-        toolkits.meanwhile = lambda: composio.release(
-            _locked(None), redis, row, defer=lambda *_call: None
-        )
-
-        with pytest.raises(ConnectorAuthorizationExpiredError):
-            await _finish(redis, row)
-
-        assert row.composio_account_id is None and not row.connected
-        assert accounts.revoked == ["ca_1"]
 
     async def test_a_grant_finished_for_a_deleted_connector_is_revoked(self, toolkits, accounts):
         redis = FakeRedis()
@@ -278,16 +257,6 @@ class TestFinishing:
 
         with pytest.raises(ConnectorNotFoundError):
             await _finish(redis, None, connector=_connector())
-
-        assert accounts.revoked == ["ca_1"]
-
-    async def test_a_declined_grant_is_refused_and_revoked(self, toolkits, accounts):
-        redis = FakeRedis()
-        await _begun(redis)
-        accounts.accounts["ca_1"] = _account(active=False)
-
-        with pytest.raises(ConnectorAuthorizationIncompleteError):
-            await _finish(redis, _connector())
 
         assert accounts.revoked == ["ca_1"]
 
@@ -305,50 +274,36 @@ class TestFinishing:
 
 
 class TestReleasing:
-    async def test_the_grant_and_any_pending_one_are_revoked_after_the_change(
-        self, toolkits, accounts
-    ):
-        redis = FakeRedis()
-        await _begun(redis)
+    async def test_the_held_grant_is_revoked_after_the_change(self, toolkits, accounts):
         connector = _connector(
             composio_account_id="ca_held", composio_user_id=OWNER, connected=True
         )
         deferred: list[tuple] = []
 
-        await composio.release(
-            _locked("ca_held"), redis, connector, defer=lambda *call: deferred.append(call)
-        )
+        await composio.release(FakeRedis(), connector, defer=lambda *call: deferred.append(call))
 
         assert (connector.composio_account_id, connector.composio_user_id) == (None, None)
-        assert sorted(args[1] for args in deferred) == ["ca_1", "ca_held"]
-        assert all(args[0] is composio_grants.revoke for args in deferred)
+        assert deferred == [(composio_grants.revoke, "ca_held")]
         assert accounts.revoked == []  # not before the change commits
-        assert redis.values == {}
+
+    async def test_an_authorization_in_progress_is_ended(self, toolkits, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = _account()
+
+        await composio.release(redis, _connector(), defer=lambda *_call: None)
+
+        assert accounts.revoked == ["ca_1"]
+        with pytest.raises(ConnectorAuthorizationExpiredError):
+            await _finish(redis, _connector())
 
     async def test_a_remote_server_is_none_of_its_business(self, accounts):
         deferred: list[tuple] = []
         connector = _connector(composio_toolkit=None, url="https://mcp.example.com/mcp")
 
-        await composio.release(
-            _locked(None), FakeRedis(), connector, defer=lambda *call: deferred.append(call)
-        )
+        await composio.release(FakeRedis(), connector, defer=lambda *call: deferred.append(call))
 
         assert deferred == []
-
-    async def test_the_grant_revoked_is_the_one_the_locked_row_names(self, accounts):
-        # A finish holding the row lock may record a newer grant than the
-        # copy this request loaded; once it lets go, that newer one is held.
-        connector = _connector(composio_account_id="ca_loaded", connected=True)
-        locked = _locked("ca_recorded_meanwhile")
-        deferred: list[tuple] = []
-
-        await composio.release(
-            locked, FakeRedis(), connector, defer=lambda *call: deferred.append(call)
-        )
-
-        assert deferred == [(composio_grants.revoke, "ca_recorded_meanwhile")]
-        statement = locked.scalar.await_args.args[0]
-        assert statement._for_update_arg is not None
 
 
 class TestTheEndpoints:
@@ -376,9 +331,7 @@ class TestTheEndpoints:
 
     async def test_disconnecting_gives_the_grant_up(self, accounts, owned):
         tasks = BackgroundTasks()
-        db = MagicMock(
-            commit=AsyncMock(), refresh=AsyncMock(), scalar=AsyncMock(return_value="ca_held")
-        )
+        db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
 
         await endpoint.update_connector.__wrapped__(
             MagicMock(),
@@ -892,6 +845,20 @@ class TestTheCatalogScript:
 
         assert created == []
         db.commit.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["add-composio", "--toolkit", "GMAIL", "--name", "Mail"],
+            ["publish", "--toolkit", "GMAIL"],
+        ],
+    )
+    def test_a_toolkit_is_read_as_composio_spells_it(self, monkeypatch, argv):
+        # So ``GMAIL`` meets the mailbox refusal, and finds the same entry,
+        # as ``gmail`` does.
+        monkeypatch.setattr(sys, "argv", ["manage_connector_catalog", *argv])
+
+        assert script._parse_args().toolkit == "gmail"
 
     def _addressed(self, entry: MCPServerCatalogEntry | None) -> MagicMock:
         """A database whose lookup by address finds ``entry``; a category

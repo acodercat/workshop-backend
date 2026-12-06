@@ -325,7 +325,7 @@ async def _session_mailbox(
         raise EmailDraftMailboxOffError(f"No {provider} mailbox is on in this session")
     return Mailbox(
         provider=account.provider,
-        grant_id=account.external_account_id,
+        account_id=account.external_account_id,
         owner_id=account.external_user_id,
     )
 

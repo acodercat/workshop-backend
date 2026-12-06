@@ -1,6 +1,6 @@
 """What this deployment offers for mailboxes: the providers a user can
-connect, the auth config each is granted through, and the outbox that sends
-on those grants.
+connect, the auth config each is granted through, the outbox that sends on
+those grants — and the toolkits mail runs on, which nothing else may.
 
 The one place the :class:`~app.integrations.mail.protocol.MailOutbox`
 implementation is chosen. It runs tools, so it is on a client of its own
@@ -13,10 +13,15 @@ from functools import lru_cache
 from composio import Composio
 
 from app.integrations.composio.client import pinned_composio
-from app.integrations.mail.composio import TOOLKIT_VERSIONS
+from app.integrations.mail.composio import TOOLKIT_VERSIONS, TOOLKITS
 from app.integrations.mail.composio_outbox import ComposioMailOutbox
 from app.integrations.mail.protocol import MailOutbox, MailProvider
 from config import settings
+
+# The Composio toolkits that are mailboxes. Offered as an app Connector, one
+# would hand the agent raw mail tools: mail it reads unwrapped as untrusted
+# data, and tools that send without the user's click.
+MAIL_TOOLKITS = frozenset(TOOLKITS.values())
 
 
 @lru_cache(maxsize=1)

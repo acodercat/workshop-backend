@@ -1,6 +1,9 @@
 """Composio's connected accounts, faked for the tests of the features that
 grant through them: the shared flow, mailboxes, app Connectors."""
 
+from collections.abc import Mapping
+from typing import Any
+
 from app.integrations.composio.accounts import AccountLink, ConnectedAccount
 from app.integrations.composio.client import ComposioUnavailableError
 
@@ -29,12 +32,15 @@ class FakeAccounts:
         self.revoked.append(account_id)
 
 
-def connected_account(owner_id: str, **overrides: object) -> ConnectedAccount:
-    """An active account under ``owner_id``, with ``overrides``."""
-    values: dict[str, object] = {
-        "owner_id": owner_id,
-        "auth_config_id": "ac_test",
-        "active": True,
-        "data": {},
-    }
-    return ConnectedAccount(**(values | overrides))  # type: ignore[arg-type]
+def connected_account(
+    owner_id: str,
+    *,
+    auth_config_id: str = "ac_test",
+    active: bool = True,
+    data: Mapping[str, Any] | None = None,
+) -> ConnectedAccount:
+    """An account under ``owner_id`` — active, reporting nothing, unless
+    told otherwise."""
+    return ConnectedAccount(
+        owner_id=owner_id, auth_config_id=auth_config_id, active=active, data=data or {}
+    )

@@ -19,11 +19,9 @@ import argparse
 
 from composio import Composio
 
+from app.integrations.mail.composio import TOOLKITS
 from app.integrations.mail.protocol import MailProvider
 from config import settings
-
-# Composio's name for each provider's toolkit.
-_TOOLKITS = {MailProvider.GMAIL: "gmail", MailProvider.OUTLOOK: "outlook"}
 
 
 def main() -> None:
@@ -42,7 +40,7 @@ def main() -> None:
     client = Composio(api_key=settings.composio_api_key)
     for provider in args.provider or list(MailProvider):
         config = client.auth_configs.create(
-            toolkit=_TOOLKITS[provider],
+            toolkit=TOOLKITS[provider],
             options={
                 "type": "use_composio_managed_auth",
                 "name": f"HKGAI Office {provider.value.title()}",

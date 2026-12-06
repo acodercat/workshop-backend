@@ -25,7 +25,8 @@ class Mailbox:
     """One user's mailbox, as the grant holder names it."""
 
     provider: MailProvider
-    grant_id: str
+    # The grant holder's id for the grant — a Composio connected account.
+    account_id: str
     # The grant holder's id for the user the grant was made for.
     owner_id: str
 

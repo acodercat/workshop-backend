@@ -66,9 +66,9 @@ from app.schemas.mcp_server import (
 from app.services import localized_text
 from app.services.connector import catalog, composio
 from app.services.crypto import encrypt_secret, open_secret
+from app.services.deferred import Defer
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale
 from app.services.mcp import authorization, grant, oauth
-from app.services.mcp.authorization import Defer
 from app.services.mcp.probe import ProbeResult, probe
 from config import settings
 
@@ -354,8 +354,14 @@ async def update_connector(
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ConnectorResponse:
-    """Update a Connector; re-probe when a non-OAuth URL or auth changes."""
-    connector = await _get_owned_connector(db, connector_id, current_user.id)
+    """Update a Connector; re-probe when a non-OAuth URL or auth changes.
+
+    The row is read under its lock, and read again under it after a probe,
+    so what this writes — and the grant a disconnect gives up — is the row
+    as it stands, not as a concurrent authorization left it before it
+    committed.
+    """
+    connector = await _get_owned_connector(db, connector_id, current_user.id, for_update=True)
     # Bound as values rather than flags. The ``is not None`` test that makes
     # each one a *change* is the same test that makes it safe to use below, and
     # a bool throws that away — every later use then reads as possibly-``None``
@@ -396,7 +402,7 @@ async def update_connector(
         # URL, and reaches this branch never (``_reject_unprovisionable``).
         next_url = changed_url if changed_url is not None else connector.server_url
         probed = await probe(next_url, next_auth_type, probe_credential)
-        connector = await _get_owned_connector(db, connector_id, current_user.id)
+        connector = await _get_owned_connector(db, connector_id, current_user.id, for_update=True)
 
     # Nothing above this line has touched the row — that is what makes the
     # release safe, and what keeps a failed probe from stranding half a PATCH.
@@ -410,7 +416,7 @@ async def update_connector(
             # what the provider delegated to us goes back, and reconnecting asks
             # for it again. How to *ask* is kept, which is the whole difference
             # from deleting the Connector.
-            await _release_grant(db, redis, connector, defer=background_tasks.add_task)
+            await _release_grant(redis, connector, defer=background_tasks.add_task)
         connector.connected = body.connected
     if body.disabled_tools is not None:
         # Not validated against the live tool list: that would cost a network
@@ -595,13 +601,14 @@ async def delete_connector(
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Delete a Connector — its encrypted credential and grant go with the row."""
-    connector = await _get_owned_connector(db, connector_id, current_user.id)
+    """Delete a Connector — its encrypted credential and grant go with the row.
+    Read under its lock, for the same reason as :func:`update_connector`."""
+    connector = await _get_owned_connector(db, connector_id, current_user.id, for_update=True)
     # Before the row goes, because this is the last moment anything can read what
     # the provider has to be told. Clearing columns on a row about to be deleted
     # is redundant, and left in anyway: one call at all three endings is worth
     # more than saving three assignments at one of them.
-    await _release_grant(db, redis, connector, defer=background_tasks.add_task)
+    await _release_grant(redis, connector, defer=background_tasks.add_task)
     await db.delete(connector)
     await db.commit()
 
@@ -718,13 +725,11 @@ def _is_authorized(connector: MCPServer) -> bool:
     return True
 
 
-async def _release_grant(
-    db: AsyncSession, redis: aioredis.Redis, connector: MCPServer, *, defer: Defer
-) -> None:
+async def _release_grant(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
     """Give up whatever grant the Connector holds — an OAuth one here, or a
     Composio app's. Each is inert for the other kind of row."""
     await authorization.release(redis, connector, defer=defer)
-    await composio.release(db, redis, connector, defer=defer)
+    await composio.release(redis, connector, defer=defer)
 
 
 async def _probe_after_authorization(db: AsyncSession, connector: MCPServer) -> None:
@@ -834,6 +839,8 @@ async def _get_owned_connector(
     db: AsyncSession,
     connector_id: int,
     user_id: int,
+    *,
+    for_update: bool = False,
 ) -> MCPServer:
     """The caller's Connector, read fresh — or ``connector_not_found``.
 
@@ -844,12 +851,18 @@ async def _get_owned_connector(
     ``populate_existing`` is what makes the second read fresh rather than the
     identity map's pre-probe copy — and why it comes before any change to the
     row, which it would overwrite.
+
+    ``for_update`` holds the row lock to the end of the transaction, for a
+    handler whose write must not interleave with a finishing authorization
+    (:mod:`app.services.connector.composio`, which writes under it).
     """
     stmt = (
         select(MCPServer)
         .where(MCPServer.id == connector_id, MCPServer.user_id == user_id)
         .execution_options(populate_existing=True)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     result = await db.execute(stmt)
     connector = result.scalar_one_or_none()
     if connector is None:

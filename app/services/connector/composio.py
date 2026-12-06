@@ -37,7 +37,7 @@ from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.services import composio_grants
 from app.services.composio import composio_toolkits, composio_user_id
 from app.services.composio_grants import Refusals, Slot
-from app.services.mcp.authorization import Defer
+from app.services.deferred import Defer
 from config import settings
 
 # A tool's description as the preview keeps it — the probe's bound.
@@ -72,7 +72,9 @@ def _slot(connector_id: int, user_id: int) -> Slot:
     """What a Connector's grant is for: one per Connector, so a second
     attempt replaces the first."""
     return Slot(
-        key=f"connector:{connector_id}", owner_id=composio_user_id(user_id), refusals=_REFUSALS
+        key=f"connector:{connector_id}",
+        composio_user_id=composio_user_id(user_id),
+        refusals=_REFUSALS,
     )
 
 
@@ -162,16 +164,16 @@ async def finish_authorization(
         locked = await db.get(MCPServer, connector_id, with_for_update=True, populate_existing=True)
         if locked is None or locked.user_id != user_id:
             raise ConnectorNotFoundError("Connector not found.")
-        await grant.still_awaited(redis)
+        await grant.ensure_awaited()
         replaced = locked.composio_account_id
         locked.composio_account_id = grant.account_id
-        locked.composio_user_id = slot.owner_id
+        locked.composio_user_id = slot.composio_user_id
         locked.connected = True
         # A new grant is what both flags were asking for.
         locked.oauth_reauthorization_required = False
         locked.last_connect_failed = False
         apply_tools(locked, tools)
-        await db.commit()
+    await composio_grants.commit_or_revoke(db, grant)
     if replaced is not None:
         defer(composio_grants.revoke, replaced)
     return locked
@@ -197,29 +199,22 @@ def apply_tools(connector: MCPServer, tools: list[dict[str, str]]) -> None:
     connector.tool_count = len(tools)
 
 
-async def release(
-    db: AsyncSession, redis: aioredis.Redis, connector: MCPServer, *, defer: Defer
-) -> None:
+async def release(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
     """Give up the grant ``connector`` holds, and stop waiting for any in
-    progress. The revocations run through ``defer`` — after the response,
-    so after the change commits. Inert for a Connector that is not a
-    Composio app.
+    progress. The held grant is revoked through ``defer`` — after the
+    response, so after the change commits. Inert for a Connector that is
+    not a Composio app.
 
-    The held grant is read under the row lock, not off ``connector``: a
-    finish holding that lock may be about to record a newer grant, and the
-    one to revoke is whichever the row names once it lets go. Taken before
-    the awaited key is cleared, a finish that has not reached the lock yet
-    then finds nothing awaited and lands nothing.
+    ``connector`` must have been read under its row lock
+    (``_get_owned_connector(for_update=True)``): a finish holding that lock
+    commits first, and the grant to revoke is the one it recorded, not the
+    one the request saw before waiting.
     """
     if connector.composio_toolkit is None:
         return
-    held = await db.scalar(
-        select(MCPServer.composio_account_id).where(MCPServer.id == connector.id).with_for_update()
-    )
-    pending = await composio_grants.release(redis, _slot(connector.id, connector.user_id))
-    for account_id in (pending, held):
-        if account_id is not None:
-            defer(composio_grants.revoke, account_id)
+    await composio_grants.release(redis, _slot(connector.id, connector.user_id))
+    if connector.composio_account_id is not None:
+        defer(composio_grants.revoke, connector.composio_account_id)
     connector.composio_account_id = None
     connector.composio_user_id = None
 

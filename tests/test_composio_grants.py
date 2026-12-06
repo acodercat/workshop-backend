@@ -6,6 +6,9 @@ what is refused, and that no grant is left at Composio with no row naming
 it.
 """
 
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from app.errors import AppError
@@ -40,7 +43,7 @@ class FeatureRefusal(AppError):
 
 SLOT = Slot(
     key="test:1",
-    owner_id=OWNER,
+    composio_user_id=OWNER,
     refusals=Refusals(
         unavailable=Unavailable, expired=Expired, incomplete=Incomplete, superseded=Superseded
     ),
@@ -61,12 +64,12 @@ async def _begun(redis: FakeRedis) -> str:
 async def _finished(redis: FakeRedis) -> str:
     """Finish and record nothing but the grant's id."""
     async with composio_grants.finishing(redis, SLOT) as grant:
-        await grant.still_awaited(redis)
+        await grant.ensure_awaited()
         return grant.account_id
 
 
 class TestBeginning:
-    async def test_links_under_the_slots_owner_and_returns_the_consent_page(self, accounts):
+    async def test_links_under_the_slots_user_and_returns_the_consent_page(self, accounts):
         url = await _begun(FakeRedis())
 
         assert url == "https://consent"
@@ -156,6 +159,47 @@ class TestFinishing:
 
         assert accounts.revoked == ["ca_1"]
 
+    async def test_a_cancellation_does_not_revoke(self, accounts):
+        # Not proof that nothing was recorded: revoking a grant a row names
+        # would leave a mailbox or Connector that looks connected and reads
+        # nothing.
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = connected_account(OWNER)
+
+        with pytest.raises(asyncio.CancelledError):
+            async with composio_grants.finishing(redis, SLOT):
+                raise asyncio.CancelledError
+
+        assert accounts.revoked == []
+
+
+class TestCommitting:
+    async def test_a_failed_commit_revokes_the_grant(self, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = connected_account(OWNER)
+        db = MagicMock(commit=AsyncMock(side_effect=RuntimeError("connection lost")))
+
+        async with composio_grants.finishing(redis, SLOT) as grant:
+            await grant.ensure_awaited()
+        with pytest.raises(RuntimeError):
+            await composio_grants.commit_or_revoke(db, grant)
+
+        assert accounts.revoked == ["ca_1"]
+
+    async def test_a_committed_grant_is_kept(self, accounts):
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = connected_account(OWNER)
+        db = MagicMock(commit=AsyncMock())
+
+        async with composio_grants.finishing(redis, SLOT) as grant:
+            await grant.ensure_awaited()
+        await composio_grants.commit_or_revoke(db, grant)
+
+        assert accounts.revoked == []
+
 
 class TestWhatEndsAnAuthorization:
     async def test_a_release_while_composio_answers_lands_nothing(self, accounts):
@@ -167,8 +211,8 @@ class TestWhatEndsAnAuthorization:
 
         with pytest.raises(Expired):
             async with composio_grants.finishing(redis, SLOT) as grant:
-                assert await composio_grants.release(redis, SLOT) is None
-                await grant.still_awaited(redis)
+                await composio_grants.release(redis, SLOT)
+                await grant.ensure_awaited()
 
         assert accounts.revoked == ["ca_1"]
 
@@ -180,16 +224,19 @@ class TestWhatEndsAnAuthorization:
         with pytest.raises(Superseded):
             async with composio_grants.finishing(redis, SLOT) as grant:
                 await _begun(redis)
-                await grant.still_awaited(redis)
+                await grant.ensure_awaited()
 
         assert accounts.revoked == ["ca_1"]
 
-    async def test_a_release_before_the_return_hands_back_the_grant_in_progress(self, accounts):
-        # For the caller to revoke once its change commits.
+    async def test_a_release_before_the_return_revokes_the_grant_in_progress(self, accounts):
+        # Now, not after the caller's commit: no row names it, and a commit
+        # that failed would otherwise leave it where nothing can find it.
         redis = FakeRedis()
         await _begun(redis)
 
-        assert await composio_grants.release(redis, SLOT) == "ca_1"
+        await composio_grants.release(redis, SLOT)
+
+        assert accounts.revoked == ["ca_1"]
         with pytest.raises(Expired):
             await _finished(redis)
 

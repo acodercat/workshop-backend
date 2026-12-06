@@ -20,8 +20,8 @@ from app.integrations.mail.protocol import (
     OutgoingMail,
 )
 
-GMAIL = Mailbox(provider=MailProvider.GMAIL, grant_id="ca_1", owner_id="u:7")
-OUTLOOK = Mailbox(provider=MailProvider.OUTLOOK, grant_id="ca_2", owner_id="u:7")
+GMAIL = Mailbox(provider=MailProvider.GMAIL, account_id="ca_1", owner_id="u:7")
+OUTLOOK = Mailbox(provider=MailProvider.OUTLOOK, account_id="ca_2", owner_id="u:7")
 
 
 class FakeTools:

@@ -1,6 +1,6 @@
 """The sliver of Redis the services use — strings, counters, publishing,
-scanning and locks, without expiry — for the tests of services that need
-one: IM accounts and their gateway, mailbox connections."""
+scanning, locks and transactions, without expiry — for the tests of
+services that need one: IM accounts and their gateway, Composio grants."""
 
 import fnmatch
 
@@ -47,6 +47,34 @@ class FakeRedis:
 
     def lock(self, key: str, timeout: int | None = None, blocking: bool = True) -> "FakeLock":
         return FakeLock(self, key)
+
+    def pipeline(self, transaction: bool = True) -> "FakePipeline":
+        return FakePipeline(self)
+
+
+class FakePipeline:
+    """A ``MULTI`` over :class:`FakeRedis`: commands queue, and ``execute``
+    runs them back to back — nothing else runs in between in a test."""
+
+    def __init__(self, redis: FakeRedis) -> None:
+        self._redis = redis
+        self._queued: list[tuple[str, tuple, dict]] = []
+
+    async def __aenter__(self) -> "FakePipeline":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def __getattr__(self, command: str):
+        def queue(*args: object, **kwargs: object) -> None:
+            self._queued.append((command, args, kwargs))
+
+        return queue
+
+    async def execute(self) -> list:
+        queued, self._queued = self._queued, []
+        return [await getattr(self._redis, name)(*args, **kwargs) for name, args, kwargs in queued]
 
 
 class FakeLock:

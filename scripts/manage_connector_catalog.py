@@ -79,6 +79,12 @@ _TOOLKIT_HELP = "a Composio app's toolkit, for an entry that has no URL (e.g. go
 _CATEGORY_HELP = "a connector category, by the name the console shows"
 
 
+def _toolkit_slug(value: str) -> str:
+    """A toolkit as Composio spells it — lower case — so ``GMAIL`` meets the
+    same refusal and the same entry as ``gmail``."""
+    return value.strip().lower()
+
+
 class _LocaleMap(argparse.Action):
     """Collect repeated ``--x-i18n LOCALE=TEXT`` into one dict.
 
@@ -353,7 +359,7 @@ def _parse_args() -> argparse.Namespace:
     add_composio = sub.add_parser(
         "add-composio", help="offer a Composio app (read-only), unpublished"
     )
-    add_composio.add_argument("--toolkit", required=True, help=_TOOLKIT_HELP)
+    add_composio.add_argument("--toolkit", required=True, type=_toolkit_slug, help=_TOOLKIT_HELP)
     add_composio.add_argument("--name", required=True, help="display name, copied to the connector")
     # What both kinds of entry take alike.
     for command in (add, add_composio):
@@ -414,7 +420,7 @@ def _add_address(command: argparse.ArgumentParser) -> None:
     """``--url`` or ``--toolkit``: how a command names the entry it acts on."""
     address = command.add_mutually_exclusive_group(required=True)
     address.add_argument("--url", help=_URL_HELP)
-    address.add_argument("--toolkit", help=_TOOLKIT_HELP)
+    address.add_argument("--toolkit", type=_toolkit_slug, help=_TOOLKIT_HELP)
 
 
 if __name__ == "__main__":

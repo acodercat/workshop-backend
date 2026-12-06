@@ -30,12 +30,12 @@ from app.errors import (
     ConnectorCatalogSourceFixedError,
     ConnectorCatalogUrlTakenError,
 )
-from app.integrations.mail.composio import MAIL_TOOLKITS
 from app.models.connector_category import ConnectorCategory
 from app.models.mcp_server import MCPServer, MCPServerAuthType
 from app.models.mcp_server_catalog import MCPServerCatalogEntry
 from app.services import localized_text
 from app.services.connector import composio
+from app.services.mail.deployment import MAIL_TOOLKITS
 
 #: The auth types an official remote-server entry can be added with. HEADER is
 #: excluded: its header *name* is template-level and the catalog has no column
@@ -345,10 +345,8 @@ async def _assert_url_free(db: AsyncSession, url: str) -> None:
 async def assert_toolkit_offerable(db: AsyncSession, toolkit: str) -> None:
     """Refuse a Composio app the catalog must not offer: one it already
     offers — the same check as :func:`_assert_url_free`, for the other
-    source — or a mail toolkit. Gmail and Outlook are mailboxes: as a
-    Connector their raw tools would reach the agent without the worker
-    wrapping mail as untrusted data, and their send tools without the
-    user's click."""
+    source — or a mailbox (:data:`~app.services.mail.deployment.MAIL_TOOLKITS`
+    says why)."""
     if toolkit in MAIL_TOOLKITS:
         raise ConnectorCatalogAppRefusedError(
             f"{toolkit!r} is a mailbox: connect it under mail accounts, not as a Connector."

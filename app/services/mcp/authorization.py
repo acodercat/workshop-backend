@@ -15,8 +15,6 @@ the routes.
 import json
 import logging
 import time
-from collections.abc import Callable
-from typing import Any
 
 import redis.asyncio as aioredis
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
@@ -34,14 +32,12 @@ from app.errors import (
 )
 from app.models.mcp_server import MCPServer
 from app.services.crypto import encrypt_secret
+from app.services.deferred import Defer
 from app.services.mcp import grant, oauth
 from app.services.redis import oauth_current_state_key, oauth_state_key
 from config import settings
 
 logger = logging.getLogger(__name__)
-
-Defer = Callable[..., Any]
-"""Runs ``fn(*args)`` after the response — ``BackgroundTasks.add_task``."""
 
 
 async def start(db: AsyncSession, redis: aioredis.Redis, connector: MCPServer) -> str:

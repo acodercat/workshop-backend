@@ -3,8 +3,9 @@ and what a turn is handed to read them with.
 
 The flow itself is :mod:`app.services.composio_grants`' and is tested
 there; these pin what is mail's own — the grant must cover the mailbox, one
-mailbox per provider replaced in place — and that a disconnect ends a
-reconnect in progress.
+mailbox per provider replaced in place, retired grants revoked after the
+commit — and that a disconnect ends a reconnect in progress. Row locks are
+the database's, and :mod:`tests.test_composio_grants_database` races them.
 """
 
 import uuid
@@ -56,7 +57,35 @@ def _db(existing: MailAccount | None = None, flush_error: Exception | None = Non
         scalar=AsyncMock(return_value=existing),
         add=MagicMock(),
         flush=AsyncMock(side_effect=flush_error),
+        commit=AsyncMock(),
     )
+
+
+class Deferred(list):
+    """A :data:`~app.services.deferred.Defer` that keeps what it was
+    handed; ``revoked`` is the grants it would revoke after the response."""
+
+    def __call__(self, fn: object, *args: object) -> None:
+        self.append((fn, *args))
+
+    @property
+    def revoked(self) -> list[str]:
+        assert all(call[0] is composio_grants.revoke for call in self)
+        return [call[1] for call in self]
+
+
+async def _finish(db: MagicMock, redis: FakeRedis) -> tuple[MailAccount, Deferred]:
+    deferred = Deferred()
+    account = await accounts.finish_connection(
+        db, redis, USER_ID, MailProvider.GMAIL, defer=deferred
+    )
+    return account, deferred
+
+
+async def _disconnect(db: MagicMock, redis: FakeRedis) -> Deferred:
+    deferred = Deferred()
+    await accounts.disconnect(db, redis, USER_ID, 3, defer=deferred)
+    return deferred
 
 
 def _deleting(row: tuple[MailProvider, str] | None) -> MagicMock:
@@ -69,12 +98,12 @@ async def _begun(redis: FakeRedis) -> None:
     await accounts.begin_connection(redis, USER_ID, MailProvider.GMAIL)
 
 
-def _existing(grant_id: str = "ca_old") -> MailAccount:
+def _existing(account_id: str = "ca_old") -> MailAccount:
     return MailAccount(
         id=3,
         user_id=USER_ID,
         provider=MailProvider.GMAIL,
-        external_account_id=grant_id,
+        external_account_id=account_id,
         external_user_id=OWNER,
         address="old@example.com",
     )
@@ -103,12 +132,13 @@ class TestFinishing:
         composio.accounts["ca_1"] = _mailbox_grant()
         db = _db()
 
-        account, replaced = await accounts.finish_connection(db, redis, USER_ID, MailProvider.GMAIL)
+        account, deferred = await _finish(db, redis)
 
         db.add.assert_called_once_with(account)
+        db.commit.assert_awaited_once()
         assert (account.external_account_id, account.external_user_id) == ("ca_1", OWNER)
         assert account.address == "me@example.com"
-        assert replaced is None
+        assert deferred == []
         assert composio.revoked == []
 
     async def test_a_grant_without_the_mail_permission_is_refused_and_revoked(self, composio):
@@ -120,26 +150,26 @@ class TestFinishing:
         db = _db()
 
         with pytest.raises(MailScopeMissingError):
-            await accounts.finish_connection(db, redis, USER_ID, MailProvider.GMAIL)
+            await _finish(db, redis)
 
         db.add.assert_not_called()
         assert composio.revoked == ["ca_1"]
 
     async def test_a_reconnect_replaces_the_grant_in_place(self, composio):
         # In place, so the sessions that had the mailbox on keep it; the old
-        # grant goes back to the caller to revoke after the commit.
+        # grant is revoked after the commit, not before.
         redis = FakeRedis()
         await _begun(redis)
         composio.accounts["ca_1"] = _mailbox_grant(displayName="new@example.com")
         existing = _existing()
         db = _db(existing)
 
-        account, replaced = await accounts.finish_connection(db, redis, USER_ID, MailProvider.GMAIL)
+        account, deferred = await _finish(db, redis)
 
         assert account is existing
         assert (account.external_account_id, account.address) == ("ca_1", "new@example.com")
-        assert replaced == "ca_old"
         db.add.assert_not_called()
+        assert deferred.revoked == ["ca_old"]
         assert composio.revoked == []
 
     async def test_a_finish_beaten_by_a_concurrent_one_revokes_its_grant(self, composio):
@@ -153,69 +183,42 @@ class TestFinishing:
         )
 
         with pytest.raises(MailConnectionSupersededError):
-            await accounts.finish_connection(
-                _db(flush_error=conflict), redis, USER_ID, MailProvider.GMAIL
-            )
+            await _finish(_db(flush_error=conflict), redis)
 
-        assert composio.revoked == ["ca_1"]
-
-    async def test_a_disconnect_during_consent_lands_nothing(self, composio):
-        # The user started a reconnect, then disconnected the mailbox while
-        # at the provider: coming back must not connect it again.
-        redis = FakeRedis()
-        await _begun(redis)
-        composio.accounts["ca_1"] = _mailbox_grant()
-        await accounts.disconnect(_deleting((MailProvider.GMAIL, "ca_old")), redis, USER_ID, 3)
-
-        with pytest.raises(MailAuthorizationExpiredError):
-            await accounts.finish_connection(_db(), redis, USER_ID, MailProvider.GMAIL)
-
-    async def test_a_disconnect_while_composio_answers_lands_nothing(self, composio, monkeypatch):
-        # The finish has taken its pending key and waits on Composio; the
-        # disconnect clears what the finish checks under its row lock.
-        redis = FakeRedis()
-        await _begun(redis)
-        composio.accounts["ca_1"] = _mailbox_grant()
-        read = composio.read
-
-        async def disconnected_meanwhile(account_id: str) -> object:
-            await accounts.disconnect(_deleting((MailProvider.GMAIL, "ca_old")), redis, USER_ID, 3)
-            return await read(account_id)
-
-        monkeypatch.setattr(composio, "read", disconnected_meanwhile)
-        db = _db()
-
-        with pytest.raises(MailAuthorizationExpiredError):
-            await accounts.finish_connection(db, redis, USER_ID, MailProvider.GMAIL)
-
-        db.add.assert_not_called()
         assert composio.revoked == ["ca_1"]
 
 
 class TestDisconnecting:
-    async def test_hands_back_the_grant_the_deleted_row_named(self, composio):
+    async def test_revokes_the_grant_the_deleted_row_named_after_the_commit(self, composio):
         # Read off the deleted row itself: a reconnect that replaced the
         # grant meanwhile must not leave its new grant behind.
         db = _deleting((MailProvider.GMAIL, "ca_now"))
 
-        assert await accounts.disconnect(db, FakeRedis(), USER_ID, 3) == ["ca_now"]
+        deferred = await _disconnect(db, FakeRedis())
+
+        assert deferred.revoked == ["ca_now"]
+        assert composio.revoked == []
         sql = compiled_sql(db.execute.await_args.args[0])
         assert sql.startswith("DELETE FROM mail_account")
         assert f"mail_account.user_id = {USER_ID}" in sql
 
-    async def test_also_hands_back_a_reconnect_in_progress(self, composio):
+    async def test_ends_a_reconnect_in_progress(self, composio):
+        # The user started a reconnect, then disconnected while at the
+        # provider: that grant is revoked now, and coming back connects
+        # nothing.
         redis = FakeRedis()
         await _begun(redis)
+        composio.accounts["ca_1"] = _mailbox_grant()
 
-        grants = await accounts.disconnect(
-            _deleting((MailProvider.GMAIL, "ca_now")), redis, USER_ID, 3
-        )
+        await _disconnect(_deleting((MailProvider.GMAIL, "ca_old")), redis)
 
-        assert grants == ["ca_now", "ca_1"]
+        assert composio.revoked == ["ca_1"]
+        with pytest.raises(MailAuthorizationExpiredError):
+            await _finish(_db(), redis)
 
     async def test_someone_elses_mailbox_is_not_found(self, composio):
         with pytest.raises(MailAccountNotFoundError):
-            await accounts.disconnect(_deleting(None), FakeRedis(), USER_ID, 3)
+            await _disconnect(_deleting(None), FakeRedis())
 
 
 class TestOwnership:

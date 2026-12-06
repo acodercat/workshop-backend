@@ -13,15 +13,21 @@ from collections.abc import Mapping
 from app.integrations.composio.accounts import ConnectedAccount, granted_scopes
 from app.integrations.mail.protocol import MailProvider
 
+# Composio's name for each provider's toolkit.
+TOOLKITS: Mapping[MailProvider, str] = {
+    MailProvider.GMAIL: "gmail",
+    MailProvider.OUTLOOK: "outlook",
+}
+
 # The toolkit versions the mail tools are run at, pinned so that an upstream
 # change to a tool's arguments cannot reach a running deployment unannounced.
 # A tool's slug belongs to its version (Outlook's lost a doubled prefix along
 # the way), so the outbox's slugs are written against these. The worker pins
 # the same versions for the tools it reads with.
-TOOLKIT_VERSIONS: Mapping[str, str] = {"gmail": "20261125_00", "outlook": "20261204_00"}
-
-# The toolkits mail runs on — a mailbox's, so never an app Connector's.
-MAIL_TOOLKITS = frozenset(TOOLKIT_VERSIONS)
+TOOLKIT_VERSIONS: Mapping[str, str] = {
+    TOOLKITS[MailProvider.GMAIL]: "20261125_00",
+    TOOLKITS[MailProvider.OUTLOOK]: "20261204_00",
+}
 
 # Each provider's consent page lets the user untick the mail permission and
 # still finish. Any one of these granted is enough to read the mailbox.

@@ -213,6 +213,7 @@ uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 - Linear 不建 Composio 目录项：目录里已有远程 MCP 的 Linear（OAuth，已发布），两个都在会出现两张 Linear 卡片。
 - 工具只取 Composio 标为只读（`readOnlyHint`）且不带 `destructiveHint` 的，连上时写进 `tools_preview`，worker 只放行这里面的工具。每个工具的 schema 每一步都在模型的上下文里，所以一个应用有上限：Composio 标为常用（important）的排前面，其余按 Composio 的顺序补满（上限与各应用的数目见 `app/services/connector/composio.py#_MAX_APP_TOOLS`）。
 - **先部署再发布**：旧代码（服务器后端、worker）不认得没有 URL 的连接器，有人连上这种连接器后，旧后端列他的连接器会出错。所以服务器后端和 worker 都换上新代码之前，不要发布这些目录项，本地也不要去连。
+- **部署共用授权流程那一版（`composio_grants`）时**：进行中的授权（邮箱和应用连接器）存在 Redis 里的键名变了，部署那一刻正停在授权页的用户回来会看到「授权已过期」，重新连接即可；旧键 10 分钟后自然过期。
 
 ## 更新 worker（只在 agent-worker 有改动时）
 

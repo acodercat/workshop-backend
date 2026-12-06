@@ -9,8 +9,8 @@ per user, so reconnecting replaces the grant in place and the sessions that
 had the mailbox on keep it.
 
 A grant a change put out of use — replaced by a reconnect, or disconnected
-— is returned to the caller to revoke once the change has committed, so a
-rollback never leaves a row naming a revoked grant.
+— is revoked through a :data:`~app.services.deferred.Defer`, once the change
+has committed, so a rollback never leaves a row naming a revoked grant.
 """
 
 import redis.asyncio as aioredis
@@ -32,6 +32,7 @@ from app.models.mail_account import MailAccount
 from app.services import composio_grants
 from app.services.composio import composio_user_id
 from app.services.composio_grants import Refusals, Slot
+from app.services.deferred import Defer
 from app.services.mail.deployment import auth_config_id
 from config import settings
 
@@ -52,7 +53,7 @@ def _slot(user_id: int, provider: MailProvider) -> Slot:
     attempt replaces the first."""
     return Slot(
         key=f"mail:{user_id}:{provider.value}",
-        owner_id=composio_user_id(user_id),
+        composio_user_id=composio_user_id(user_id),
         refusals=_REFUSALS,
     )
 
@@ -118,12 +119,15 @@ async def begin_connection(redis: aioredis.Redis, user_id: int, provider: MailPr
 
 
 async def finish_connection(
-    db: AsyncSession, redis: aioredis.Redis, user_id: int, provider: MailProvider
-) -> tuple[MailAccount, str | None]:
-    """Record the grant the user just made. Returns the mailbox and the
-    grant it replaced, for the caller to revoke once this has committed.
-
-    Does not commit.
+    db: AsyncSession,
+    redis: aioredis.Redis,
+    user_id: int,
+    provider: MailProvider,
+    *,
+    defer: Defer,
+) -> MailAccount:
+    """Record the grant the user just made; returns the mailbox, committed.
+    The grant it replaced is revoked through ``defer`` — after the commit.
 
     Raises:
         MailAuthorizationExpiredError: no grant of this user's is in
@@ -144,15 +148,15 @@ async def finish_connection(
             .where(MailAccount.user_id == user_id, MailAccount.provider == provider)
             .with_for_update()
         )
-        await grant.still_awaited(redis)
-        replaced: str | None = None
+        await grant.ensure_awaited()
+        # Every attempt links a new account, so a row that exists names
+        # another grant — the one this replaces.
+        replaced = None if account is None else account.external_account_id
         if account is None:
             account = MailAccount(user_id=user_id, provider=provider)
             db.add(account)
-        elif account.external_account_id != grant.account_id:
-            replaced = account.external_account_id
         account.external_account_id = grant.account_id
-        account.external_user_id = slot.owner_id
+        account.external_user_id = slot.composio_user_id
         account.address = mailbox_address(grant.account)
         try:
             await db.flush()
@@ -163,17 +167,22 @@ async def finish_connection(
             if _ONE_PER_PROVIDER not in str(error.orig):
                 raise
             raise MailConnectionSupersededError("The mailbox was connected concurrently") from None
-    return account, replaced
+    await composio_grants.commit_or_revoke(db, grant)
+    if replaced is not None:
+        defer(composio_grants.revoke, replaced)
+    return account
 
 
 async def disconnect(
-    db: AsyncSession, redis: aioredis.Redis, user_id: int, account_id: int
-) -> list[str]:
-    """Forget the user's mailbox ``account_id``, and stop waiting for any
-    reconnect in progress; returns the grants to revoke once this has
-    committed. The held one is read off the deleted row itself, so a
-    reconnect that replaced it in the meantime is the one revoked, not the
-    grant it replaced. Does not commit.
+    db: AsyncSession, redis: aioredis.Redis, user_id: int, mailbox_id: int, *, defer: Defer
+) -> None:
+    """Forget the user's mailbox ``mailbox_id``, and stop waiting for any
+    reconnect in progress. Its grant is revoked through ``defer`` — after
+    the commit. Does not commit.
+
+    The grant is read off the deleted row itself: ``DELETE`` waits on a
+    finishing reconnect's row lock, so the grant revoked is the one the row
+    names once that commits, not the one it replaced.
 
     Raises:
         MailAccountNotFoundError: no such mailbox of theirs.
@@ -181,12 +190,12 @@ async def disconnect(
     deleted = (
         await db.execute(
             delete(MailAccount)
-            .where(MailAccount.id == account_id, MailAccount.user_id == user_id)
+            .where(MailAccount.id == mailbox_id, MailAccount.user_id == user_id)
             .returning(MailAccount.provider, MailAccount.external_account_id)
         )
     ).one_or_none()
     if deleted is None:
-        raise MailAccountNotFoundError(f"Mailbox {account_id} not found")
+        raise MailAccountNotFoundError(f"Mailbox {mailbox_id} not found")
     provider, held = deleted
-    pending = await composio_grants.release(redis, _slot(user_id, provider))
-    return [held] if pending is None else [held, pending]
+    await composio_grants.release(redis, _slot(user_id, provider))
+    defer(composio_grants.revoke, held)

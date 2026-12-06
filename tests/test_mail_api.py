@@ -12,12 +12,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import BackgroundTasks
 
 from app.api.public import mail as endpoint, session as session_endpoint
 from app.errors import MailAccountNotFoundError
 from app.integrations.mail.protocol import MailProvider
 from app.schemas.mail import MailAccountCreate
 from app.schemas.session import SessionCreate
+from app.services import composio_grants
 
 USER = SimpleNamespace(id=7)
 
@@ -38,10 +40,10 @@ def events(monkeypatch) -> list[str]:
     """What happened, in order: commits and revocations."""
     happened: list[str] = []
 
-    async def revoke(grant_id: str) -> None:
-        happened.append(f"revoke {grant_id}")
+    async def revoke(account_id: str) -> None:
+        happened.append(f"revoke {account_id}")
 
-    monkeypatch.setattr(endpoint.composio_grants, "revoke", revoke)
+    monkeypatch.setattr(composio_grants, "revoke", revoke)
     return happened
 
 
@@ -77,57 +79,49 @@ async def test_no_response_carries_the_authorizers_ids(monkeypatch) -> None:
     assert "ca_new" not in listed[0].model_dump_json()
 
 
-class TestConnecting:
-    async def test_the_replaced_grant_is_revoked_after_the_commit(self, monkeypatch, events):
-        monkeypatch.setattr(
-            endpoint.accounts,
-            "finish_connection",
-            AsyncMock(return_value=(_account(), "ca_old")),
-        )
+def _retiring(grant: str, result: object = None) -> AsyncMock:
+    """A service call that retires ``grant`` through the ``defer`` it is
+    handed, as the real ones do."""
 
-        await endpoint.connect_mail_account.__wrapped__(
-            request=None,
-            body=MailAccountCreate(provider=MailProvider.GMAIL),
-            db=_db(events),
-            redis=None,
-            current_user=USER,
-        )
+    async def call(*args: object, defer, **kwargs: object) -> object:
+        defer(composio_grants.revoke, grant)
+        return result
 
-        assert events == ["commit", "revoke ca_old"]
-
-    async def test_a_failed_commit_revokes_the_new_grant_and_keeps_the_old(
-        self, monkeypatch, events
-    ):
-        # Nothing names the new grant once the commit is lost; the old one
-        # is still the row's.
-        monkeypatch.setattr(
-            endpoint.accounts,
-            "finish_connection",
-            AsyncMock(return_value=(_account(), "ca_old")),
-        )
-
-        with pytest.raises(RuntimeError):
-            await endpoint.connect_mail_account.__wrapped__(
-                request=None,
-                body=MailAccountCreate(provider=MailProvider.GMAIL),
-                db=_db(events, commit_error=RuntimeError("lost")),
-                redis=None,
-                current_user=USER,
-            )
-
-        assert events == ["revoke ca_new"]
+    return AsyncMock(side_effect=call)
 
 
-async def test_disconnecting_revokes_the_grants_after_the_commit(monkeypatch, events) -> None:
+async def test_a_reconnect_revokes_the_replaced_grant_after_the_response(
+    monkeypatch, events
+) -> None:
     monkeypatch.setattr(
-        endpoint.accounts, "disconnect", AsyncMock(return_value=["ca_now", "ca_pending"])
+        endpoint.accounts, "finish_connection", _retiring("ca_old", result=_account())
     )
+    tasks = BackgroundTasks()
+
+    await endpoint.connect_mail_account.__wrapped__(
+        request=None,
+        body=MailAccountCreate(provider=MailProvider.GMAIL),
+        background_tasks=tasks,
+        db=_db(events),
+        redis=None,
+        current_user=USER,
+    )
+    assert events == []
+    await tasks()
+
+    assert events == ["revoke ca_old"]
+
+
+async def test_disconnecting_revokes_the_grant_after_the_commit(monkeypatch, events) -> None:
+    monkeypatch.setattr(endpoint.accounts, "disconnect", _retiring("ca_now"))
+    tasks = BackgroundTasks()
 
     await endpoint.disconnect_mail_account(
-        account_id=3, db=_db(events), redis=None, current_user=USER
+        mailbox_id=3, background_tasks=tasks, db=_db(events), redis=None, current_user=USER
     )
+    await tasks()
 
-    assert events == ["commit", "revoke ca_now", "revoke ca_pending"]
+    assert events == ["commit", "revoke ca_now"]
 
 
 class TestSessionSwitches:

@@ -191,7 +191,7 @@ class TestActing:
 
         method, mailbox, mail = outbox.calls[0]
         assert method == "send"
-        assert (mailbox.grant_id, mailbox.owner_id) == ("ca_1", "hkgai-office:7")
+        assert (mailbox.account_id, mailbox.owner_id) == ("ca_1", "hkgai-office:7")
         assert mail.body == "Friday at noon?"
         assert (outcome.status, outcome.edited) == (EmailDraftOutcomeStatus.DONE, True)
         assert outcome.completed_at is not None
