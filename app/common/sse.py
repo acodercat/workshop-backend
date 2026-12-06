@@ -38,9 +38,16 @@ class SessionReadyEvent(_EventBase):
     after stream open. Header-only; per-connection (fires on every
     reconnect); never persisted to Redis. Lets the client distinguish
     "connected, waiting for worker" from "connection broken".
+
+    ``turn_id`` is the turn this connection serves (``None`` before the
+    session's first). A browser that reconnects on its own resumes from
+    ``Last-Event-ID``, which is sound only within one turn: a turn started
+    meanwhile recreated the stream, so a reconnect whose ``turn_id`` changed
+    has to read the session instead.
     """
 
     type: Literal["session.ready"]
+    turn_id: str | None
 
 
 class AgentMessageChunkEvent(_EventBase):
@@ -182,7 +189,9 @@ class AgentStatusEvent(_EventBase):
 
 
 class AgentErrorEvent(_EventBase):
-    """``agent.error`` — a non-fatal, user-safe error message.
+    """``agent.error`` — a user-safe error card. It never ends the turn:
+    a failed turn ends, like every turn, on ``agent.stopped`` with
+    ``status="FAILED"``.
 
     ``content`` only. Both producers (axon's ``AgentErrorEvent`` and the
     runner's ``emit_error(...)``) deliberately keep all detail — exception
@@ -195,15 +204,19 @@ class AgentErrorEvent(_EventBase):
 
 
 class AgentStoppedEvent(_EventBase):
-    """``agent.stopped`` — always the terminal event of a session.
+    """``agent.stopped`` — the terminal event of a turn, and the only one.
+
+    ``status`` is how the turn ended: the persisted ``session_turn.status``,
+    ``COMPLETE`` / ``FAILED`` / ``CANCELLED``. It is what the frontend reads
+    to close the turn.
 
     Two producers, different shapes:
 
     - Real ``AgentStoppedEvent`` from axon — ``content`` + ``turns`` +
       ``elapsed`` + ``stop_reason`` + ``usage`` + ``total_model_latency``.
-    - Synthetic ``emitter.emit_terminal_done()`` (error-path fallback
-      when the agent loop died before emitting its own stopped event) —
-      only ``content`` (typically empty string).
+    - Synthetic ``emitter.emit_stopped(None, ...)`` (when the agent loop
+      ended without its own stopped event) — only ``content`` (an empty
+      string), ``status`` and ``termination_reason``.
 
     ``termination_reason`` is the worker's persisted why-it-ended
     (mirrors ``session_turn.termination_reason``; values from
@@ -214,11 +227,12 @@ class AgentStoppedEvent(_EventBase):
     is what lets the frontend pick the right copy. Absent on
     pre-rollout events.
 
-    Everything except ``content`` is ``NotRequired``.
+    Everything except ``content`` and ``status`` is ``NotRequired``.
     """
 
     type: Literal["agent.stopped"]
     content: str
+    status: str
     turns: NotRequired[str]
     elapsed: NotRequired[str]
     stop_reason: NotRequired[str]

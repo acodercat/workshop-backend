@@ -44,11 +44,12 @@ recordings to Meeting; the seventh (flag-gated) connects chat accounts:
   turns and sends finished turns back. A Redis lease per account, so every
   host of the one deployment that enables it can run it.
 
-All are wrapped in :class:`asyncio.TaskGroup` so a fatal exception in
-either tears the process down (systemd / scripts/deploy.sh restart
-picks it up); the sweeper's per-tick try/except and the subscriber's
-outer reconnect loop swallow recoverable errors before they reach
-the group.
+All are wrapped in :class:`asyncio.TaskGroup`, so an exception that
+escapes any one of them tears the whole process down — and nothing
+restarts it: ``scripts/deploy.sh`` starts it, it does not watch it. Each
+task therefore swallows what it can recover from (a database or Redis
+blip, a failed tick, a dropped subscription), logs it and goes on; only a
+bug should ever reach the group.
 
 Graceful shutdown: we deliberately don't install signal handlers.
 The advisory lock is auto-released when the process's Postgres
@@ -77,18 +78,20 @@ logger = logging.getLogger(__name__)
 
 
 async def _run() -> None:
-    # Subscriber connection: a pub/sub ``get_message``/``listen`` is a long
-    # blocking read, and ``settle:notify`` is idle most of the time (only
-    # published on a terminal turn). A socket read-timeout here would
-    # mistake normal idle silence for a failure and churn a
-    # reconnect→timeout→reconnect loop, so leave it unset (block forever)
-    # and instead rely on a periodic PING (``health_check_interval``) plus
-    # TCP keepalive to surface a genuinely dead connection — e.g. one a
-    # managed-Redis proxy reaped while idle.
+    # Every command this process sends is a short one: the long reads are
+    # pub/sub's, and ``subscribe_forever`` gives each its own 30s timeout,
+    # which overrides the socket's. So the socket timeouts can be the
+    # short-op pool's: a half-open connection then fails a command in
+    # seconds rather than after the kernel's TCP retransmits — minutes,
+    # during which the queue dispatcher's stream DELETE would hold its
+    # session row and advisory locks. The periodic PING
+    # (``health_check_interval``) and TCP keepalive still surface a dead
+    # subscription between messages.
     redis = aioredis.from_url(
         settings.redis_url,
         decode_responses=True,
-        socket_timeout=None,
+        socket_timeout=settings.redis_socket_timeout_seconds,
+        socket_connect_timeout=settings.redis_socket_timeout_seconds,
         socket_keepalive=True,
         health_check_interval=30,
     )

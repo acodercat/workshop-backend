@@ -103,10 +103,9 @@ class _Liveness:
 
     ``status`` rides along with the classification because a terminal the
     backend synthesises has to say *how* the turn ended: the frontend reads
-    ``stop_reason`` off ``agent.stopped`` to tell a cancelled turn from a
-    completed one, and takes ``agent.error`` as failure. A bare terminal
-    showed every fallback-closed turn as completed until the next reload
-    disagreed with it. ``None`` under ``TERMINAL`` means the row is gone
+    the ``status`` on ``agent.stopped``. A bare terminal showed every
+    fallback-closed turn as completed until the next reload disagreed
+    with it. ``None`` under ``TERMINAL`` means the row is gone
     (deleted mid-stream) — there is no status to echo.
     """
 
@@ -175,33 +174,22 @@ async def _session_liveness(session_id: str) -> _Liveness:
     return _RUNNING
 
 
-def _synthetic_terminal(status: SessionStatus | None) -> Iterator[SSEMessage]:
+def _synthetic_terminal(status: SessionStatus) -> Iterator[SSEMessage]:
     """The terminal the worker would have emitted for a row already at *status*.
 
     Shaped like the worker's own error-path terminal
-    (``SessionEventEmitter.emit_terminal_done``) and the recovery cron's, so
-    the client reaches the same *status* a reload would show it. Only the
-    status: the events that would have carried the turn's text, usage and
-    specific error code were lost, and a ``FAILED`` row whose worker died
-    before emitting has no persisted error block either — so this renders a
-    generic error card live where a reload shows the turn merely aborted.
-    Per status:
+    (``SessionEventEmitter.emit_stopped``) and the recovery cron's, so the
+    client reaches the same *status* a reload would show it. Only the status:
+    the events that would have carried the turn's text, usage and specific
+    error code were lost, and a ``FAILED`` row whose worker died before
+    emitting has no persisted error block either — so this renders a generic
+    error card live where a reload shows the turn merely aborted.
 
-    - ``CANCELLED`` carries ``stop_reason="cancelled"``, the one field the
-      frontend reads to mark the turn cancelled rather than completed. (The
-      row is ``CANCELLED`` iff that was axon's stop reason — see
-      :class:`~app.models.session.SessionStatus`.)
-    - ``FAILED`` is announced by ``agent.error`` **alone**. The worker sends
-      a stop after its error, but it sends them as two Redis entries the
-      follow loop forwards on separate iterations; both halves of a
-      synthesised pair leave here inside one generator step, so they reach
-      the browser in one write and it dispatches both. The client already
-      treats ``agent.error`` as terminal (it closes the stream there), and a
-      trailing ``agent.stopped`` carries no failure marker — its queued
-      dispatch would run after that close and put the session back to
-      ``COMPLETE``, which is the live-versus-reload split this function
-      exists to remove.
-    - ``COMPLETE``, and a row that is gone, get the bare terminal.
+    ``agent.stopped`` is what ends a turn, and its ``status`` is how it ended
+    — the worker writes the session's terminal in the same transaction as the
+    turn's, so the row's status is the turn's. ``FAILED`` is preceded by the
+    generic ``agent.error`` card, as the worker's own failure is; the card
+    ends nothing.
 
     Nothing the row does not say is invented: no ``termination_reason``, no
     usage, no elapsed time — and the error code is the generic one, because
@@ -212,11 +200,10 @@ def _synthetic_terminal(status: SessionStatus | None) -> Iterator[SSEMessage]:
             EventType.AGENT_ERROR.value,
             data=json.dumps({"content": _AGENT_ERROR_UNAVAILABLE}),
         )
-        return
-    payload = {"content": ""}
-    if status is SessionStatus.CANCELLED:
-        payload["stop_reason"] = "cancelled"
-    yield sse_event(EventType.AGENT_STOPPED.value, data=json.dumps(payload))
+    yield sse_event(
+        EventType.AGENT_STOPPED.value,
+        data=json.dumps({"content": "", "status": status.value}),
+    )
 
 
 async def _current_turn_id(session_id: str) -> str | None:
@@ -303,23 +290,23 @@ async def stream_events(
     generator task on ``http.disconnect``, and ``CancelledError``
     propagates through the next suspension point.
     """
+    # The turn this connection serves. Entries stamped with a different
+    # turn_id (a zombie worker leaking its dead turn's events into the
+    # stream key the current turn recreated) are dropped below. Resolved
+    # once — the current turn is fixed for a connection's lifetime.
+    current_turn_id = await _current_turn_id(session_id)
+
     # Handshake — see ``SessionReadyEvent`` for the per-connection
     # contract. Fires once per (re)connect, before any Redis replay.
     yield sse_event(
         EventType.SESSION_READY.value,
-        data=json.dumps({"ts": str(time.time())}),
+        data=json.dumps({"ts": str(time.time()), "turn_id": current_turn_id}),
     )
 
     key = stream_key(SESSION_STREAM_PREFIX, session_id)
     cursor = _safe_cursor(last_event_id)
     range_start = f"({cursor}" if cursor else "-"
     last_id = cursor or "0"
-
-    # The turn this connection serves. Entries stamped with a different
-    # turn_id (a zombie worker leaking its dead turn's events into the
-    # stream key the current turn recreated) are dropped below. Resolved
-    # once — the current turn is fixed for a connection's lifetime.
-    current_turn_id = await _current_turn_id(session_id)
 
     # Phase 1 — replay the backlog one page at a time. Each page advances
     # ``range_start`` to an exclusive cursor past the last entry seen (Redis
@@ -361,7 +348,7 @@ async def stream_events(
     # terminal status is committed *before* the wire terminal is emitted,
     # and on the worker's failure path the two are far apart — the commit,
     # then harness teardown (closing the sandbox client and any remote MCP
-    # clients, over the network), then ``emit_terminal_done``, which is also
+    # clients, over the network), then ``emit_stopped``, which is also
     # what flushes the emitter's buffered chunk run. A client attaching in
     # that window would be answered from the DB and returned, permanently
     # dropping the turn's trailing text, its real error code
@@ -404,8 +391,12 @@ async def stream_events(
         # legitimately slow turn (long tool call, cold-start sandbox) is safe.
         liveness = await _session_liveness(session_id)
         if liveness.kind is _LivenessKind.TERMINAL:
-            for message in _synthetic_terminal(liveness.status):
-                yield message
+            # A row that is gone has no status to end the turn with: the
+            # stream just ends, and the client's reconnect learns the
+            # session is gone.
+            if liveness.status is not None:
+                for message in _synthetic_terminal(liveness.status):
+                    yield message
             return
         if liveness.kind is _LivenessKind.RUNNING:
             # Still running and the DB is reachable — loop again;

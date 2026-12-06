@@ -222,6 +222,16 @@ class Settings(BaseSettings):
         gt=0,
         description="Timeout for one ordinary call to Meeting",
     )
+    # Sign-in, registration, verification codes, password reset and sign-out
+    # each have someone waiting at the dialog, and a registration makes three
+    # calls in a row (register, sign in, who it is). Three of the ordinary
+    # timeout would outlast the gateway's 60s, which answers 504 while the
+    # account may yet be made; three of these stay well inside it.
+    meeting_account_timeout_seconds: float = Field(
+        default=12.0,
+        gt=0,
+        description="Timeout for one call to Meeting's account endpoints (sign-in, registration)",
+    )
     # Meeting's generation endpoints stream for minutes, not seconds.
     meeting_overview_timeout_seconds: float = Field(
         default=180.0, gt=0, description="Timeout for Meeting writing a meeting's minutes"
@@ -381,8 +391,9 @@ class Settings(BaseSettings):
     )
 
     # Rate limits. A decorated limit on an authenticated route keys on the
-    # user; everything else — pre-login routes and the global floor — on the
-    # client IP (see ``app/rate_limit.py``). Sized for human use.
+    # user, and the sign-in and account routes' on the account they name;
+    # everything else — other pre-login routes and the global floor — on
+    # the client IP (see ``app/rate_limit.py``). Sized for human use.
     #
     # ``trust_proxy_headers``: when the API sits behind a reverse proxy,
     # ``request.client.host`` is the proxy's IP (one shared rate-limit
@@ -398,7 +409,11 @@ class Settings(BaseSettings):
         default="200/minute",
         description="Global floor for routes without their own limit, per client IP",
     )
-    rate_limit_login: str = Field(default="5/minute", description="Per-IP login attempts")
+    # The sign-in and account limits count per account (the email the
+    # request names — see ``app/api/public/auth.py``), so a school behind
+    # one address does not share a bucket; ``rate_limit_default`` is still
+    # the per-IP ceiling.
+    rate_limit_login: str = Field(default="5/minute", description="Login attempts per account")
     # Staff sign-in. Tighter than the customer limit: the operator pool is
     # tiny and known, so a burst of attempts is far more likely to be an
     # attack than a forgetful user.
@@ -433,16 +448,15 @@ class Settings(BaseSettings):
     rate_limit_verification_code: str = Field(
         default="3/minute;20/hour",
         description=(
-            "Per-IP limit on asking the identity provider to send a "
+            "Per-email limit on asking the identity provider to send a "
             "verification code. Two layered limits per OWASP OTP guidance: a "
-            "3/minute burst cap + a 20/hour ceiling — generous enough not to "
-            "false-positive NAT/CGNAT-shared IPs, on top of the provider's own "
-            "throttling. slowapi enforces every ';'-separated limit."
+            "3/minute burst cap + a 20/hour ceiling, on top of the provider's "
+            "own throttling. slowapi enforces every ';'-separated limit."
         ),
     )
     rate_limit_account_request: str = Field(
         default="20/hour",
-        description="Per-IP registration and password-reset attempts",
+        description="Registration and password-reset attempts per email",
     )
     rate_limit_email_draft: str = Field(
         default="10/minute;100/day",

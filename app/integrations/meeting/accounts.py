@@ -67,8 +67,14 @@ def _account(data: Any) -> MeetingAccount:
 
 
 class MeetingAccounts:
-    def __init__(self, transport: MeetingTransport, *, login_public_key: str) -> None:
+    def __init__(
+        self, transport: MeetingTransport, *, login_public_key: str, timeout: float
+    ) -> None:
         self._transport = transport
+        # Each of these calls has someone waiting on it, often two or three
+        # in a row (registration, sign-in, who it is), so they get their own
+        # timeout rather than the transport's, which suits a meeting's.
+        self._timeout = timeout
         key = load_pem_public_key(login_public_key.encode())
         if not isinstance(key, RSAPublicKey):
             raise ValueError("the Meeting login key is not an RSA public key")
@@ -98,6 +104,7 @@ class MeetingAccounts:
             actor,
             body={"account": account, "password": self._wrap_password(password)},
             app_query=False,
+            timeout=self._timeout,
         )
         # Read by hand rather than through ``envelope``: on this one call the
         # envelope code is the answer even when the HTTP status is an error,
@@ -122,19 +129,22 @@ class MeetingAccounts:
     async def user_info(
         self, actor: MeetingActor, *, timeout: float | None = None
     ) -> MeetingAccount:
-        """Who ``actor`` is signed in as. :class:`~.transport.MeetingDenied` if nobody."""
+        """Who ``actor`` is signed in as. :class:`~.transport.MeetingDenied` if nobody.
+        ``timeout`` overrides this client's own."""
         response = await self._transport.call(
             "POST",
             "/meeting/api/v1/get_user_info",
             actor,
             body={},
             app_query=False,
-            timeout=timeout,
+            timeout=self._timeout if timeout is None else timeout,
         )
         return _account(envelope(response))
 
     async def logout(self, actor: MeetingActor) -> None:
-        await self._transport.data("POST", "/meeting/api/v1/logout", actor, body={})
+        await self._transport.data(
+            "POST", "/meeting/api/v1/logout", actor, body={}, timeout=self._timeout
+        )
 
     async def send_verify_code(
         self, *, email: str, recover: bool, invitation_code: str | None
@@ -165,6 +175,10 @@ class MeetingAccounts:
 
     async def _anonymous(self, path: str, body: dict[str, Any]) -> None:
         response = await self._transport.call(
-            "POST", path, MeetingActor(MeetingSession.anonymous()), body=body
+            "POST",
+            path,
+            MeetingActor(MeetingSession.anonymous()),
+            body=body,
+            timeout=self._timeout,
         )
         envelope(response, signed_in=False)

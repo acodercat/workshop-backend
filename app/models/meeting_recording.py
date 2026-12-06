@@ -66,7 +66,8 @@ class ArchiveState(StrEnum):
     ``REQUESTED`` is written *before* the request and only cleared by its
     answer. A recording found ``REQUESTED`` by a later attempt had a request
     whose outcome nobody saw; repeating it could create the meeting twice,
-    so it fails with ``meeting_archive_unknown`` instead.
+    so it fails with ``meeting_archive_unknown`` instead — keeping its audio
+    — and only the user's retry clears it.
     """
 
     NOT_REQUESTED = "NOT_REQUESTED"
@@ -83,9 +84,14 @@ class RecordingError(StrEnum):
     RATE_LIMITED = "meeting_rate_limited"
     REFUSED = "meeting_refused"
     SERVICE_UNAVAILABLE = "meeting_service_unavailable"
+    # Meeting may have filed it or not, and nothing it answers says which
+    # (its list shows a name and a time, which the recording's caption
+    # stream shares). Never retried on its own, since that could file it
+    # twice; retried when the user asks, who can look — a duplicate they
+    # chose over a recording lost.
+    ARCHIVE_UNKNOWN = "meeting_archive_unknown"
     # Final: retrying cannot help, so the recording's audio is let go.
     NO_SPEECH = "no_speech"
-    ARCHIVE_UNKNOWN = "meeting_archive_unknown"
     MEDIA_MISSING = "recording_media_missing"
 
     @property
@@ -93,9 +99,7 @@ class RecordingError(StrEnum):
         return self in _FINAL_ERRORS
 
 
-_FINAL_ERRORS = frozenset(
-    {RecordingError.NO_SPEECH, RecordingError.ARCHIVE_UNKNOWN, RecordingError.MEDIA_MISSING}
-)
+_FINAL_ERRORS = frozenset({RecordingError.NO_SPEECH, RecordingError.MEDIA_MISSING})
 
 
 class CaptionTarget(StrEnum):

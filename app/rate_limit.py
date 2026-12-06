@@ -4,13 +4,15 @@ Endpoints opt in by adding ``@limiter.limit(...)`` and accepting a
 ``request: Request`` parameter (slowapi reads the key from the request).
 Limits live in :mod:`config` so they can be tuned per-environment.
 
-The key is the **authenticated principal** when one is present, falling
-back to the **client IP** for anonymous (pre-login) endpoints — see
-:func:`_rate_limit_key`. Keying authenticated traffic on the principal
-(not the IP) is the standard fix for NAT/CGNAT: hundreds of real users
-behind one corporate / mobile-carrier egress IP otherwise share a single
+The key is the **principal** when one is present, falling back to the
+**client IP** — see :func:`_rate_limit_key`. Keying on the principal (not
+the IP) is the standard fix for NAT/CGNAT: hundreds of real users behind
+one school / corporate / mobile-carrier egress IP otherwise share a single
 bucket and throttle each other. A principal is a customer (``user:{id}``)
-or a console operator (``staff:{id}``), stamped by
+or a console operator (``staff:{id}``), once authenticated; or, on the
+sign-in and account endpoints, the account a request names
+(``account:{email}``) — what a brute force or a flood of codes is aimed
+at, so it is what those limits count. All are stamped by
 :func:`set_rate_limit_principal`.
 
 That holds for **decorated** limits, which slowapi checks inside the
@@ -61,13 +63,17 @@ def _client_ip(request: Request) -> str:
     return get_remote_address(request)
 
 
-def set_rate_limit_principal(request: Request, kind: Literal["user", "staff"], id_: object) -> None:
-    """Record the authenticated identity slowapi should key on.
+def set_rate_limit_principal(
+    request: Request, kind: Literal["user", "staff", "account"], id_: object
+) -> None:
+    """Record the identity slowapi should key on.
 
     Called by the authentication dependencies in :mod:`app.auth` once a
-    Bearer token is validated. ``kind`` namespaces the id — ``"user"``
-    for customers, ``"staff"`` for console operators — so the two id
-    spaces cannot collide in the shared Redis keyspace, and neither can
+    Bearer token is validated, and by the sign-in and account endpoints
+    (:mod:`app.api.public.auth`) with the account the request names.
+    ``kind`` namespaces the id — ``"user"`` for customers, ``"staff"`` for
+    console operators, ``"account"`` for an email not yet signed in — so
+    the id spaces cannot collide in the shared Redis keyspace, and none can
     collide with the ``ip:`` fallback. The ``Literal`` is the registry of
     principal kinds: a new surface extends it here, visibly, rather than
     minting an ad-hoc prefix at its call site.
@@ -80,13 +86,13 @@ def set_rate_limit_principal(request: Request, kind: Literal["user", "staff"], i
 
 
 def _rate_limit_key(request: Request) -> str:
-    """Rate-limit key: the authenticated principal if known, else the IP.
+    """Rate-limit key: the principal if known, else the IP.
 
-    :func:`set_rate_limit_principal` stamps the principal once a Bearer
-    token is validated, and FastAPI resolves that dependency before a
-    decorated limit evaluates this key — so such a request keys on
-    ``user:{id}`` / ``staff:{id}`` and is immune to NAT-shared IPs, while
-    a pre-login request, and the middleware's global floor, key on
+    :func:`set_rate_limit_principal` stamps the principal in a dependency,
+    and FastAPI resolves dependencies before a decorated limit evaluates
+    this key — so such a request keys on ``user:{id}`` / ``staff:{id}`` /
+    ``account:{email}`` and is immune to NAT-shared IPs, while any other
+    anonymous request, and the middleware's global floor, key on
     ``ip:{addr}``.
     """
     principal = getattr(request.state, "rate_limit_principal", None)

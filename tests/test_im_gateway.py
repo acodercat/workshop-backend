@@ -267,6 +267,30 @@ class TestHold:
         assert holding.waits[0] == im_gateway._RECONCILE_SECONDS
         assert holding.writes[:1] != [("record_channel_fault", 5, ImChannelFault.UNAVAILABLE)]
 
+    async def test_redis_down_when_taking_the_lease_is_retried_with_backoff(
+        self, holding, monkeypatch
+    ) -> None:
+        # Raised out of ``_hold``, it would end the gateway's task group and
+        # with it the background process, which nothing restarts.
+        attempts = iter([RedisError("down"), RedisError("down"), _Stop()])
+
+        def lease(_redis, _account_id):
+            raise next(attempts)
+
+        monkeypatch.setattr(im_gateway, "_lease", lease)
+        gateway = im_gateway._Gateway(redis=None)
+        gateway._run_channel = AsyncMock()
+
+        with contextlib.suppress(_Stop):
+            await gateway._hold(5, "sealed")
+
+        gateway._run_channel.assert_not_awaited()
+        assert holding.waits == [
+            im_gateway._RECONNECT_FLOOR_SECONDS,
+            im_gateway._RECONNECT_FLOOR_SECONDS * 2,
+        ]
+        assert holding.writes == []
+
     async def test_a_lost_lease_ends_the_channel_and_is_retried(self, holding, monkeypatch) -> None:
         # Another host may hold the account now: running on would make two
         # connections, two feeds and every answer sent twice.

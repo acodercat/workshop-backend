@@ -10,6 +10,14 @@ through this app redeems (``app/services/invite.py``).
 All failure paths raise ``AppError`` subclasses (:mod:`app.errors`) that
 bubble up to ``app_error_handler`` — ``status_code`` and ``error_type``
 live on each subclass, so this layer carries no reason → status table.
+
+**Limits count per account, not per address.** A guessed password, a code
+sent, a registration — each is aimed at one account, and the limit is what
+stands between it and a brute force or a flooded inbox. Counted per IP,
+a school signing its pupils up together from behind one address locked
+itself out. So each endpoint's body is read through a dependency that
+names its account to the limiter (:func:`_counted_against`); the global
+per-IP floor still bounds one address spraying many accounts.
 """
 
 from fastapi import APIRouter, Depends, Request, status
@@ -18,7 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_identity_provider
 from app.auth import Principal, authenticate_for_sign_out
-from app.rate_limit import limiter
+from app.common.email import normalize_email
+from app.errors import EmailTakenError, InvalidCredentialsError
+from app.rate_limit import limiter, set_rate_limit_principal
 from app.schemas.auth import (
     AccessTokenResponse,
     LoggedInResponse,
@@ -32,6 +42,34 @@ from app.services.invite import check_redeemable
 from config import settings
 
 router = APIRouter()
+
+
+def _counted_against(request: Request, account: str) -> None:
+    """Have this request's limit count against ``account``. Normalized, so
+    writing the address differently is not a fresh allowance."""
+    set_rate_limit_principal(request, "account", normalize_email(account))
+
+
+def _sign_in_form(
+    request: Request, form: OAuth2PasswordRequestForm = Depends()
+) -> OAuth2PasswordRequestForm:
+    _counted_against(request, form.username)
+    return form
+
+
+def _code_request(request: Request, body: VerificationCodeRequest) -> VerificationCodeRequest:
+    _counted_against(request, body.email)
+    return body
+
+
+def _registration(request: Request, body: RegisterRequest) -> RegisterRequest:
+    _counted_against(request, body.email)
+    return body
+
+
+def _password_reset(request: Request, body: PasswordResetRequest) -> PasswordResetRequest:
+    _counted_against(request, body.email)
+    return body
 
 
 async def _check_invite(db: AsyncSession, code: str) -> None:
@@ -49,7 +87,7 @@ async def login_for_access_token(
     request: Request,
     db: AsyncSession = Depends(get_db),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
-    form_data: OAuth2PasswordRequestForm = Depends(),
+    form_data: OAuth2PasswordRequestForm = Depends(_sign_in_form),
 ):
     """Sign in with the account's identity-provider credentials.
 
@@ -80,7 +118,7 @@ async def logout(
 @limiter.limit(settings.rate_limit_verification_code)
 async def create_verification_code(
     request: Request,
-    body: VerificationCodeRequest,
+    body: VerificationCodeRequest = Depends(_code_request),
     db: AsyncSession = Depends(get_db),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
 ):
@@ -104,7 +142,7 @@ async def create_verification_code(
 @limiter.limit(settings.rate_limit_account_request)
 async def create_user(
     request: Request,
-    body: RegisterRequest,
+    body: RegisterRequest = Depends(_registration),
     db: AsyncSession = Depends(get_db),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
 ):
@@ -114,24 +152,39 @@ async def create_user(
     nothing else; the sign-in that follows is the *same* one every
     returning user goes through, and is what creates the local account —
     redeeming ``invite_code`` as it does. So there is one way an account
-    comes to exist here, not two that have to be kept equivalent — and if
-    the second step fails, the provider account still exists and signing
-    in normally completes the job (without the invite).
+    comes to exist here, not two that have to be kept equivalent.
+
+    If the second step fails, the provider account exists and the user
+    tries again: the provider then answers that the email is taken, and
+    the sign-in goes ahead regardless — the password proves the account is
+    theirs, as it would at the sign-in endpoint, and the invite is still
+    redeemed, since that happens only when the local account is created.
+    A password that does not open the account gets the registration's own
+    answer, ``email_taken``.
 
     The invite code is checked first, so a bad one never becomes an
     account at the provider.
     """
     await _check_invite(db, body.invite_code)
-    await provider.register(
-        email=body.email, password=body.password, code=body.code, name=body.name
-    )
-    signed_in = await sign_in(
-        db,
-        provider,
-        account=body.email,
-        password=body.password,
-        invite_code=body.invite_code,
-    )
+    taken: EmailTakenError | None = None
+    try:
+        await provider.register(
+            email=body.email, password=body.password, code=body.code, name=body.name
+        )
+    except EmailTakenError as refusal:
+        taken = refusal
+    try:
+        signed_in = await sign_in(
+            db,
+            provider,
+            account=body.email,
+            password=body.password,
+            invite_code=body.invite_code,
+        )
+    except InvalidCredentialsError:
+        if taken is None:
+            raise
+        raise taken from None
     return LoggedInResponse(
         access_token=signed_in.access_token,
         token_type="bearer",
@@ -143,7 +196,7 @@ async def create_user(
 @limiter.limit(settings.rate_limit_account_request)
 async def reset_password(
     request: Request,
-    body: PasswordResetRequest,
+    body: PasswordResetRequest = Depends(_password_reset),
     provider: MeetingIdentityProvider = Depends(get_identity_provider),
 ):
     """Set a new password at the provider, proven by a ``recover`` code.

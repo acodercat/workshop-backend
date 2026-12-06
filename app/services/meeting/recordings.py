@@ -37,6 +37,7 @@ from app.integrations.meeting.transport import (
     MeetingUnavailable,
 )
 from app.models.meeting_recording import (
+    ArchiveState,
     MeetingLiveSummary,
     MeetingRecording,
     MeetingRecordingLine,
@@ -344,11 +345,15 @@ async def retry(
     db: AsyncSession, user_id: int, recording_id: str, *, session_id: uuid.UUID
 ) -> None:
     """Queue a failed recording again, acting as the session that asks —
-    the one it had may be what failed."""
+    the one it had may be what failed.
+
+    A request to Meeting whose outcome was lost (``ArchiveState.REQUESTED``)
+    is forgotten here: the user asking again is their answer to it."""
     row = await owned(db, user_id, recording_id, for_update=True)
     if not _retryable(row):
         raise RecordingConflictError("This recording cannot be retried.")
     row.status = RecordingStatus.ARCHIVING
+    row.archive_state = ArchiveState.NOT_REQUESTED
     row.error = None
     row.lease_until = None
     row.lease_token = None

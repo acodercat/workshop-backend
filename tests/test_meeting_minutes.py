@@ -152,6 +152,24 @@ async def test_system_only_never_asks_meeting(monkeypatch) -> None:
     assert not meeting.asked
 
 
+async def test_a_translation_holds_no_database_connection_while_it_runs(monkeypatch) -> None:
+    db = AsyncMock()
+    _source(monkeypatch, MinutesSource.SYSTEM)
+
+    async def translating(*_: Any, **__: Any) -> str:
+        # The settings' read is over before the slow part starts.
+        db.rollback.assert_awaited_once()
+        return "translated"
+
+    monkeypatch.setattr(minutes, "complete", translating)
+    async with meeting_context_for(FakeMeeting()) as ctx:
+        text = await minutes.translate(
+            ctx, db, "m1", language="en", source_language="tc", content="會議"
+        )
+
+    assert text == "translated"
+
+
 async def test_minutes_already_stored_are_not_regenerated() -> None:
     async with meeting_context_for(FakeMeeting()) as ctx:
         events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="sc"))

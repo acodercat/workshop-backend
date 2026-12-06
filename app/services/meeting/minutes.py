@@ -280,6 +280,9 @@ async def translate(
     if source_language in ("tc", "sc") and language != "en" and has_han(content):
         return to_script(content, language)
     current = await settings.read(db)
+    # End the read: translating can take minutes, and must not hold a
+    # database connection while it does.
+    await db.rollback()
 
     async def by_meeting() -> str:
         return await ctx.meetings.translate_overview(

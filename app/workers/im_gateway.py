@@ -191,6 +191,14 @@ class _Gateway:
             except _LeaseLost:
                 logger.warning("im gateway: lease on account %s lost", account_id)
                 after = _After.RETRY
+            except RedisError as failure:
+                # Only taking the lease can raise it — the channel's run
+                # catches its own. Redis is down or slow: ask again,
+                # backing off as for a channel that is down.
+                logger.warning(
+                    "im gateway: lease on account %s not taken — %s", account_id, failure
+                )
+                after = _After.RETRY
             if after is _After.STOP:
                 return
             if after is _After.WAIT_SUPERSEDED:
@@ -363,7 +371,8 @@ class _LeaseLost(Exception):
 @contextlib.asynccontextmanager
 async def _lease(redis: aioredis.Redis, account_id: int) -> AsyncIterator[Lock]:
     """Hold the account for the block. Raises :class:`_LeaseHeld` at once
-    when another process has it. Keeping it is :func:`_keep_lease`'s job."""
+    when another process has it, and Redis's error when Redis cannot be
+    asked. Keeping it is :func:`_keep_lease`'s job."""
     lock = redis.lock(f"im:lease:{account_id}", timeout=_LEASE_SECONDS, blocking=False)
     if not await lock.acquire():
         raise _LeaseHeld

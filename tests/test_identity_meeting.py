@@ -44,6 +44,8 @@ _PUBLIC_PEM = (
 
 # A new password Meeting's rules accept: 8 bytes, every kind of character.
 _NEW_PASSWORD = "Pw1234!x"
+# Shorter than the transport's 5, so a call that falls back to it shows.
+_ACCOUNT_TIMEOUT = 2
 
 
 def _ok(data=None, *, passport: str | None = None) -> httpx.Response:
@@ -64,7 +66,7 @@ async def _provider(handler):
             http, app_id="2", cookie_name="passport", accept_language="zh-HK", timeout=5
         )
         yield MeetingIdentityProvider(
-            MeetingAccounts(transport, login_public_key=_PUBLIC_PEM),
+            MeetingAccounts(transport, login_public_key=_PUBLIC_PEM, timeout=_ACCOUNT_TIMEOUT),
             issuer=_ORIGIN,
             invitation_code=_INVITATION,
         )
@@ -355,3 +357,31 @@ async def test_a_recovery_code_carries_no_invitation() -> None:
         await provider.send_verification_code(email="a@example.com", purpose="recover")
 
     assert "invitation_code" not in bodies[0]
+
+
+async def test_account_calls_wait_their_own_timeout_not_a_meetings() -> None:
+    # A registration is three calls in a row with someone at the dialog;
+    # on the ordinary timeout they outlast the gateway's 60s.
+    reads: list[tuple[str, float]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reads.append((request.url.path, request.extensions["timeout"]["read"]))
+        if request.url.path == "/meeting/login":
+            return _ok(passport="p1")
+        if request.url.path == "/meeting/api/v1/get_user_info":
+            return _ok(_user("42"))
+        return _ok()
+
+    async with _provider(handler) as provider:
+        await provider.send_verification_code(email="a@example.com", purpose="register")
+        await provider.register(
+            email="a@example.com", password=_NEW_PASSWORD, code="123456", name="Alice"
+        )
+        grant = await provider.authenticate("a@example.com", _NEW_PASSWORD)
+        await provider.reset_password(email="a@example.com", password=_NEW_PASSWORD, code="1")
+        await provider.revoke(grant.credential)
+        # A re-confirmation runs inside someone else's request, on its own.
+        await provider.verify(grant.credential, timeout=1)
+
+    assert {seconds for _path, seconds in reads[:-1]} == {_ACCOUNT_TIMEOUT}
+    assert reads[-1] == ("/meeting/api/v1/get_user_info", 1)

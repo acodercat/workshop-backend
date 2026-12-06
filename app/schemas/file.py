@@ -7,22 +7,18 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.models.session_files import SessionFileOrigin
 from app.schemas.session import FileRef
-from config import settings
 
 
 class UploadUrlRequest(BaseModel):
     """Body for POST endpoints that mint presigned upload URLs."""
 
     filename: str = Field(..., description="Name of the file to upload")
-    # Per-file cap enforced here too (not just on ``MessageCreate``), so the
-    # mint path can't accept an oversized — or bogus, quota-tripping —
-    # declared size. ``ge=0`` keeps empty files valid.
-    size_bytes: int = Field(
-        ...,
-        ge=0,
-        le=settings.max_file_bytes,
-        description="Declared file size in bytes",
-    )
+    # No upper bound here: the per-file cap is the upload policy's, checked
+    # where the URL is minted (``file_storage.generate_upload_url``), which
+    # answers ``file_too_large`` with both sizes for the client to say how
+    # far over — a bound here would turn that into a bare validation error.
+    # ``ge=0`` keeps empty files valid.
+    size_bytes: int = Field(..., ge=0, description="Declared file size in bytes")
 
 
 class SessionFileRef(BaseModel):

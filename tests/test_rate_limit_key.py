@@ -3,14 +3,19 @@
 Two layers:
 
 - :func:`_rate_limit_key` — the public key. Authenticated requests key on
-  their principal (``user:{id}``, ``staff:{id}``) and so are NAT-immune;
-  anonymous ones fall back to ``ip:{addr}``.
+  their principal (``user:{id}``, ``staff:{id}``), sign-in and account
+  requests on the account they name (``account:{email}``), and so are
+  NAT-immune; other anonymous ones fall back to ``ip:{addr}``.
 - :func:`_client_ip` — the IP fallback. Its ``X-Forwarded-For`` handling
   is security-relevant: trusting XFF when not behind a proxy lets a client
   spoof the key, so the default must be the socket peer.
 """
 
+from fastapi.security import OAuth2PasswordRequestForm
+
 from app import rate_limit
+from app.api.public import auth as public_auth
+from app.schemas.auth import PasswordResetRequest, RegisterRequest, VerificationCodeRequest
 
 
 class _FakeClient:
@@ -65,6 +70,39 @@ def test_the_principal_is_namespaced_exactly_once() -> None:
     rate_limit.set_rate_limit_principal(req, "staff", 7)
 
     assert rate_limit._rate_limit_key(req).count(":") == 1
+
+
+def test_sign_in_attempts_count_against_the_account_not_the_address() -> None:
+    # A school signing its pupils in from behind one address must not
+    # share one bucket; one account's guesses still share theirs, however
+    # the address is written.
+    first, second, again = (_FakeRequest("10.0.0.1") for _ in range(3))
+
+    public_auth._sign_in_form(first, OAuth2PasswordRequestForm(username="a@x.com", password="p"))
+    public_auth._sign_in_form(second, OAuth2PasswordRequestForm(username="b@x.com", password="p"))
+    public_auth._sign_in_form(again, OAuth2PasswordRequestForm(username=" A@X.com", password="p"))
+
+    keys = [rate_limit._rate_limit_key(request) for request in (first, second, again)]
+    assert keys == ["account:a@x.com", "account:b@x.com", "account:a@x.com"]
+
+
+def test_account_requests_count_against_the_email_they_name() -> None:
+    requests = [_FakeRequest("10.0.0.1") for _ in range(3)]
+
+    public_auth._code_request(
+        requests[0], VerificationCodeRequest(email="a@x.com", purpose="recover")
+    )
+    public_auth._registration(
+        requests[1],
+        RegisterRequest(
+            email="a@x.com", password="Pw1!pw1!", code="123456", name="A", invite_code="C"
+        ),
+    )
+    public_auth._password_reset(
+        requests[2], PasswordResetRequest(email="a@x.com", password="Pw1!pw1!", code="123456")
+    )
+
+    assert {rate_limit._rate_limit_key(request) for request in requests} == {"account:a@x.com"}
 
 
 def test_keys_on_ip_when_anonymous(monkeypatch) -> None:

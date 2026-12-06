@@ -11,9 +11,9 @@ still in flight — and synthesises the terminal when the DB is already
 terminal, without false-closing a legitimately slow but still-RUNNING turn.
 
 What it synthesises has to end the turn the way a reload would show it:
-the frontend reads ``stop_reason`` to tell cancelled from completed and
-takes ``agent.error`` as failure, so a bare ``agent.stopped`` for every
-terminal showed cancelled and failed turns as completed.
+the frontend reads the ``status`` on ``agent.stopped`` — the one event that
+ends a turn — so a bare ``agent.stopped`` for every terminal showed cancelled
+and failed turns as completed.
 
 asyncio_mode = "auto" (see pyproject.toml), so no ``@pytest.mark.asyncio``.
 """
@@ -68,9 +68,9 @@ async def test_idle_stream_with_terminal_db_synthesizes_stopped(monkeypatch):
 
     Simulates the swallowed-XADD / crash-after-commit case: replay is
     empty, every follow read is idle, and the DB reports terminal. The
-    generator must emit one synthetic ``agent.stopped`` (empty content,
-    matching ``emit_terminal_done`` / recovery-cron shape) and return,
-    rather than blocking forever."""
+    generator must emit one synthetic ``agent.stopped`` (empty content and
+    the row's status, matching the worker's own synthesised stop) and
+    return, rather than blocking forever."""
     redis = AsyncMock()
     redis.xrange = AsyncMock(return_value=[])  # no replay history
     monkeypatch.setattr(streaming, "read_stream", AsyncMock(return_value=[]))  # idle block
@@ -86,7 +86,7 @@ async def test_idle_stream_with_terminal_db_synthesizes_stopped(monkeypatch):
     # and it's the synthesized empty-content one.
     assert len(events) < 20
     assert events[-1]["event"] == EventType.AGENT_STOPPED.value
-    assert json.loads(events[-1]["data"]) == {"content": ""}
+    assert json.loads(events[-1]["data"]) == {"content": "", "status": "COMPLETE"}
     assert len(_terminals(events)) == 1
 
 
@@ -128,9 +128,9 @@ async def test_connect_does_not_answer_from_the_db_before_following(monkeypatch)
 
 
 async def test_synthetic_terminal_for_a_cancelled_row_says_so(monkeypatch):
-    """A ``CANCELLED`` row is closed with ``stop_reason="cancelled"`` — the
-    field the frontend reads to mark the turn cancelled. Without it the
-    live view said "completed" and the next reload said "cancelled"."""
+    """A ``CANCELLED`` row is closed with ``status="CANCELLED"`` — what the
+    frontend reads to mark the turn cancelled. Without it the live view said
+    "completed" and the next reload said "cancelled"."""
     redis = AsyncMock()
     redis.xrange = AsyncMock(return_value=[])
     monkeypatch.setattr(streaming, "read_stream", AsyncMock(return_value=[]))
@@ -142,18 +142,15 @@ async def test_synthetic_terminal_for_a_cancelled_row_says_so(monkeypatch):
 
     events = await _collect(streaming.stream_events(redis, "sess-1"))
 
-    assert json.loads(events[-1]["data"]) == {"content": "", "stop_reason": "cancelled"}
+    assert json.loads(events[-1]["data"]) == {"content": "", "status": "CANCELLED"}
     assert all(event["event"] != EventType.AGENT_ERROR.value for event in events)
 
 
-async def test_synthetic_terminal_for_a_failed_row_is_the_error_alone(monkeypatch):
-    """A ``FAILED`` row closes on ``agent.error`` and nothing after it.
-
-    The client treats that event as terminal. A trailing ``agent.stopped``
-    would leave this generator in the same write, so the browser dispatches
-    it after the close — and it carries no failure marker, so it would put
-    the session back to ``COMPLETE``: precisely the live-versus-reload split
-    this shape exists to prevent."""
+async def test_synthetic_terminal_for_a_failed_row_is_the_card_then_the_stop(monkeypatch):
+    """A ``FAILED`` row shows the generic error card, then ends on
+    ``agent.stopped`` with ``status="FAILED"`` — the card ends nothing, so
+    without the stop the turn would stay open and with a bare one it would
+    read as completed."""
     redis = AsyncMock()
     redis.xrange = AsyncMock(return_value=[])
     monkeypatch.setattr(streaming, "read_stream", AsyncMock(return_value=[]))
@@ -165,16 +162,15 @@ async def test_synthetic_terminal_for_a_failed_row_is_the_error_alone(monkeypatc
 
     events = await _collect(streaming.stream_events(redis, "sess-1"))
 
-    assert (events[-1]["event"], json.loads(events[-1]["data"])) == (
-        EventType.AGENT_ERROR.value,
-        {"content": "agent_unavailable"},
-    )
-    assert _terminals(events) == []  # no stop to overwrite the failure
+    assert [(event["event"], json.loads(event["data"])) for event in events[-2:]] == [
+        (EventType.AGENT_ERROR.value, {"content": "agent_unavailable"}),
+        (EventType.AGENT_STOPPED.value, {"content": "", "status": "FAILED"}),
+    ]
 
 
-async def test_synthetic_terminal_for_a_deleted_row_is_bare(monkeypatch):
+async def test_a_deleted_row_ends_the_stream_without_a_terminal(monkeypatch):
     """The row is gone (session deleted mid-stream): there is no status to
-    echo, so the close is the bare terminal — never a fabricated reason."""
+    end the turn with, so none is made up — the stream just ends."""
     redis = AsyncMock()
     redis.xrange = AsyncMock(return_value=[])
     monkeypatch.setattr(streaming, "read_stream", AsyncMock(return_value=[]))
@@ -186,7 +182,7 @@ async def test_synthetic_terminal_for_a_deleted_row_is_bare(monkeypatch):
 
     events = await _collect(streaming.stream_events(redis, "sess-1"))
 
-    assert json.loads(events[-1]["data"]) == {"content": ""}
+    assert all(event["event"] != EventType.AGENT_STOPPED.value for event in events)
 
 
 async def test_idle_stream_still_running_does_not_false_close(monkeypatch):
@@ -352,8 +348,13 @@ async def test_replay_drops_stale_turn_entries(monkeypatch):
     terminals = [event for event in events if event["event"] == EventType.AGENT_STOPPED.value]
     assert len(terminals) == 1  # stale terminal didn't close us
     assert json.loads(terminals[0]["data"])["content"] == "done"
-    # The routing stamp is stripped from every forwarded payload.
-    assert all("turn_id" not in json.loads(event["data"]) for event in events if event.get("data"))
+    # The routing stamp is stripped from every forwarded payload; only the
+    # handshake names the connection's turn.
+    forwarded = [event for event in events if event["event"] != EventType.SESSION_READY.value]
+    assert all(
+        "turn_id" not in json.loads(event["data"]) for event in forwarded if event.get("data")
+    )
+    assert json.loads(events[0]["data"])["turn_id"] == "20"
 
 
 async def test_replay_terminal_returns_before_paging_on(monkeypatch):

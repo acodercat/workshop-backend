@@ -17,7 +17,13 @@ from pydantic import ValidationError
 
 from app.api.dependencies import get_db, get_identity_provider
 from app.api.public import auth as public_auth
-from app.errors import InvalidInviteCodeError, InviteExhaustedError, InviteExpiredError
+from app.errors import (
+    EmailTakenError,
+    InvalidCredentialsError,
+    InvalidInviteCodeError,
+    InviteExhaustedError,
+    InviteExpiredError,
+)
 from app.exception_handlers import install_error_handlers
 from app.integrations.meeting.transport import MeetingSession
 from app.models.invite_code import InviteCode
@@ -258,6 +264,22 @@ _REGISTRATION = {
 }
 
 
+def _signed_in() -> SimpleNamespace:
+    return SimpleNamespace(
+        access_token="t",
+        user=SimpleNamespace(
+            id=7,
+            username="axon_7",
+            name="A",
+            email="a@example.com",
+            avatar_revision=0,
+            last_login_at=None,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        ),
+    )
+
+
 def test_a_bad_invite_never_becomes_an_account_at_the_provider(monkeypatch, registration) -> None:
     monkeypatch.setattr(
         registration.module,
@@ -290,21 +312,7 @@ def test_a_bad_invite_sends_no_registration_email(monkeypatch, registration) -> 
 
 def test_a_registration_hands_its_invite_to_the_sign_in(monkeypatch, registration) -> None:
     monkeypatch.setattr(registration.module, "check_redeemable", AsyncMock())
-    sign_in = AsyncMock(
-        return_value=SimpleNamespace(
-            access_token="t",
-            user=SimpleNamespace(
-                id=7,
-                username="axon_7",
-                name="A",
-                email="a@example.com",
-                avatar_revision=0,
-                last_login_at=None,
-                created_at=datetime.now(UTC),
-                updated_at=datetime.now(UTC),
-            ),
-        )
-    )
+    sign_in = AsyncMock(return_value=_signed_in())
     monkeypatch.setattr(registration.module, "sign_in", sign_in)
 
     response = registration.client.post("/users", json=_REGISTRATION)
@@ -313,6 +321,37 @@ def test_a_registration_hands_its_invite_to_the_sign_in(monkeypatch, registratio
     # The app's code is redeemed here, never shown to the provider.
     assert "invite_code" not in registration.provider.register.await_args.kwargs
     assert sign_in.await_args.kwargs["invite_code"] == "ABCD2345"
+
+
+def test_a_registration_retried_after_its_sign_in_failed_still_redeems_the_invite(
+    monkeypatch, registration
+) -> None:
+    # The first attempt made the account at the provider and failed after;
+    # the provider now says the email is taken. The password opens the
+    # account, so the sign-in that creates the local account — and redeems
+    # the code — goes ahead.
+    monkeypatch.setattr(registration.module, "check_redeemable", AsyncMock())
+    registration.provider.register.side_effect = EmailTakenError("taken")
+    sign_in = AsyncMock(return_value=_signed_in())
+    monkeypatch.setattr(registration.module, "sign_in", sign_in)
+
+    response = registration.client.post("/users", json=_REGISTRATION)
+
+    assert response.status_code == 201
+    assert sign_in.await_args.kwargs["invite_code"] == "ABCD2345"
+
+
+def test_a_taken_email_the_password_does_not_open_stays_taken(monkeypatch, registration) -> None:
+    monkeypatch.setattr(registration.module, "check_redeemable", AsyncMock())
+    registration.provider.register.side_effect = EmailTakenError("taken")
+    monkeypatch.setattr(
+        registration.module, "sign_in", AsyncMock(side_effect=InvalidCredentialsError("no"))
+    )
+
+    response = registration.client.post("/users", json=_REGISTRATION)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["type"] == "email_taken"
 
 
 def _opened_session() -> SimpleNamespace:

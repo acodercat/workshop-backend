@@ -62,6 +62,7 @@ PORT=8015 bash scripts/deploy.sh status
 - `PORT` / `WORKERS` 必须带上，脚本的默认值是 8005 / 6，那是另一个部署的端口。
 - 迁移若已由本地新代码跑过，`alembic upgrade head` 什么都不做。
 - 配置项改名时，先检查服务器的 `.env` 有没有覆盖旧名字，有的话一起改。只看键名：`grep -oE '^[a-z_]+=' .env`。
+- **部署「一轮只由 `agent.stopped` 结束」那一版时**：`agent.stopped` 带上 `status`（`COMPLETE` / `FAILED` / `CANCELLED`），`agent.error` 只是一张错误卡片，失败的一轮是卡片之后再来一个 `status=FAILED` 的结束。依次换 worker、后端、前端，前端最后、紧跟在后：新前端要求 `agent.stopped` 带 `status`，旧 worker 与旧后端发的不带；旧前端照旧在 `agent.error` 处收尾，与新的 worker、后端并存无妨。
 
 验证：
 
@@ -80,9 +81,10 @@ git fetch
 git checkout office          # 前端只认 office 分支，别的分支都不再维护
 git pull --ff-only
 npm ci                       # package-lock.json 变了才需要；npm ci 会顺带跑 postinstall
-npm run build
-PORT=3315 ./serve.sh restart
+PORT=3315 ./serve.sh deploy  # 构建到 .next-staging，再停、换、启
 ```
+
+- 不要在服务运行时 `npm run build`：它原地重写 `.next`，正在服务的页面会报错。`deploy` 构建失败时旧服务原样不动；换上之后有问题，`PORT=3315 ./serve.sh rollback` 回到上一个构建（再跑一次撤销）。
 
 - `.env.production` 里有 `BACKEND_API_URL=http://localhost:8015`。Next.js 只在启动时读 env，改了 env 就要 restart。
 - `PORT=3315` 必须带上。`serve.sh` 默认是 3301，那是 axon-frontend 的端口。
@@ -236,6 +238,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **`Can't locate revision '<id>'`**：库比代码新，说明这份代码落后了，部署新代码即可。不要去改 `alembic_version` 表。
 - **接口 401**：没登录或会话失效，正常。**503 `identity_provider_unavailable`**：Meeting 连不上，不是登出。
 - **流式输出卡住**：先查 nginx 那两个 SSE location 的 `proxy_buffering off`。
+- **定时任务不触发、排队消息不发、IM 不回、会议录音一直「归档中」**：先看后台进程还在不在（`PORT=8015 bash scripts/deploy.sh background status`）。没有任何守护进程会把它拉起来，挂了就 `PORT=8015 bash scripts/deploy.sh background start`，再看 `logs/background.log` 末尾是什么把它带走的。
 - **WhatsApp 扫码时一直转圈或提示平台连不上**：先看桥是否在跑（`docker ps | grep whatsapp-bridge`），再按「部署 WhatsApp 桥 → 验证」逐条试。桥的日志：在 `deploy/whatsapp-bridge` 里 `docker compose logs --tail 100`。
 - **WhatsApp 扫了码但提示二维码过期**：可能是这个账号被 WhatsApp 要求通行密钥，这种账号目前连不了。
 - **WhatsApp 连上了，给自己发消息没反应**：看 `logs/background.log` 里有没有 `im gateway: account <id> channel down`；没有的话，是消息没被认成用户自己的对话，规则在 `app/integrations/im/whatsapp/events.py`。

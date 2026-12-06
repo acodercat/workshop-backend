@@ -13,6 +13,7 @@ Runs in the background process (:mod:`app.workers.run`). Each pass:
 
 A recording's local audio is dropped as soon as it is settled for good:
 archived (Meeting has it) or failed with a final error (nobody ever will).
+Not knowing whether Meeting has it is not final: the audio stays.
 
 Archiving one recording:
 
@@ -28,6 +29,8 @@ answer is lost, Meeting may or may not have filed the meeting. The intent
 is committed first (``ArchiveState.REQUESTED``), conditioned on the claim,
 so a recording found in that state was interrupted at the worst moment and
 fails as ``meeting_archive_unknown`` instead of possibly filing a duplicate.
+It keeps its audio and waits for the user, who can see whether Meeting has
+the meeting, to retry or dismiss it.
 """
 
 import asyncio
@@ -316,7 +319,7 @@ async def _settle(claim: _Claim, outcome: _Archived | RecordingError) -> None:
     A failure after Meeting was asked to file the meeting (``REQUESTED`` is
     still standing) is recorded as ``meeting_archive_unknown`` whatever
     caused it: Meeting may have filed it, so trying again could file it
-    twice.
+    twice — the user decides.
 
     A recording settled for good — archived, or failed with a final error —
     has its live windows and its ``media_key`` dropped in the same

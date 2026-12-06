@@ -23,8 +23,10 @@ next message. A turn still running in the session it leaves finishes there
 and is not sent to the chat.
 
 **Never wedging the feed.** A message the inbox fails on for a reason of
-its own — not a refusal — is tried a few times and then dropped with a log
-line, so one bad message cannot stop the account's later ones.
+its own — not a refusal — is tried a few times and then given up on, so one
+bad message cannot stop the account's later ones. The feed has moved past
+it, so the chat is asked to send it again rather than left waiting for an
+answer that will not come.
 """
 
 import asyncio
@@ -115,18 +117,22 @@ class Inbox:
 
     async def _take(self, message: InboundMessage) -> Notice | None:
         """``take_message``, tried again on a failure of the inbox's own and
-        given up on after the last attempt."""
+        given up on after the last attempt with :attr:`Notice.REFUSED` — to a
+        direct chat only, a group being dropped without a word whatever
+        happens. Who sent it is not known by then (the owner is read from the
+        database that failed), so a stranger may hear it too; it says nothing
+        about the account."""
         for attempt in range(1, _ATTEMPTS + 1):
             try:
                 return await take_message(self._redis, self._account_id, message)
             except Exception:
                 if attempt == _ATTEMPTS:
                     logger.exception(
-                        "im inbox: account %s — message %s dropped",
+                        "im inbox: account %s — message %s given up on",
                         self._account_id,
                         message.message_id,
                     )
-                    return None
+                    return Notice.REFUSED if message.direct else None
                 await asyncio.sleep(_RETRY_SECONDS * attempt)
         return None
 

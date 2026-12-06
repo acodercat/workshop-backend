@@ -269,16 +269,30 @@ class TestInbox:
         assert take.await_count == 2
         say.assert_awaited_once()
 
-    async def test_a_message_that_keeps_failing_is_dropped_not_raised(self, monkeypatch) -> None:
+    async def test_a_message_that_keeps_failing_is_given_up_on_not_raised(
+        self, monkeypatch
+    ) -> None:
         # Raising would end the channel, and a polled feed would hand the
         # same message back for ever: the account's later messages wedged.
+        # The feed moves past it, so the chat is asked to send it again.
         take = AsyncMock(side_effect=RuntimeError("bad message"))
         monkeypatch.setattr(inbox, "take_message", take)
         monkeypatch.setattr(inbox.asyncio, "sleep", AsyncMock())
+        say = AsyncMock()
 
-        await inbox.Inbox(5, "sealed", FakeRedis(), AsyncMock()).receive(_message())
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message())
 
         assert take.await_count == inbox._ATTEMPTS
+        say.assert_awaited_once_with(Recipient("chat-1", "ctx-1"), Notice.REFUSED.value)
+
+    async def test_a_group_message_given_up_on_is_not_answered(self, monkeypatch) -> None:
+        monkeypatch.setattr(inbox, "take_message", AsyncMock(side_effect=RuntimeError("down")))
+        monkeypatch.setattr(inbox.asyncio, "sleep", AsyncMock())
+        say = AsyncMock()
+
+        await inbox.Inbox(5, "sealed", FakeRedis(), say).receive(_message(direct=False))
+
+        say.assert_not_awaited()
 
     async def test_the_cursor_is_kept_only_under_the_channels_credential(self, monkeypatch) -> None:
         # A channel whose credential was replaced must not write over the

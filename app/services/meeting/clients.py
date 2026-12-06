@@ -40,7 +40,9 @@ async def open_meeting_clients(
         )
         yield MeetingClients(
             accounts=MeetingAccounts(
-                meeting_transport, login_public_key=settings.meeting_login_public_key
+                meeting_transport,
+                login_public_key=settings.meeting_login_public_key,
+                timeout=settings.meeting_account_timeout_seconds,
             ),
             meetings=MeetingMeetings(
                 meeting_transport,
