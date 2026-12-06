@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import (
     CategoryNotFoundError,
     ConnectorCatalogAppRefusedError,
+    ConnectorCatalogAppTakenError,
     ConnectorCatalogCredentialError,
     ConnectorCatalogEntryNotFoundError,
     ConnectorCatalogSourceFixedError,
@@ -354,7 +355,7 @@ async def assert_toolkit_offerable(db: AsyncSession, toolkit: str) -> None:
     if await db.scalar(
         select(MCPServerCatalogEntry.id).where(MCPServerCatalogEntry.composio_toolkit == toolkit)
     ):
-        raise ConnectorCatalogUrlTakenError(f"The catalog already offers the app {toolkit!r}.")
+        raise ConnectorCatalogAppTakenError(f"The catalog already offers the app {toolkit!r}.")
 
 
 async def _assert_category_exists(db: AsyncSession, category_id: int | None) -> None:

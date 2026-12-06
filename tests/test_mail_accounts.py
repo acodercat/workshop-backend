@@ -43,6 +43,7 @@ def composio(monkeypatch) -> FakeAccounts:
     monkeypatch.setattr(composio_grants, "composio_accounts", lambda: fake)
     monkeypatch.setattr(accounts, "auth_config_id", lambda provider: f"ac_{provider.value.lower()}")
     monkeypatch.setattr(accounts.settings, "mail_authorization_return_url", "https://app/cb")
+    monkeypatch.setattr(accounts, "release_connection", AsyncMock())
     return fake
 
 
@@ -95,7 +96,7 @@ def _deleting(row: tuple[MailProvider, str] | None) -> MagicMock:
 
 
 async def _begun(redis: FakeRedis) -> None:
-    await accounts.begin_connection(redis, USER_ID, MailProvider.GMAIL)
+    await accounts.begin_connection(MagicMock(), redis, USER_ID, MailProvider.GMAIL)
 
 
 def _existing(account_id: str = "ca_old") -> MailAccount:
@@ -111,7 +112,9 @@ def _existing(account_id: str = "ca_old") -> MailAccount:
 
 class TestBeginning:
     async def test_starts_a_grant_on_the_providers_config_and_return_page(self, composio):
-        url = await accounts.begin_connection(FakeRedis(), USER_ID, MailProvider.OUTLOOK)
+        url = await accounts.begin_connection(
+            MagicMock(), FakeRedis(), USER_ID, MailProvider.OUTLOOK
+        )
 
         assert url == "https://consent"
         assert composio.linked == [(OWNER, "ac_outlook", "https://app/cb?provider=OUTLOOK")]
@@ -120,7 +123,7 @@ class TestBeginning:
         monkeypatch.setattr(accounts, "auth_config_id", lambda provider: None)
 
         with pytest.raises(MailProviderUnavailableError):
-            await accounts.begin_connection(FakeRedis(), USER_ID, MailProvider.GMAIL)
+            await accounts.begin_connection(MagicMock(), FakeRedis(), USER_ID, MailProvider.GMAIL)
 
         assert composio.linked == []
 

@@ -193,7 +193,8 @@ class TestAMailbox:
         redis = FakeRedis()
         monkeypatch.setattr(mail_accounts, "auth_config_id", lambda provider: "ac")
         monkeypatch.setattr(mail_accounts.settings, "mail_authorization_return_url", "https://cb")
-        await mail_accounts.begin_connection(redis, user.id, MailProvider.GMAIL)
+        async with AsyncSessionLocal() as db:
+            await mail_accounts.begin_connection(db, redis, user.id, MailProvider.GMAIL)
         accounts.accounts["ca_1"] = connected_account(owner, data={"scope": MAIL_SCOPE})
         tasks = BackgroundTasks()
 

@@ -18,6 +18,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import release_connection
 from app.errors import (
     MailAccountNotFoundError,
     MailAuthorizationExpiredError,
@@ -64,17 +65,17 @@ async def list_accounts(db: AsyncSession, user_id: int) -> list[MailAccount]:
     return list(rows.scalars())
 
 
-async def get_account(db: AsyncSession, user_id: int, account_id: int) -> MailAccount:
-    """The user's mailbox ``account_id``.
+async def get_account(db: AsyncSession, user_id: int, mailbox_id: int) -> MailAccount:
+    """The user's mailbox ``mailbox_id``.
 
     Raises:
         MailAccountNotFoundError: no such mailbox of theirs.
     """
     account = await db.scalar(
-        select(MailAccount).where(MailAccount.id == account_id, MailAccount.user_id == user_id)
+        select(MailAccount).where(MailAccount.id == mailbox_id, MailAccount.user_id == user_id)
     )
     if account is None:
-        raise MailAccountNotFoundError(f"Mailbox {account_id} not found")
+        raise MailAccountNotFoundError(f"Mailbox {mailbox_id} not found")
     return account
 
 
@@ -101,9 +102,11 @@ async def require_owned(db: AsyncSession, user_id: int, ids: list[int]) -> list[
     return wanted
 
 
-async def begin_connection(redis: aioredis.Redis, user_id: int, provider: MailProvider) -> str:
+async def begin_connection(
+    db: AsyncSession, redis: aioredis.Redis, user_id: int, provider: MailProvider
+) -> str:
     """Start connecting a mailbox; returns the consent page to send the
-    user to.
+    user to. Releases the connection.
 
     Raises:
         MailProviderUnavailableError: the provider is not offered, or
@@ -113,6 +116,9 @@ async def begin_connection(redis: aioredis.Redis, user_id: int, provider: MailPr
     if config_id is None:
         raise MailProviderUnavailableError(f"Mailbox provider {provider} is not offered here")
     return_url = f"{settings.mail_authorization_return_url}?provider={provider.value}"
+    # The request's connection is held since authentication; Composio
+    # answers next, for as long as it takes.
+    await release_connection(db)
     return await composio_grants.begin(
         redis, _slot(user_id, provider), auth_config_id=config_id, return_url=return_url
     )
@@ -140,6 +146,9 @@ async def finish_connection(
             answered for someone else.
     """
     slot = _slot(user_id, provider)
+    # Composio answers next, for as long as it takes; the row is read under
+    # a lock after that.
+    await release_connection(db)
     async with composio_grants.finishing(redis, slot) as grant:
         if not can_read_mail(provider, grant.account):
             raise MailScopeMissingError("The grant does not cover the mailbox")

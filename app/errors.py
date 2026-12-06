@@ -1217,14 +1217,22 @@ class ConnectorCatalogCredentialError(AppError):
 
 
 class ConnectorCatalogUrlTakenError(AppError):
-    """The catalog already offers this URL, or this Composio app. Two
-    entries pointing at one server are the same Connector offered twice,
-    whatever they are named, so ``url`` carries the table's unique
-    constraint, and ``composio_toolkit`` the same — this is a conflict with
+    """The catalog already offers this URL. Two entries pointing at one
+    server are the same Connector offered twice, whatever they are named, so
+    ``url`` carries the table's unique constraint — this is a conflict with
     an existing row, not a malformed request."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "connector_catalog_url_taken"
+
+
+class ConnectorCatalogAppTakenError(AppError):
+    """The catalog already offers this Composio app — the same conflict as
+    :class:`ConnectorCatalogUrlTakenError`, for an entry whose source is an
+    app rather than a URL (``uq_mcp_server_catalog_composio_toolkit``)."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "connector_catalog_app_taken"
 
 
 class ConnectorCatalogAppRefusedError(AppError):

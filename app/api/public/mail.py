@@ -52,11 +52,12 @@ async def list_mail_accounts(
 async def begin_mail_authorization(
     request: Request,
     body: MailAuthorizationCreate,
+    db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> MailAuthorizationResponse:
     """Start connecting a mailbox: the page the user grants access on."""
-    url = await accounts.begin_connection(redis, current_user.id, body.provider)
+    url = await accounts.begin_connection(db, redis, current_user.id, body.provider)
     return MailAuthorizationResponse(authorization_url=url)
 
 

@@ -30,9 +30,9 @@ from app.errors import (
     ConnectorAppUnavailableError,
     ConnectorAuthorizationExpiredError,
     ConnectorCatalogAppRefusedError,
+    ConnectorCatalogAppTakenError,
     ConnectorCatalogEntryNotFoundError,
     ConnectorCatalogSourceFixedError,
-    ConnectorCatalogUrlTakenError,
     ConnectorNotAuthorizedError,
     ConnectorNotComposioError,
     ConnectorNotFoundError,
@@ -693,7 +693,7 @@ class TestTheCatalog:
     async def test_an_app_is_offered_once(self):
         db = MagicMock(scalar=AsyncMock(return_value=1))
 
-        with pytest.raises(ConnectorCatalogUrlTakenError):
+        with pytest.raises(ConnectorCatalogAppTakenError):
             await catalog.create_composio_entry(
                 db, name="Slack", toolkit="slack", auth_config_id="ac_slack"
             )
