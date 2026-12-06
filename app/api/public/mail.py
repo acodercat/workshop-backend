@@ -1,4 +1,5 @@
-"""The caller's mailboxes: connecting the ones their agent may read.
+"""The caller's mailboxes: connecting the ones their agent may read, and
+what became of the emails it drafted from them.
 
 Connecting is two requests around the provider's consent page:
 ``POST /mail-accounts/authorizations`` returns the page to send
@@ -11,21 +12,23 @@ grant.
 """
 
 import redis.asyncio as aioredis
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_redis
 from app.auth import authenticate_and_get_user
 from app.models.user import User
 from app.rate_limit import limiter
+from app.schemas.collection_response import PaginatedResponse, PaginationMeta
 from app.schemas.mail import (
+    EmailDraftOutcomeSummary,
     MailAccountCreate,
     MailAccountResponse,
     MailAuthorizationCreate,
     MailAuthorizationResponse,
     MailProviderResponse,
 )
-from app.services.mail import accounts
+from app.services.mail import accounts, email_drafts
 from app.services.mail.deployment import offered_providers
 
 router = APIRouter(tags=["mail"])
@@ -94,3 +97,20 @@ async def disconnect_mail_account(
         db, redis, current_user.id, mailbox_id, defer=background_tasks.add_task
     )
     await db.commit()
+
+
+@router.get("/email-draft-outcomes")
+async def list_email_draft_outcomes(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> PaginatedResponse[EmailDraftOutcomeSummary]:
+    """The emails the caller's agent drafted and they acted on — sent,
+    saved, or clicked without hearing back — across their sessions, newest
+    first."""
+    rows, total = await email_drafts.list_user_outcomes(db, current_user.id, page, page_size)
+    return PaginatedResponse(
+        items=[EmailDraftOutcomeSummary.of(outcome, title) for outcome, title in rows],
+        meta=PaginationMeta(total=total, page_size=page_size, page=page),
+    )

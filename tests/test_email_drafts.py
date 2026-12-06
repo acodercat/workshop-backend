@@ -433,6 +433,28 @@ class TestActing:
 
         assert db.claim == "released"
 
+    async def test_a_lost_grant_marks_the_mailbox_in_the_release(self, outbox, monkeypatch):
+        marked = AsyncMock()
+        monkeypatch.setattr(email_drafts.accounts, "mark_access_lost", marked)
+        outbox.failure = MailAccessLost("revoked")
+        db = _db()
+
+        with pytest.raises(MailAccessLostError):
+            await _act(db)
+
+        marked.assert_awaited_once_with(db, "ca_1")
+        assert db.claim == "released"
+
+    async def test_an_unavailable_provider_marks_nothing(self, outbox, monkeypatch):
+        marked = AsyncMock()
+        monkeypatch.setattr(email_drafts.accounts, "mark_access_lost", marked)
+        outbox.failure = MailOutboxUnavailable("down")
+
+        with pytest.raises(MailProviderUnavailableError):
+            await _act(_db())
+
+        marked.assert_not_awaited()
+
     async def test_a_send_that_may_be_out_keeps_its_claim(self, outbox):
         outbox.failure = MailSendUnconfirmed("timed out")
         db = _db()
@@ -507,6 +529,50 @@ def _report_db(rows: list[EmailDraftOutcome]) -> MagicMock:
         return SimpleNamespace(scalars=lambda: waiting)
 
     return MagicMock(execute=AsyncMock(side_effect=execute))
+
+
+class TestListing:
+    @staticmethod
+    def _db(rows: list[tuple[EmailDraftOutcome, str | None]], total: int) -> MagicMock:
+        return MagicMock(
+            scalar=AsyncMock(return_value=total),
+            execute=AsyncMock(return_value=MagicMock(tuples=lambda: rows)),
+        )
+
+    async def test_lists_the_users_own_newest_first_a_page_at_a_time(self):
+        db = self._db([(_outcome(), "Lunch plans")], total=21)
+
+        rows, total = await email_drafts.list_user_outcomes(db, USER_ID, page=2, page_size=20)
+
+        assert (rows[0][1], total) == ("Lunch plans", 21)
+        page = compiled_sql(db.execute.await_args.args[0])
+        counted = compiled_sql(db.scalar.await_args.args[0])
+        for sql in (page, counted):
+            assert f"session.user_id = {USER_ID}" in sql
+            # A deleted session's drafts are gone with it.
+            assert "session.deleted_at IS NULL" in sql
+        assert "ORDER BY email_draft_outcome.created_at DESC, email_draft_outcome.id DESC" in page
+        assert "LIMIT 20 OFFSET 20" in page
+
+    async def test_the_endpoint_lists_them_without_their_bodies(self, monkeypatch):
+        from app.api.public import mail as endpoint
+
+        outcome = _outcome(attachments=[REPORT["file_key"], CHART["file_key"]])
+        monkeypatch.setattr(
+            endpoint.email_drafts,
+            "list_user_outcomes",
+            AsyncMock(return_value=([(outcome, "Lunch plans")], 1)),
+        )
+
+        response = await endpoint.list_email_draft_outcomes(
+            page=1, page_size=20, db=MagicMock(), current_user=SimpleNamespace(id=USER_ID)
+        )
+
+        (item,) = response.items
+        assert (item.session_id, item.session_title) == (SESSION_ID, "Lunch plans")
+        assert item.attachment_count == 2
+        assert "body" not in item.model_dump()
+        assert response.meta.total == 1
 
 
 class TestTellingTheAgent:

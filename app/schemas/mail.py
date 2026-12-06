@@ -5,6 +5,7 @@ No response carries the authorizer's ids for the grant or its owner — the
 page has no use for them.
 """
 
+import uuid
 from datetime import datetime
 from typing import Annotated
 
@@ -35,11 +36,13 @@ MailAddress = Annotated[
 
 class MailAccountResponse(BaseModel):
     """One connected mailbox. ``address`` is what the provider reported,
-    and absent when it reported nothing."""
+    and absent when it reported nothing; ``access_lost``, that the provider
+    refused its grant as gone, so it must be connected again."""
 
     id: int
     provider: MailProvider
     address: str | None
+    access_lost: bool
     created_at: datetime
 
     @classmethod
@@ -48,6 +51,7 @@ class MailAccountResponse(BaseModel):
             id=account.id,
             provider=account.provider,
             address=account.address,
+            access_lost=account.access_lost,
             created_at=account.created_at,
         )
 
@@ -138,5 +142,42 @@ class EmailDraftOutcomeResponse(BaseModel):
             subject=outcome.subject,
             body=outcome.body,
             attachments=list(outcome.attachments),
+            completed_at=outcome.completed_at,
+        )
+
+
+class EmailDraftOutcomeSummary(BaseModel):
+    """A drafted email the user acted on — sent, saved, or clicked without
+    hearing back — as the mail page lists it across sessions: enough to recognize it and go back to its session.
+    Without the body — the list shows none, and a page of them would be
+    long."""
+
+    session_id: uuid.UUID
+    session_title: str | None
+    tool_use_id: str
+    provider: MailProvider
+    action: EmailDraftAction
+    status: EmailDraftOutcomeStatus
+    to: list[str]
+    subject: str
+    attachment_count: int
+    created_at: datetime
+    completed_at: datetime | None
+
+    @classmethod
+    def of(
+        cls, outcome: EmailDraftOutcome, session_title: str | None
+    ) -> "EmailDraftOutcomeSummary":
+        return cls(
+            session_id=outcome.session_id,
+            session_title=session_title,
+            tool_use_id=outcome.tool_use_id,
+            provider=outcome.provider,
+            action=outcome.action,
+            status=outcome.status,
+            to=list(outcome.to),
+            subject=outcome.subject,
+            attachment_count=len(outcome.attachments),
+            created_at=outcome.created_at,
             completed_at=outcome.completed_at,
         )

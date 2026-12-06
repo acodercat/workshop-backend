@@ -9,6 +9,10 @@ granted under there; the worker passes both back when it reads mail.
 Neither id is a secret — on its own it reads nothing without the
 deployment's own API key — so neither is encrypted.
 
+``access_lost`` is the provider's verdict that the grant no longer
+works — revoked there, or lapsed — recorded by whoever met it, a send here
+or a read in the worker. Only connecting again clears it.
+
 Deleting the user deletes the row; disconnecting revokes the grant first.
 """
 
@@ -17,11 +21,13 @@ from datetime import datetime
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
+    Boolean,
     Enum as SAEnum,
     ForeignKey,
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -45,6 +51,10 @@ class MailAccount(Base):
     # The mailbox's address as the provider reported it, for the page. NULL
     # when it did not say.
     address: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # The grant was refused as gone, so the page asks the user to connect
+    # again. Written fenced on ``external_account_id``: a verdict about a
+    # grant the user has since replaced must not land on the new one.
+    access_lost: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

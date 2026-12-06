@@ -34,10 +34,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import oss2
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.pagination import paginate
 from app.database import release_connection
 from app.errors import (
     EmailAttachmentUnavailableError,
@@ -66,9 +67,11 @@ from app.models.email_draft_outcome import (
 )
 from app.models.mail_account import MailAccount
 from app.models.message import Message, MessageRole
+from app.models.session import Session
 from app.models.session_mail_account import SessionMailAccount
 from app.schemas.mail import EmailDraftDecision
 from app.services import file_storage
+from app.services.mail import accounts
 from app.services.mail.deployment import mail_outbox
 
 logger = logging.getLogger(__name__)
@@ -161,6 +164,30 @@ async def list_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[EmailDr
     return list(rows.scalars())
 
 
+async def list_user_outcomes(
+    db: AsyncSession, user_id: int, page: int, page_size: int
+) -> tuple[list[tuple[EmailDraftOutcome, str | None]], int]:
+    """One page of what the user did with their drafts across their
+    sessions, newest first, each with its session's title; and how many
+    there are in all. A deleted session's drafts are gone with it."""
+    owned = (
+        select(EmailDraftOutcome)
+        .join(Session, Session.id == EmailDraftOutcome.session_id)
+        .where(Session.user_id == user_id, Session.deleted_at.is_(None))
+    )
+    total = await db.scalar(owned.with_only_columns(func.count(EmailDraftOutcome.id)))
+    rows = await db.execute(
+        paginate(
+            owned.add_columns(Session.title).order_by(
+                EmailDraftOutcome.created_at.desc(), EmailDraftOutcome.id.desc()
+            ),
+            page,
+            page_size,
+        )
+    )
+    return [(outcome, title) for outcome, title in rows.tuples()], total or 0
+
+
 async def act_on_draft(
     db: AsyncSession,
     user_id: int,
@@ -249,9 +276,11 @@ async def act_on_draft(
         if isinstance(error, MailSendUnconfirmed) and decision.action is EmailDraftAction.SEND:
             raise EmailSendUnconfirmedError(str(error)) from error
         await db.delete(outcome)
-        await db.commit()
         if isinstance(error, MailAccessLost):
+            await accounts.mark_access_lost(db, mailbox.account_id)
+            await db.commit()
             raise MailAccessLostError(str(error)) from error
+        await db.commit()
         raise MailProviderUnavailableError(str(error)) from error
 
     outcome.status = EmailDraftOutcomeStatus.DONE

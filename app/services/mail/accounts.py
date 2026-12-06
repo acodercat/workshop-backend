@@ -6,7 +6,8 @@ grant must **cover the mailbox** — the consent page lets the user finish
 with the mail permission unticked, leaving an active grant that reads
 nothing (:class:`MailScopeMissingError`) — and a provider holds one mailbox
 per user, so reconnecting replaces the grant in place and the sessions that
-had the mailbox on keep it.
+had the mailbox on keep it — and clears a lost grant's mark
+(:func:`mark_access_lost`).
 
 A grant a change put out of use — replaced by a reconnect, or disconnected
 — is revoked through a :data:`~app.services.deferred.Defer`, once the change
@@ -14,7 +15,7 @@ has committed, so a rollback never leaves a row naming a revoked grant.
 """
 
 import redis.asyncio as aioredis
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,6 +168,7 @@ async def finish_connection(
         account.external_account_id = grant.account_id
         account.external_user_id = slot.composio_user_id
         account.address = mailbox_address(grant.account)
+        account.access_lost = False
         try:
             await db.flush()
         except IntegrityError as error:
@@ -208,3 +210,15 @@ async def disconnect(
     provider, held = deleted
     await composio_grants.release(redis, _slot(user_id, provider))
     defer(composio_grants.revoke, held)
+
+
+async def mark_access_lost(db: AsyncSession, external_account_id: str) -> None:
+    """Record that the provider refused the grant ``external_account_id`` as
+    gone, so the page asks for the mailbox to be connected again. Fenced on
+    the grant: one the user has since replaced keeps its mailbox unmarked.
+    Does not commit."""
+    await db.execute(
+        update(MailAccount)
+        .where(MailAccount.external_account_id == external_account_id)
+        .values(access_lost=True)
+    )

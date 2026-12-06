@@ -175,6 +175,17 @@ class TestFinishing:
         assert deferred.revoked == ["ca_old"]
         assert composio.revoked == []
 
+    async def test_a_reconnect_clears_a_lost_grants_mark(self, composio):
+        redis = FakeRedis()
+        await _begun(redis)
+        composio.accounts["ca_1"] = _mailbox_grant()
+        existing = _existing()
+        existing.access_lost = True
+
+        account, _ = await _finish(_db(existing), redis)
+
+        assert account.access_lost is False
+
     async def test_a_finish_beaten_by_a_concurrent_one_revokes_its_grant(self, composio):
         # With no row yet there is nothing to lock, so two finishes can both
         # insert; the second runs into the one-per-provider rule.
@@ -287,3 +298,14 @@ class TestWhatATurnIsHanded:
         await run_enqueue(AsyncMock())
 
         assert turns[0].mail_accounts == snapshot
+
+
+async def test_a_lost_grant_marks_only_the_mailbox_still_holding_it():
+    # Fenced on the grant: a mailbox reconnected since holds another one.
+    db = MagicMock(execute=AsyncMock())
+
+    await accounts.mark_access_lost(db, "ca_1")
+
+    sql = compiled_sql(db.execute.await_args.args[0])
+    assert sql.startswith("UPDATE mail_account SET access_lost=true")
+    assert "WHERE mail_account.external_account_id = 'ca_1'" in sql

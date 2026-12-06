@@ -30,6 +30,7 @@ def _account(**overrides: object) -> SimpleNamespace:
         "provider": MailProvider.GMAIL,
         "address": "me@example.com",
         "external_account_id": "ca_new",
+        "access_lost": False,
         "created_at": datetime(2026, 12, 5, tzinfo=UTC),
     }
     return SimpleNamespace(**(row | overrides))
@@ -67,6 +68,17 @@ async def test_lists_every_offered_provider_with_the_callers_mailbox(monkeypatch
     assert gmail.provider is MailProvider.GMAIL
     assert gmail.account is not None and gmail.account.address == "me@example.com"
     assert outlook.provider is MailProvider.OUTLOOK and outlook.account is None
+
+
+async def test_a_mailbox_whose_grant_was_lost_says_so(monkeypatch) -> None:
+    monkeypatch.setattr(endpoint, "offered_providers", lambda: (MailProvider.GMAIL,))
+    monkeypatch.setattr(
+        endpoint.accounts, "list_accounts", AsyncMock(return_value=[_account(access_lost=True)])
+    )
+
+    (gmail,) = await endpoint.list_mail_accounts(db=None, current_user=USER)
+
+    assert gmail.account is not None and gmail.account.access_lost is True
 
 
 async def test_no_response_carries_the_authorizers_ids(monkeypatch) -> None:
