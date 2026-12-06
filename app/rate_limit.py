@@ -85,6 +85,12 @@ def set_rate_limit_principal(
     request.state.rate_limit_principal = f"{kind}:{id_}"
 
 
+def address_key(request: Request) -> str:
+    """Key a limit on the client address whatever principal the request
+    names — for a limit that bounds what one address asks across them."""
+    return f"ip:{_client_ip(request)}"
+
+
 def _rate_limit_key(request: Request) -> str:
     """Rate-limit key: the principal if known, else the IP.
 
@@ -98,7 +104,7 @@ def _rate_limit_key(request: Request) -> str:
     principal = getattr(request.state, "rate_limit_principal", None)
     if principal is not None:
         return principal
-    return f"ip:{_client_ip(request)}"
+    return address_key(request)
 
 
 limiter = Limiter(

@@ -411,9 +411,21 @@ class Settings(BaseSettings):
     )
     # The sign-in and account limits count per account (the email the
     # request names — see ``app/api/public/auth.py``), so a school behind
-    # one address does not share a bucket; ``rate_limit_default`` is still
-    # the per-IP ceiling.
+    # one address does not share a bucket.
     rate_limit_login: str = Field(default="5/minute", description="Login attempts per account")
+    # ...and, each wider, per address: what one address may ask across every
+    # account it names — guessing at many accounts, or mailing codes to them
+    # — which no per-account count sees. ``rate_limit_default`` cannot be
+    # that bound, since slowapi's middleware skips every route with a limit
+    # of its own. Wide enough for a school signing in or registering together
+    # from behind one address.
+    rate_limit_login_per_address: str = Field(
+        default="60/minute", description="Login attempts per IP, across accounts"
+    )
+    rate_limit_account_request_per_address: str = Field(
+        default="30/minute;300/hour",
+        description="Verification codes, registrations and password resets per IP, across emails",
+    )
     # Staff sign-in. Tighter than the customer limit: the operator pool is
     # tiny and known, so a burst of attempts is far more likely to be an
     # attack than a forgetful user.
@@ -470,12 +482,14 @@ class Settings(BaseSettings):
     @field_validator(
         "rate_limit_default",
         "rate_limit_login",
+        "rate_limit_login_per_address",
         "rate_limit_admin_login",
         "rate_limit_message_create",
         "rate_limit_upload_url",
         "rate_limit_share_unlock",
         "rate_limit_verification_code",
         "rate_limit_account_request",
+        "rate_limit_account_request_per_address",
         "rate_limit_email_draft",
     )
     @classmethod

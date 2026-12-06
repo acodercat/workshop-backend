@@ -16,8 +16,11 @@ sent, a registration — each is aimed at one account, and the limit is what
 stands between it and a brute force or a flooded inbox. Counted per IP,
 a school signing its pupils up together from behind one address locked
 itself out. So each endpoint's body is read through a dependency that
-names its account to the limiter (:func:`_counted_against`); the global
-per-IP floor still bounds one address spraying many accounts.
+names its account to the limiter (:func:`_counted_against`). A wider limit
+per address sits on each as well (``address_key``): it bounds one address
+guessing at, or mailing codes to, many accounts, which no per-account count
+sees — and the global per-IP floor does not, since slowapi's middleware
+skips every route with a limit of its own.
 """
 
 from fastapi import APIRouter, Depends, Request, status
@@ -28,7 +31,7 @@ from app.api.dependencies import get_db, get_identity_provider
 from app.auth import Principal, authenticate_for_sign_out
 from app.common.email import normalize_email
 from app.errors import EmailTakenError, InvalidCredentialsError
-from app.rate_limit import limiter, set_rate_limit_principal
+from app.rate_limit import address_key, limiter, set_rate_limit_principal
 from app.schemas.auth import (
     AccessTokenResponse,
     LoggedInResponse,
@@ -83,6 +86,7 @@ async def _check_invite(db: AsyncSession, code: str) -> None:
 
 @router.post("/auth/access-tokens", response_model=AccessTokenResponse)
 @limiter.limit(settings.rate_limit_login)
+@limiter.limit(settings.rate_limit_login_per_address, key_func=address_key)
 async def login_for_access_token(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -116,6 +120,7 @@ async def logout(
 
 @router.post("/auth/verification-codes", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit(settings.rate_limit_verification_code)
+@limiter.limit(settings.rate_limit_account_request_per_address, key_func=address_key)
 async def create_verification_code(
     request: Request,
     body: VerificationCodeRequest = Depends(_code_request),
@@ -140,6 +145,7 @@ async def create_verification_code(
     status_code=status.HTTP_201_CREATED,
 )
 @limiter.limit(settings.rate_limit_account_request)
+@limiter.limit(settings.rate_limit_account_request_per_address, key_func=address_key)
 async def create_user(
     request: Request,
     body: RegisterRequest = Depends(_registration),
@@ -194,6 +200,7 @@ async def create_user(
 
 @router.post("/auth/password-resets", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit(settings.rate_limit_account_request)
+@limiter.limit(settings.rate_limit_account_request_per_address, key_func=address_key)
 async def reset_password(
     request: Request,
     body: PasswordResetRequest = Depends(_password_reset),
