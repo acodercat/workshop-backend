@@ -10,7 +10,9 @@ What the user approved is the request's, not the agent's: the card lets them
 edit the message, and what they saw is what goes out. The draft is still
 looked up in the session's messages — it must be a call the agent made here
 and that was not refused — for its mailbox (the provider it named, switched
-on in this session) and, for a reply, the message it answers.
+on in this session), for a reply the message it answers, and for its
+attachments: the files the worker stored on the call's result. The user can
+drop an attachment, never add one, so a request names none but the draft's.
 
 A draft goes out at most once
 (:class:`~app.models.email_draft_outcome.EmailDraftOutcome`): the click is
@@ -23,6 +25,7 @@ The agent learns what became of its draft on the user's next message
 believes it unsent.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
@@ -30,11 +33,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import oss2
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import release_connection
 from app.errors import (
+    EmailAttachmentUnavailableError,
     EmailDraftAlreadyHandledError,
     EmailDraftInvalidError,
     EmailDraftMailboxOffError,
@@ -45,11 +51,13 @@ from app.errors import (
 )
 from app.integrations.mail.protocol import (
     MailAccessLost,
+    MailAttachment,
     Mailbox,
     MailOutboxError,
     MailProvider,
     MailSendUnconfirmed,
     OutgoingMail,
+    saves_with_attachments,
 )
 from app.models.email_draft_outcome import (
     EmailDraftAction,
@@ -60,6 +68,7 @@ from app.models.mail_account import MailAccount
 from app.models.message import Message, MessageRole
 from app.models.session_mail_account import SessionMailAccount
 from app.schemas.mail import EmailDraftDecision
+from app.services import file_storage
 from app.services.mail.deployment import mail_outbox
 
 logger = logging.getLogger(__name__)
@@ -82,6 +91,16 @@ _UNCONFIRMED_AFTER = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
+class DraftAttachment:
+    """A file the agent attached, as the worker stored it: uploaded from the
+    sandbox when the call ran."""
+
+    file_key: str
+    filename: str
+    mime_type: str
+
+
+@dataclass(frozen=True)
 class EmailDraft:
     """An ``email_draft`` call as the agent made it."""
 
@@ -92,6 +111,7 @@ class EmailDraft:
     body: str
     # The provider's id of the message this answers; None for a new one.
     in_reply_to: str | None
+    attachments: tuple[DraftAttachment, ...]
 
 
 def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailDraft | None:
@@ -100,9 +120,11 @@ def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailD
     error), or one whose arguments no longer read as a draft.
 
     The arguments are the model's own, as the worker stored them before
-    validating: addresses are trimmed here as the worker trimmed them."""
+    validating: addresses are trimmed here as the worker trimmed them. The
+    attachments are the result's files — what the worker uploaded, not the
+    sandbox paths the model named."""
     args: Mapping[str, Any] | None = None
-    succeeded = False
+    result: Mapping[str, Any] | None = None
     for block in blocks:
         if block.get("tool_use_id") != tool_use_id:
             continue
@@ -110,8 +132,8 @@ def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailD
             raw = block.get("args")
             args = raw if isinstance(raw, Mapping) else None
         elif block.get("type") == "tool_result" and not block.get("is_error"):
-            succeeded = True
-    if args is None or not succeeded:
+            result = block
+    if args is None or result is None:
         return None
     provider = _PROVIDERS.get(str(args.get("provider")))
     body = args.get("body")
@@ -125,6 +147,7 @@ def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailD
         subject=str(args.get("subject") or ""),
         body=body,
         in_reply_to=reply_to if isinstance(reply_to, str) and reply_to else None,
+        attachments=_draft_attachments(result.get("files")),
     )
 
 
@@ -159,6 +182,8 @@ async def act_on_draft(
         EmailDraftAlreadyHandledError: it was sent or saved already.
         MailAccessLostError: the grant no longer allows it.
         MailProviderUnavailableError: nothing was sent; try again.
+        EmailAttachmentUnavailableError: an attachment could not be read;
+            nothing was sent, try again.
         EmailSendUnconfirmedError: it may have been sent; never again.
     """
     draft = await _draft_in_session(db, session_id, tool_use_id)
@@ -167,6 +192,13 @@ async def act_on_draft(
     outbox = mail_outbox()
     if outbox is None:
         raise MailProviderUnavailableError("Mail cannot be sent here")
+    kept = [file for file in draft.attachments if file.file_key in decision.attachments]
+    attachments: tuple[MailAttachment, ...] = ()
+    if kept:
+        # Read before the claim, so a failure leaves no claim to release,
+        # and outside a transaction: storage answers in its own time.
+        await release_connection(db)
+        attachments = await _read_attachments(kept)
 
     outcome = EmailDraftOutcome(
         session_id=session_id,
@@ -178,6 +210,7 @@ async def act_on_draft(
         cc=list(decision.cc),
         subject=decision.subject,
         body=decision.body,
+        attachments=[file.file_key for file in kept],
         edited=_edited(draft, decision),
     )
     db.add(outcome)
@@ -195,6 +228,7 @@ async def act_on_draft(
         subject=decision.subject,
         body=decision.body,
         in_reply_to=draft.in_reply_to,
+        attachments=attachments,
     )
     try:
         if decision.action is EmailDraftAction.SEND:
@@ -334,8 +368,18 @@ def _check_sendable(draft: EmailDraft, decision: EmailDraftDecision) -> None:
     """Whether the message is one its provider sends as written, so what
     the user approved is what goes out (see
     :class:`~app.integrations.mail.protocol.OutgoingMail`). The draft, not
-    the request, says whether it is a reply."""
-    if draft.in_reply_to is None:
+    the request, says whether it is a reply, and which files it has."""
+    drafted = {attachment.file_key for attachment in draft.attachments}
+    if not drafted.issuperset(decision.attachments):
+        raise EmailDraftInvalidError("Only the draft's own attachments can go with it")
+    reply = draft.in_reply_to is not None
+    if (
+        decision.attachments
+        and decision.action is EmailDraftAction.SAVE
+        and not saves_with_attachments(draft.provider, reply=reply)
+    ):
+        raise EmailDraftInvalidError("This reply cannot be saved with attachments")
+    if not reply:
         # To, specifically: Outlook will not send a message that has only Cc.
         if not decision.to:
             raise EmailDraftInvalidError("A new message needs a recipient")
@@ -360,7 +404,62 @@ def _edited(draft: EmailDraft, decision: EmailDraftDecision) -> bool:
         or _recipients(decision.cc) != _recipients(draft.cc)
         or (not reply and decision.subject != draft.subject)
         or decision.body != draft.body
+        or set(decision.attachments) != {file.file_key for file in draft.attachments}
     )
+
+
+async def _read_attachments(
+    attachments: Sequence[DraftAttachment],
+) -> tuple[MailAttachment, ...]:
+    """``attachments`` with their bytes, read from storage. Nothing is sent
+    yet, so a read that fails says only that.
+
+    Raises:
+        EmailAttachmentUnavailableError: storage did not give one back.
+    """
+    try:
+        contents = await asyncio.gather(
+            *(
+                asyncio.to_thread(
+                    file_storage.download, file_storage.SESSION_FILE_POLICY, attachment.file_key
+                )
+                for attachment in attachments
+            )
+        )
+    except oss2.exceptions.OssError as error:
+        raise EmailAttachmentUnavailableError(
+            f"Could not read an attachment: {type(error).__name__}"
+        ) from error
+    return tuple(
+        MailAttachment(
+            filename=attachment.filename, mime_type=attachment.mime_type, content=content
+        )
+        for attachment, content in zip(attachments, contents, strict=True)
+    )
+
+
+def _draft_attachments(files: Any) -> tuple[DraftAttachment, ...]:
+    """The files on an ``email_draft`` result, as the worker recorded them
+    (its ``FileAsset``). Should one no longer read as a file, the draft has
+    none, and a request naming any is refused rather than sent short."""
+    if not isinstance(files, list):
+        return ()
+    attachments: list[DraftAttachment] = []
+    for file in files:
+        if not isinstance(file, Mapping):
+            return ()
+        file_key, filename = file.get("file_key"), file.get("filename")
+        if not (isinstance(file_key, str) and isinstance(filename, str)):
+            return ()
+        mime_type = file.get("mime_type")
+        attachments.append(
+            DraftAttachment(
+                file_key=file_key,
+                filename=filename,
+                mime_type=mime_type if isinstance(mime_type, str) else "application/octet-stream",
+            )
+        )
+    return tuple(attachments)
 
 
 def _recipients(addresses: Sequence[str]) -> tuple[str, ...]:

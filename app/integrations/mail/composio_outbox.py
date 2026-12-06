@@ -12,21 +12,29 @@ Each provider spells a message differently, and a reply differently again:
 - Outlook answers a message by its id, to its sender; its reply tools take
   no recipient or subject at all.
 
-Bodies are sent as plain text. Nothing is retried, and a failure says
-whether the mail may have gone out (:class:`MailSendUnconfirmed`): a call
-that failed after the provider received it must not send the message twice.
+Bodies are sent as plain text. An attachment reaches a tool by reference:
+it is first uploaded to Composio's own storage, for the call that sends it
+(:meth:`ComposioMailOutbox._staged`).
+
+Nothing is retried, and a failure says whether the mail may have gone out
+(:class:`MailSendUnconfirmed`): a call that failed after the provider
+received it must not send the message twice.
 """
 
+import hashlib
 import re
 from email.utils import parseaddr
 from typing import Any
 
 import composio_client
+import httpx
 from composio import Composio
 
 from app.integrations.composio.client import LOST_CONNECTION_SLUGS, call_composio, refusal_slug
+from app.integrations.mail.composio import TOOLKITS
 from app.integrations.mail.protocol import (
     MailAccessLost,
+    MailAttachment,
     Mailbox,
     MailOutboxError,
     MailOutboxUnavailable,
@@ -39,6 +47,8 @@ from app.integrations.mail.protocol import (
 # 403 for a rate limit (Gmail's ``userRateLimitExceeded``): only the first
 # is mended by connecting again.
 _MISSING_PERMISSION = re.compile(r"insufficient|scope|access ?is ?denied|accessdenied", re.I)
+# Uploading a message's attachments to Composio's storage: 15 MiB at most.
+_STAGING_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
 
 class ComposioMailOutbox:
@@ -53,7 +63,9 @@ class ComposioMailOutbox:
         match mailbox.provider:
             case MailProvider.GMAIL:
                 if mail.in_reply_to is None:
-                    await self._run(mailbox, "GMAIL_SEND_EMAIL", _gmail_message(mail))
+                    await self._run(
+                        mailbox, "GMAIL_SEND_EMAIL", _gmail_message(mail), mail.attachments
+                    )
                     return
                 thread_id, recipients = await self._gmail_reply(mailbox, mail.in_reply_to, mail.to)
                 await self._run(
@@ -65,6 +77,7 @@ class ComposioMailOutbox:
                         "is_html": False,
                         **_gmail_recipients(recipients, mail.cc),
                     },
+                    mail.attachments,
                 )
             case MailProvider.OUTLOOK:
                 if mail.in_reply_to is None:
@@ -80,6 +93,7 @@ class ComposioMailOutbox:
                             "is_html": False,
                             "save_to_sent_items": True,
                         },
+                        mail.attachments,
                     )
                     return
                 await self._run(
@@ -91,13 +105,16 @@ class ComposioMailOutbox:
                         "cc_emails": list(mail.cc),
                         "is_html": False,
                     },
+                    mail.attachments,
                 )
 
     async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
         match mailbox.provider:
             case MailProvider.GMAIL:
                 if mail.in_reply_to is None:
-                    await self._run(mailbox, "GMAIL_CREATE_EMAIL_DRAFT", _gmail_message(mail))
+                    await self._run(
+                        mailbox, "GMAIL_CREATE_EMAIL_DRAFT", _gmail_message(mail), mail.attachments
+                    )
                     return
                 thread_id, recipients = await self._gmail_reply(mailbox, mail.in_reply_to, mail.to)
                 # No subject: one would start a new thread instead.
@@ -110,6 +127,7 @@ class ComposioMailOutbox:
                         "is_html": False,
                         **_gmail_recipients(recipients, mail.cc),
                     },
+                    mail.attachments,
                 )
             case MailProvider.OUTLOOK:
                 if mail.in_reply_to is None:
@@ -123,8 +141,13 @@ class ComposioMailOutbox:
                             "body": mail.body,
                             "is_html": False,
                         },
+                        mail.attachments,
                     )
                     return
+                if mail.attachments:
+                    # The caller checks first (``saves_with_attachments``);
+                    # the tool takes none, so they would be dropped silently.
+                    raise ValueError("Outlook saves a reply draft without attachments")
                 await self._run(
                     mailbox,
                     "OUTLOOK_CREATE_DRAFT_REPLY",
@@ -162,8 +185,18 @@ class ComposioMailOutbox:
             raise MailOutboxUnavailable("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: no sender to answer")
         return thread_id, (sender,)
 
-    async def _run(self, mailbox: Mailbox, slug: str, arguments: dict[str, Any]) -> Any:
-        """``slug``'s ``data``, run as the mailbox's owner on its grant."""
+    async def _run(
+        self,
+        mailbox: Mailbox,
+        slug: str,
+        arguments: dict[str, Any],
+        attachments: tuple[MailAttachment, ...] = (),
+    ) -> Any:
+        """``slug``'s ``data``, run as the mailbox's owner on its grant, with
+        ``attachments`` as its ``attachment`` argument."""
+        if attachments:
+            staged = await self._staged(TOOLKITS[mailbox.provider], slug, attachments)
+            arguments = arguments | {"attachment": staged}
         result = await call_composio(
             lambda: self._client.tools.execute(
                 slug,
@@ -176,6 +209,50 @@ class ComposioMailOutbox:
         if not result.get("successful"):
             raise _provider_failure(slug, result)
         return result.get("data")
+
+    async def _staged(
+        self, toolkit: str, slug: str, attachments: tuple[MailAttachment, ...]
+    ) -> list[dict[str, str]]:
+        """Upload ``attachments`` to Composio's storage for a ``slug`` call,
+        and return the references the call takes in their place. Nothing has
+        been sent yet, so any failure here is only unavailability."""
+        async with httpx.AsyncClient(timeout=_STAGING_TIMEOUT) as http:
+            return [await self._stage(http, toolkit, slug, file) for file in attachments]
+
+    async def _stage(
+        self, http: httpx.AsyncClient, toolkit: str, slug: str, attachment: MailAttachment
+    ) -> dict[str, str]:
+        """:meth:`_staged` for one attachment: ask Composio where to put it,
+        then put it there."""
+
+        def unavailable(error: Exception) -> MailOutboxError:
+            return MailOutboxUnavailable(f"{slug}: attachment: {type(error).__name__}")
+
+        presigned = await call_composio(
+            lambda: self._client.client.files.create_presigned_url(
+                toolkit_slug=toolkit,
+                tool_slug=slug,
+                filename=attachment.filename,
+                mimetype=attachment.mime_type,
+                md5=hashlib.md5(attachment.content, usedforsecurity=False).hexdigest(),
+            ),
+            unavailable,
+        )
+        try:
+            # The URL is signed for this content type: any other is refused.
+            response = await http.put(
+                presigned.new_presigned_url,
+                content=attachment.content,
+                headers={"Content-Type": attachment.mime_type},
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise unavailable(error) from error
+        return {
+            "name": attachment.filename,
+            "mimetype": attachment.mime_type,
+            "s3key": presigned.key,
+        }
 
 
 def _gmail_message(mail: OutgoingMail) -> dict[str, Any]:

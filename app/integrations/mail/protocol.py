@@ -32,6 +32,15 @@ class Mailbox:
 
 
 @dataclass(frozen=True)
+class MailAttachment:
+    """A file that goes out with a message."""
+
+    filename: str
+    mime_type: str
+    content: bytes
+
+
+@dataclass(frozen=True)
 class OutgoingMail:
     """A message the user has approved, as plain text.
 
@@ -41,6 +50,9 @@ class OutgoingMail:
     provider's: Gmail addresses it to ``to``, or the original sender when
     that is empty, and Outlook answers the original sender only, so ``to``
     is empty there.
+
+    Every message can carry ``attachments`` but one: Outlook saves a reply to
+    its drafts without them (:func:`saves_with_attachments`).
     """
 
     to: tuple[str, ...]
@@ -48,6 +60,13 @@ class OutgoingMail:
     subject: str
     body: str
     in_reply_to: str | None
+    attachments: tuple[MailAttachment, ...] = ()
+
+
+def saves_with_attachments(provider: MailProvider, *, reply: bool) -> bool:
+    """Whether ``provider`` saves this kind of message to its drafts with
+    attachments. Outlook's reply draft is the one that takes none."""
+    return not (reply and provider is MailProvider.OUTLOOK)
 
 
 class MailOutbox(Protocol):

@@ -10,10 +10,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import oss2
 import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
+    EmailAttachmentUnavailableError,
     EmailDraftAlreadyHandledError,
     EmailDraftInvalidError,
     EmailDraftMailboxOffError,
@@ -46,7 +48,17 @@ SESSION_ID = uuid.uuid4()
 CALL = "toolu_1"
 
 
-def _blocks(args: dict | None = None, *, is_error: bool = False) -> list[dict]:
+REPORT = {
+    "file_key": "session-files/s/a.pdf",
+    "filename": "report.pdf",
+    "mime_type": "application/pdf",
+}
+CHART = {"file_key": "session-files/s/b.png", "filename": "chart.png", "mime_type": "image/png"}
+
+
+def _blocks(
+    args: dict | None = None, *, is_error: bool = False, files: list[dict] | None = None
+) -> list[dict]:
     args = args or {
         "provider": "gmail",
         "to": [" ann@example.com "],
@@ -57,7 +69,13 @@ def _blocks(args: dict | None = None, *, is_error: bool = False) -> list[dict]:
     return [
         {"type": "text", "text": "Here is a draft."},
         {"type": "tool_use", "tool_use_id": CALL, "tool": "email_draft", "args": args},
-        {"type": "tool_result", "tool_use_id": CALL, "tool": "email_draft", "is_error": is_error},
+        {
+            "type": "tool_result",
+            "tool_use_id": CALL,
+            "tool": "email_draft",
+            "is_error": is_error,
+            "files": files or [],
+        },
     ]
 
 
@@ -72,6 +90,7 @@ def _decision(**overrides) -> EmailDraftDecision:
         "cc": [],
         "subject": "Lunch",
         "body": "Friday?",
+        "attachments": [],
     } | overrides
     return EmailDraftDecision(**fields)
 
@@ -128,6 +147,10 @@ def _db(
         execute=AsyncMock(return_value=MagicMock(scalars=lambda: [blocks or _blocks()])),
         scalar=AsyncMock(return_value=account if mailbox_on else None),
         rollback=AsyncMock(),
+        # Nothing pending, as ``release_connection`` checks.
+        new=[],
+        dirty=[],
+        deleted=[],
     )
     db.claim = None
 
@@ -163,6 +186,22 @@ class TestReadingTheDraft:
             ("ann@example.com",),
             None,
         )
+
+    def test_its_attachments_are_the_files_the_worker_stored(self):
+        # Not the sandbox paths the model named: what was uploaded.
+        draft = email_drafts.email_draft(_blocks(files=[REPORT, CHART]), CALL)
+
+        assert draft is not None
+        assert [(file.file_key, file.filename) for file in draft.attachments] == [
+            (REPORT["file_key"], "report.pdf"),
+            (CHART["file_key"], "chart.png"),
+        ]
+
+    def test_a_file_that_no_longer_reads_leaves_it_none(self):
+        draft = email_drafts.email_draft(_blocks(files=[REPORT, {"filename": "x"}]), CALL)
+
+        assert draft is not None
+        assert draft.attachments == ()
 
     def test_a_refused_call_is_no_draft(self):
         assert email_drafts.email_draft(_blocks(is_error=True), CALL) is None
@@ -257,6 +296,71 @@ class TestActing:
         await _act(_db(_reply("gmail")), _decision(to=["bo@example.com"], subject=""))
 
         assert outbox.calls[0][2].to == ("bo@example.com",)
+
+    async def test_the_kept_attachments_go_out_in_the_drafts_order(self, outbox, storage):
+        db = _db(_blocks(files=[REPORT, CHART]))
+
+        outcome = await _act(db, _decision(attachments=[CHART["file_key"], REPORT["file_key"]]))
+
+        sent = outbox.calls[0][2].attachments
+        assert [(file.filename, file.mime_type, file.content) for file in sent] == [
+            ("report.pdf", "application/pdf", b"bytes of " + REPORT["file_key"].encode()),
+            ("chart.png", "image/png", b"bytes of " + CHART["file_key"].encode()),
+        ]
+        # Recorded as they went out, whatever order the request named them in.
+        assert outcome.attachments == [REPORT["file_key"], CHART["file_key"]]
+        assert outcome.edited is False
+
+    async def test_dropping_an_attachment_is_an_edit(self, outbox, storage):
+        db = _db(_blocks(files=[REPORT, CHART]))
+
+        outcome = await _act(db, _decision(attachments=[REPORT["file_key"]]))
+
+        assert [file.filename for file in outbox.calls[0][2].attachments] == ["report.pdf"]
+        assert outcome.edited is True
+
+    async def test_an_attachment_the_draft_does_not_have_is_refused(self, outbox, storage):
+        # The user can drop the agent's files, never add another of theirs.
+        db = _db(_blocks(files=[REPORT]))
+
+        with pytest.raises(EmailDraftInvalidError):
+            await _act(db, _decision(attachments=["session-files/other/c.pdf"]))
+
+        assert outbox.calls == []
+        assert storage == []
+
+    async def test_an_outlook_reply_with_attachments_sends_but_cannot_be_saved(
+        self, outbox, storage
+    ):
+        # Outlook saves a reply to its drafts without them.
+        blocks = _blocks(
+            {"provider": "outlook", "to": [], "body": "Yes", "reply_to": "AAMk="},
+            files=[REPORT],
+        )
+        decision = {"to": [], "subject": "", "attachments": [REPORT["file_key"]]}
+
+        with pytest.raises(EmailDraftInvalidError):
+            await _act(
+                _db(blocks, provider=MailProvider.OUTLOOK),
+                _decision(action=EmailDraftAction.SAVE, **decision),
+            )
+        await _act(_db(blocks, provider=MailProvider.OUTLOOK), _decision(**decision))
+
+        assert [call[0] for call in outbox.calls] == ["send"]
+
+    async def test_an_attachment_storage_cannot_read_sends_nothing(self, outbox, monkeypatch):
+        def unreadable(policy: object, file_key: str) -> bytes:
+            raise oss2.exceptions.RequestError(OSError("unreachable"))
+
+        monkeypatch.setattr(email_drafts.file_storage, "download", unreadable)
+        db = _db(_blocks(files=[REPORT]))
+
+        with pytest.raises(EmailAttachmentUnavailableError):
+            await _act(db, _decision(attachments=[REPORT["file_key"]]))
+
+        assert outbox.calls == []
+        # Read before the claim: none to release, and a retry can send it.
+        assert db.claim is None
 
     @pytest.mark.parametrize(
         ("provider", "decision"),
@@ -355,6 +459,20 @@ class TestActing:
             await _act(_db())
 
 
+@pytest.fixture
+def storage(monkeypatch) -> list[str]:
+    """Object storage, answering each key with bytes naming it; the keys
+    read, in order."""
+    read: list[str] = []
+
+    def download(policy: object, file_key: str) -> bytes:
+        read.append(file_key)
+        return b"bytes of " + file_key.encode()
+
+    monkeypatch.setattr(email_drafts.file_storage, "download", download)
+    return read
+
+
 def _outcome(**overrides) -> EmailDraftOutcome:
     fields = {
         "session_id": SESSION_ID,
@@ -366,6 +484,7 @@ def _outcome(**overrides) -> EmailDraftOutcome:
         "cc": [],
         "subject": "Lunch",
         "body": "Friday?",
+        "attachments": [],
         "edited": False,
         "created_at": datetime.now(UTC),
         "reported_at": None,

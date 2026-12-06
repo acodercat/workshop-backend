@@ -24,6 +24,9 @@ MAIL_ADDRESS_PATTERN = r'^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$'
 # Recipients of one message, To and Cc together: past this a draft is a
 # mailing, not an email.
 MAX_MAIL_RECIPIENTS = 20
+# Files on one message: the worker's ``email_draft`` attaches no more (and
+# caps their bytes together), so no draft has more to keep.
+MAX_MAIL_ATTACHMENTS = 10
 
 MailAddress = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=320, pattern=MAIL_ADDRESS_PATTERN)
@@ -93,6 +96,11 @@ class EmailDraftDecision(BaseModel):
     cc: list[MailAddress] = Field(default_factory=list, max_length=MAX_MAIL_RECIPIENTS)
     subject: str = Field(default="", max_length=300)
     body: str = Field(max_length=50_000)
+    # The draft's attachments the user kept, by file key; [] for none. Only
+    # the draft's own can be named here — the user can drop one, not add one.
+    attachments: list[Annotated[str, StringConstraints(min_length=1, max_length=512)]] = Field(
+        max_length=MAX_MAIL_ATTACHMENTS
+    )
 
     @model_validator(mode="after")
     def _a_message(self) -> "EmailDraftDecision":
@@ -115,6 +123,8 @@ class EmailDraftOutcomeResponse(BaseModel):
     cc: list[str]
     subject: str
     body: str
+    # The draft's attachments that went with it, by file key.
+    attachments: list[str]
     completed_at: datetime | None
 
     @classmethod
@@ -127,5 +137,6 @@ class EmailDraftOutcomeResponse(BaseModel):
             cc=list(outcome.cc),
             subject=outcome.subject,
             body=outcome.body,
+            attachments=list(outcome.attachments),
             completed_at=outcome.completed_at,
         )

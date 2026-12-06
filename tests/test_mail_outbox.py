@@ -3,15 +3,18 @@ message, and how it reads a failure — above all, whether the mail may have
 gone out. The client is faked; the slugs and
 arguments are the pinned toolkit versions' (``TOOLKIT_VERSIONS``)."""
 
+from types import SimpleNamespace
 from typing import Any
 
 import composio_client
 import httpx
 import pytest
 
+from app.integrations.mail import composio_outbox
 from app.integrations.mail.composio_outbox import ComposioMailOutbox
 from app.integrations.mail.protocol import (
     MailAccessLost,
+    MailAttachment,
     Mailbox,
     MailOutboxError,
     MailOutboxUnavailable,
@@ -37,10 +40,44 @@ class FakeTools:
         return answer
 
 
+class FakeFiles:
+    """Composio's presigning endpoint: a key and URL per file asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[dict[str, Any]] = []
+
+    def create_presigned_url(self, **fields: Any) -> Any:
+        self.asked.append(fields)
+        name = fields["filename"]
+        return SimpleNamespace(key=f"req/{name}", new_presigned_url=f"https://storage.test/{name}")
+
+
 def _outbox(answers: dict[str, Any] | None = None) -> tuple[ComposioMailOutbox, FakeTools]:
     tools = FakeTools(answers)
-    client: Any = type("Client", (), {"tools": tools})()
+    http = SimpleNamespace(files=FakeFiles())
+    client: Any = SimpleNamespace(tools=tools, client=http)
     return ComposioMailOutbox(client), tools
+
+
+@pytest.fixture
+def uploads(monkeypatch) -> list[httpx.Request]:
+    """Composio's storage, taking every upload; the requests it took."""
+    received: list[httpx.Request] = []
+
+    def take(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        composio_outbox.httpx,
+        "AsyncClient",
+        lambda **kwargs: real(transport=httpx.MockTransport(take), **kwargs),
+    )
+    return received
+
+
+REPORT = MailAttachment(filename="report.pdf", mime_type="application/pdf", content=b"%PDF-1")
 
 
 def _mail(**overrides: Any) -> OutgoingMail:
@@ -178,3 +215,79 @@ async def test_a_reply_whose_lookup_timed_out_was_not_sent():
         await outbox.send(GMAIL, _mail(subject="", in_reply_to="m1"))
 
     assert [slug for slug, _, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+
+
+async def test_an_attachment_is_uploaded_first_and_passed_by_reference(uploads):
+    outbox, tools = _outbox()
+
+    await outbox.send(GMAIL, _mail(attachments=(REPORT,)))
+
+    (upload,) = uploads
+    assert (upload.method, str(upload.url), upload.content) == (
+        "PUT",
+        "https://storage.test/report.pdf",
+        b"%PDF-1",
+    )
+    # The URL is signed for the type it was asked with.
+    assert upload.headers["content-type"] == "application/pdf"
+    slug, arguments, _ = tools.calls[0]
+    assert slug == "GMAIL_SEND_EMAIL"
+    assert arguments["attachment"] == [
+        {"name": "report.pdf", "mimetype": "application/pdf", "s3key": "req/report.pdf"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mailbox", "method", "reply", "slug"),
+    [
+        (GMAIL, "send", False, "GMAIL_SEND_EMAIL"),
+        (GMAIL, "send", True, "GMAIL_REPLY_TO_THREAD"),
+        (GMAIL, "save_draft", False, "GMAIL_CREATE_EMAIL_DRAFT"),
+        (GMAIL, "save_draft", True, "GMAIL_CREATE_EMAIL_DRAFT"),
+        (OUTLOOK, "send", False, "OUTLOOK_SEND_EMAIL"),
+        (OUTLOOK, "send", True, "OUTLOOK_REPLY_EMAIL"),
+        (OUTLOOK, "save_draft", False, "OUTLOOK_CREATE_DRAFT"),
+    ],
+)
+async def test_every_message_that_takes_attachments_carries_them(
+    uploads, mailbox, method, reply, slug
+):
+    outbox, tools = _outbox({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ORIGINAL})
+    mail = _mail(attachments=(REPORT,))
+    if reply:
+        mail = _mail(to=(), subject="", in_reply_to="m1", attachments=(REPORT,))
+
+    await getattr(outbox, method)(mailbox, mail)
+
+    sent = [(called, arguments) for called, arguments, _ in tools.calls if called == slug]
+    assert sent[0][1]["attachment"][0]["s3key"] == "req/report.pdf"
+
+
+async def test_an_outlook_reply_draft_takes_no_attachments(uploads):
+    # Its tool has no such argument: they would be dropped without a word.
+    outbox, tools = _outbox()
+
+    with pytest.raises(ValueError):
+        await outbox.save_draft(
+            OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk=", attachments=(REPORT,))
+        )
+
+    assert tools.calls == []
+    assert uploads == []
+
+
+async def test_an_upload_refused_sends_nothing(monkeypatch):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        composio_outbox.httpx,
+        "AsyncClient",
+        lambda **kwargs: real(
+            transport=httpx.MockTransport(lambda request: httpx.Response(403)), **kwargs
+        ),
+    )
+    outbox, tools = _outbox()
+
+    with pytest.raises(MailOutboxUnavailable):
+        await outbox.send(GMAIL, _mail(attachments=(REPORT,)))
+
+    assert tools.calls == []

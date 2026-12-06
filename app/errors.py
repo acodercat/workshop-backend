@@ -775,9 +775,10 @@ class EmailDraftAlreadyHandledError(AppError):
 
 
 class EmailDraftInvalidError(AppError):
-    """The message cannot go out as given: a new one names no recipient, or
-    a reply sets what its provider decides — the subject, and on Outlook the
-    recipient."""
+    """The message cannot go out as given: a new one names no recipient, a
+    reply sets what its provider decides — the subject, and on Outlook the
+    recipient — or it names an attachment the draft does not have, or one
+    the provider cannot save with it."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "email_draft_invalid"
@@ -798,6 +799,14 @@ class EmailSendUnconfirmedError(AppError):
 
     status_code = status.HTTP_502_BAD_GATEWAY
     error_type = "email_send_unconfirmed"
+
+
+class EmailAttachmentUnavailableError(AppError):
+    """A file attached to the draft could not be read from storage. Nothing
+    was sent; trying again is the remedy."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "email_attachment_unavailable"
 
 
 # ── Skills ──────────────────────────────────────────────────────────────────
