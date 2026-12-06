@@ -157,6 +157,7 @@ def _patch(
     *,
     queue_raises: Exception | list[Exception | None] | None = None,
     connectors: tuple[int, ...] = (),
+    mailboxes: tuple[int, ...] = (),
 ) -> tuple:
     db = _FakeDb(schedule)
     calls: dict[str, list] = {"build": [], "queue": []}
@@ -183,11 +184,17 @@ def _patch(
         if exc is not None:
             raise exc
 
-    async def fake_configured_ids(_db, _schedule_id):
+    async def configured_connectors(_db, _schedule_id):
         return list(connectors)
 
+    async def configured_mailboxes(_db, _schedule_id):
+        return list(mailboxes)
+
     monkeypatch.setattr(
-        schedule_dispatcher.schedule_connectors, "configured_ids", fake_configured_ids
+        schedule_dispatcher.schedule_connectors, "configured_ids", configured_connectors
+    )
+    monkeypatch.setattr(
+        schedule_dispatcher.schedule_mail_accounts, "configured_ids", configured_mailboxes
     )
     monkeypatch.setattr(schedule_dispatcher, "_lock", fake_lock)
     monkeypatch.setattr(schedule_dispatcher, "build_session", fake_build)
@@ -237,6 +244,14 @@ class TestCarriedContext:
 
         assert calls["build"][0]["connector_ids"] == [3, 1]
 
+    async def test_switches_the_schedules_mailboxes_on_in_the_session(self, monkeypatch):
+        schedule = _schedule()
+        _, calls = _patch(monkeypatch, schedule, mailboxes=(4,))
+
+        await schedule_dispatcher._process_one(7, redis=None)
+
+        assert calls["build"][0]["mail_account_ids"] == [4]
+
     async def test_carries_nothing_when_nothing_was_configured(self, monkeypatch):
         # The default, and the shape every schedule created before this
         # feature still has.
@@ -247,6 +262,7 @@ class TestCarriedContext:
 
         assert calls["queue"][0]["skills"] == []
         assert calls["build"][0]["connector_ids"] == []
+        assert calls["build"][0]["mail_account_ids"] == []
         assert calls["build"][0]["project_id"] is None
         assert calls["queue"][0]["files"] == []
 

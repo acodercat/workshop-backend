@@ -42,6 +42,7 @@ from app.models.schedule import (
     ScheduleSkipReason,
     ScheduleStatus,
 )
+from app.models.schedule_mail_account import ScheduleMailAccount
 from app.models.schedule_mcp_server import ScheduleMCPServer
 from app.models.session import Session
 from app.models.session_context import SessionContext
@@ -90,6 +91,7 @@ __all__ = [
     "Schedule",
     "ScheduleFrequency",
     "ScheduleMCPServer",
+    "ScheduleMailAccount",
     "ScheduleRun",
     "ScheduleSkipReason",
     "ScheduleStatus",

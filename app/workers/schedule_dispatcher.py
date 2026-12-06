@@ -56,6 +56,7 @@ from app.services.project import ownership as project_ownership
 from app.services.schedule import (
     catch_up_grace,
     connectors as schedule_connectors,
+    mail_accounts as schedule_mail_accounts,
     next_run_after,
     render_run_reminder,
 )
@@ -502,9 +503,9 @@ async def _enqueue(
         # An unattended run therefore produces a worse answer rather than an
         # error, and ``schedule_run`` cannot see the difference.
         connector_ids=await schedule_connectors.configured_ids(db, schedule.id),
-        # A schedule has no mailboxes: reading someone's mail unattended is
-        # a choice the schedule form would have to offer first.
-        mail_account_ids=[],
+        # Mailboxes likewise: the enqueue re-reads each with the user's id,
+        # and a disconnected one has already left the schedule with its row.
+        mail_account_ids=await schedule_mail_accounts.configured_ids(db, schedule.id),
         project_id=await _project_to_run_in(db, schedule),
     )
     _settle(db, schedule, occurrence, session_id=session.id)

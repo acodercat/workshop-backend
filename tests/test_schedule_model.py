@@ -10,6 +10,7 @@ from sqlalchemy import CheckConstraint, Index
 from sqlalchemy.dialects import postgresql
 
 from app.models.schedule import Schedule, ScheduleRun, ScheduleSkipReason
+from app.models.schedule_mail_account import ScheduleMailAccount
 from app.models.schedule_mcp_server import ScheduleMCPServer
 
 
@@ -119,6 +120,25 @@ class TestConnectorBinding:
     def test_one_connector_cannot_be_bound_twice(self):
         pk = ScheduleMCPServer.__table__.primary_key  # type: ignore[attr-defined]
         assert [column.name for column in pk.columns] == ["schedule_id", "mcp_server_id"]
+
+
+class TestMailboxBinding:
+    """``schedule_mail_account`` — a table for the reason Connectors are."""
+
+    def test_a_disconnected_mailbox_unbinds_itself(self):
+        fks = {
+            fk.column.table.name: fk.ondelete
+            for fk in ScheduleMailAccount.__table__.foreign_keys  # type: ignore[attr-defined]
+        }
+        assert fks == {"schedule": "CASCADE", "mail_account": "CASCADE"}
+
+    def test_the_cascade_from_mail_account_has_an_index(self):
+        index = _indexes(ScheduleMailAccount)["ix_schedule_mail_account_mail_account_id"]
+        assert [column.name for column in index.columns] == ["mail_account_id"]
+
+    def test_one_mailbox_cannot_be_bound_twice(self):
+        pk = ScheduleMailAccount.__table__.primary_key  # type: ignore[attr-defined]
+        assert [column.name for column in pk.columns] == ["schedule_id", "mail_account_id"]
 
 
 class TestProject:

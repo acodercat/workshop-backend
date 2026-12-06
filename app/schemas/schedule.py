@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.common.text import printable
 from app.common.timezones import is_known_timezone
+from app.integrations.mail.protocol import MailProvider
 from app.models.schedule import ScheduleFrequency, ScheduleSkipReason, ScheduleStatus
 from app.models.session import Tier
 from app.models.session_turn import SessionTurnStatus, TerminationReason
@@ -145,6 +146,10 @@ class ScheduleCreate(BaseModel):
     # not checked at all here, because a Connector disconnected today may
     # well be reconnected before this task next fires.
     connectors: list[int] = Field(default_factory=list, max_length=CONNECTORS_MAX)
+    # ``mail_account`` ids each firing's session starts with on, one per
+    # provider at most. Ownership is checked in the endpoint; a mailbox
+    # disconnected later drops out of the schedule with its row.
+    mail_accounts: list[int] = Field(default_factory=list, max_length=len(MailProvider))
     # Run each firing in this project. Ownership is checked in the endpoint.
     project_id: UUID | None = None
 
@@ -172,6 +177,7 @@ class ScheduleUpdate(BaseModel):
     # anyway, and the form has no per-item control to justify it.
     skills: list[str] | None = Field(default=None, max_length=SKILLS_MAX)
     connectors: list[int] | None = Field(default=None, max_length=CONNECTORS_MAX)
+    mail_accounts: list[int] | None = Field(default=None, max_length=len(MailProvider))
     status: Literal[ScheduleStatus.ACTIVE, ScheduleStatus.PAUSED] | None = None
     project_id: UUID | None = None
 
@@ -243,9 +249,11 @@ class ScheduleResponse(BaseModel):
     tier: Tier
     thinking_enabled: bool
     # What each firing will carry. ``skills`` reads straight off the row;
-    # ``connectors`` is assembled from ``schedule_mcp_server``.
+    # ``connectors`` and ``mail_accounts`` are assembled from
+    # ``schedule_mcp_server`` and ``schedule_mail_account``.
     skills: list[str]
     connectors: list[int] = Field(default_factory=list)
+    mail_accounts: list[int] = Field(default_factory=list)
     # The live project each firing runs in, or ``None`` — also when the row
     # names a project since deleted (see ``Schedule.project_id``). Assembled
     # by the endpoint, like ``connectors``.

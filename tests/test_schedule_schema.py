@@ -16,6 +16,7 @@ from datetime import date, time
 import pytest
 from pydantic import ValidationError
 
+from app.integrations.mail.protocol import MailProvider
 from app.models.schedule import ScheduleFrequency
 from app.schemas.schedule import (
     RecurrenceSpec,
@@ -160,20 +161,23 @@ class TestCreateBody:
 
 
 class TestCarriedContext:
-    """Skill picks and Connector bindings on the create/update bodies."""
+    """Skill picks, Connector and mailbox bindings on the create/update bodies."""
 
-    def test_both_default_to_empty(self):
+    def test_each_defaults_to_empty(self):
         # Every schedule created before this feature, and every one whose
         # form leaves them alone, must keep behaving exactly as it did.
         body = ScheduleCreate(prompt="x", recurrence=_spec(ScheduleFrequency.DAILY))
         assert body.skills == []
         assert body.connectors == []
+        assert body.mail_accounts == []
 
     @pytest.mark.parametrize(
         ("field", "value"),
         [
             ("skills", ["s"] * (SKILLS_MAX + 1)),
             ("connectors", list(range(CONNECTORS_MAX + 1))),
+            # One mailbox per provider: more cannot all be the user's.
+            ("mail_accounts", list(range(len(MailProvider) + 1))),
         ],
     )
     def test_the_per_turn_cost_is_bounded(self, field, value):
@@ -191,6 +195,8 @@ class TestCarriedContext:
         assert ScheduleUpdate(skills=[]).skills == []
         assert ScheduleUpdate().connectors is None
         assert ScheduleUpdate(connectors=[]).connectors == []
+        assert ScheduleUpdate().mail_accounts is None
+        assert ScheduleUpdate(mail_accounts=[]).mail_accounts == []
 
     def test_update_tells_leave_alone_apart_from_moving_out(self):
         # As on ``PATCH /sessions/{id}``: ``null`` moves the schedule out of

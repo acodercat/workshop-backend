@@ -54,8 +54,13 @@ from app.schemas.schedule import (
     UnreadCountResponse,
 )
 from app.services.connector import ownership as connector_ownership
+from app.services.mail import accounts as mail_accounts
 from app.services.project import ownership as project_ownership
-from app.services.schedule import connectors as schedule_connectors, lifecycle
+from app.services.schedule import (
+    connectors as schedule_connectors,
+    lifecycle,
+    mail_accounts as schedule_mail_accounts,
+)
 from app.services.session.creation import resolve_tier
 
 router = APIRouter(tags=["schedules"])
@@ -319,11 +324,13 @@ async def _schedule_responses(
     )
     last_runs = {row.ScheduleRun.schedule_id: _run_response(row) for row in latest}
     connectors = await schedule_connectors.configured_ids_by_schedule(db, ids)
+    mailboxes = await schedule_mail_accounts.configured_ids_by_schedule(db, ids)
     return [
         ScheduleResponse.model_validate(schedule).model_copy(
             update={
                 "last_run": last_runs.get(schedule.id),
                 "connectors": connectors.get(schedule.id, []),
+                "mail_accounts": mailboxes.get(schedule.id, []),
                 "project_id": live_project_ids[schedule.id],
             }
         )
@@ -374,6 +381,7 @@ async def create_schedule(
     connector_ids = await connector_ownership.require_owned_connectors(
         db, user_id=current_user.id, ids=body.connectors
     )
+    mailbox_ids = await mail_accounts.require_owned(db, current_user.id, body.mail_accounts)
     if body.project_id is not None:
         # Unlocked: a schedule is not something a project holds, and one
         # left naming a project deleted meanwhile simply runs in none.
@@ -383,11 +391,12 @@ async def create_schedule(
     await _assert_row_headroom(db, current_user.id)
     await _assert_activation_headroom(db, current_user.id)
     db.add(schedule)
-    # ``schedule.id`` is needed to bind the Connectors, and both must land in
-    # one commit — a schedule that exists without the Connectors it was
+    # ``schedule.id`` is needed to bind the Connectors and mailboxes, and all
+    # must land in one commit — a schedule that exists without what it was
     # created with would fire wrong until noticed.
     await db.flush()
     await schedule_connectors.replace(db, schedule.id, connector_ids)
+    await schedule_mail_accounts.replace(db, schedule.id, mailbox_ids)
     await db.commit()
     (response,) = await _schedule_responses(db, current_user.id, schedule_id=schedule.id)
     return response
@@ -452,6 +461,9 @@ async def update_schedule(
         connector_ids = await connector_ownership.require_owned_connectors(
             db, user_id=current_user.id, ids=body.connectors
         )
+    mailbox_ids: list[int] | None = None
+    if body.mail_accounts is not None:
+        mailbox_ids = await mail_accounts.require_owned(db, current_user.id, body.mail_accounts)
     moving = "project_id" in body.model_fields_set
     if moving and body.project_id is not None:
         # Unlocked, for the reason ``create`` gives.
@@ -475,11 +487,13 @@ async def update_schedule(
         schedule.skills = body.skills
     if connector_ids is not None:
         await schedule_connectors.replace(db, schedule.id, connector_ids)
+    if mailbox_ids is not None:
+        await schedule_mail_accounts.replace(db, schedule.id, mailbox_ids)
     if moving:
         schedule.project_id = body.project_id
     if body.model_fields_set:
-        # Explicit because an edit that only touched the Connectors changes
-        # no column the ``onupdate`` would see.
+        # Explicit because an edit that only touched the Connectors or
+        # mailboxes changes no column the ``onupdate`` would see.
         schedule.updated_at = func.now()
     await db.commit()
     (response,) = await _schedule_responses(db, current_user.id, schedule_id=schedule.id)
@@ -496,7 +510,8 @@ async def delete_schedule(
 ) -> None:
     """Delete a schedule and its run history.
 
-    A hard delete: ``schedule_run`` and ``schedule_mcp_server`` cascade,
+    A hard delete: ``schedule_run``, ``schedule_mcp_server`` and
+    ``schedule_mail_account`` cascade,
     which is the wanted answer — the history and configuration of a schedule
     the owner removed is not something they asked to keep. Sessions the
     schedule already produced are untouched: nothing on ``session``
