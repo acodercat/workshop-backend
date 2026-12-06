@@ -197,6 +197,14 @@ class ComposioMailOutbox:
         if attachments:
             staged = await self._staged(TOOLKITS[mailbox.provider], slug, attachments)
             arguments = arguments | {"attachment": staged}
+        # ``execute`` first reads the tool's definition, when this process has
+        # not yet, and a failure there would read as a send that may be out.
+        # Read here instead, where nothing has been sent: a request more per
+        # call, for a draft that stays retryable when Composio is unreachable.
+        await call_composio(
+            lambda: self._client.tools.get(user_id=mailbox.owner_id, slug=slug),
+            lambda error: MailOutboxUnavailable(f"{slug}: definition: {type(error).__name__}"),
+        )
         result = await call_composio(
             lambda: self._client.tools.execute(
                 slug,

@@ -12,7 +12,6 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
     MailAccountNotFoundError,
@@ -30,6 +29,7 @@ from app.services.mail import accounts
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
 from tests.composio_fakes import FakeAccounts, connected_account
+from tests.db_fakes import refusal
 from tests.redis_fakes import FakeRedis
 
 USER_ID = 7
@@ -192,9 +192,7 @@ class TestFinishing:
         redis = FakeRedis()
         await _begun(redis)
         composio.accounts["ca_1"] = _mailbox_grant()
-        conflict = IntegrityError(
-            "INSERT", {}, Exception('violates "uq_mail_account_user_id_provider"')
-        )
+        conflict = refusal("uq_mail_account_user_id_provider")
 
         with pytest.raises(MailConnectionSupersededError):
             await _finish(_db(flush_error=conflict), redis)

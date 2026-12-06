@@ -19,7 +19,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import release_connection
+from app.database import release_connection, violated_constraint
 from app.errors import (
     MailAccountNotFoundError,
     MailAuthorizationExpiredError,
@@ -175,7 +175,7 @@ async def finish_connection(
             # Nothing to lock while the row does not exist yet, so two
             # finishes can both insert; the second runs into the
             # one-per-provider rule.
-            if _ONE_PER_PROVIDER not in str(error.orig):
+            if violated_constraint(error) != _ONE_PER_PROVIDER:
                 raise
             raise MailConnectionSupersededError("The mailbox was connected concurrently") from None
     await composio_grants.commit_or_revoke(db, grant)

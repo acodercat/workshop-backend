@@ -39,7 +39,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.pagination import paginate
-from app.database import release_connection
+from app.database import release_connection, violated_constraint
 from app.errors import (
     EmailAttachmentUnavailableError,
     EmailDraftAlreadyHandledError,
@@ -245,7 +245,7 @@ async def act_on_draft(
         await db.commit()
     except IntegrityError as error:
         await db.rollback()
-        if _ONE_CLICK_PER_DRAFT not in str(error.orig):
+        if violated_constraint(error) != _ONE_CLICK_PER_DRAFT:
             raise
         raise EmailDraftAlreadyHandledError("This draft has already been handled") from None
 
@@ -329,6 +329,11 @@ def _report(outcome: EmailDraftOutcome) -> str:
     name = _PROVIDER_NAMES[outcome.provider]
     call = f"the email you drafted in call {outcome.tool_use_id}"
     if outcome.status is EmailDraftOutcomeStatus.PENDING:
+        if outcome.action is EmailDraftAction.SAVE:
+            return (
+                f"The user tried to save {call} to their {name} drafts; whether it was "
+                "saved is unknown — they can check their Drafts folder."
+            )
         return (
             f"The user tried to send {call} from {name}; whether it went out is "
             "unknown — they were asked to check their Sent folder. Do not offer to "

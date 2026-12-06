@@ -98,7 +98,9 @@ class EmailDraftDecision(BaseModel):
     action: EmailDraftAction
     to: list[MailAddress] = Field(default_factory=list, max_length=MAX_MAIL_RECIPIENTS)
     cc: list[MailAddress] = Field(default_factory=list, max_length=MAX_MAIL_RECIPIENTS)
-    subject: str = Field(default="", max_length=300)
+    # One header line: a line break would start another header (a ``Bcc:``
+    # an injected message asked for) that the card's one-line field hides.
+    subject: str = Field(default="", max_length=300, pattern=r"^[^\x00-\x1f\x7f]*$")
     body: str = Field(max_length=50_000)
     # The draft's attachments the user kept, by file key; [] for none. Only
     # the draft's own can be named here — the user can drop one, not add one.

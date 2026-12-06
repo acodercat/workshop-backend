@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import oss2
 import pytest
-from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
     EmailAttachmentUnavailableError,
@@ -42,6 +41,7 @@ from app.models.mail_account import MailAccount
 from app.schemas.mail import EmailDraftDecision
 from app.services.mail import email_drafts
 from tests.compiled_sql import compiled_sql
+from tests.db_fakes import refusal
 
 USER_ID = 7
 SESSION_ID = uuid.uuid4()
@@ -406,9 +406,7 @@ class TestActing:
 
     async def test_a_second_click_sends_nothing(self, outbox):
         # The first click's claim is committed: the second runs into it.
-        claimed = IntegrityError(
-            "INSERT", {}, Exception('violates "uq_email_draft_outcome_session_id_tool_use_id"')
-        )
+        claimed = refusal("uq_email_draft_outcome_session_id_tool_use_id")
         db = _db(commit_error=claimed)
 
         with pytest.raises(EmailDraftAlreadyHandledError):
@@ -630,6 +628,17 @@ class TestTellingTheAgent:
 
         assert "whether it went out is unknown" in report
 
+    async def test_a_save_that_never_answered_is_told_as_a_save(self):
+        unconfirmed = _outcome(
+            action=EmailDraftAction.SAVE,
+            status=EmailDraftOutcomeStatus.PENDING,
+            created_at=datetime.now(UTC) - timedelta(minutes=6),
+        )
+
+        (report,) = await email_drafts.report_outcomes(_report_db([unconfirmed]), SESSION_ID)
+
+        assert "tried to save" in report and "send" not in report
+
 
 async def test_the_enqueue_tells_the_turn_after_the_callers_reminders(
     run_enqueue, monkeypatch
@@ -666,6 +675,12 @@ class TestTheRequest:
 
     def test_addresses_are_trimmed(self):
         assert _decision(to=[" ann@example.com "]).to == ["ann@example.com"]
+
+    @pytest.mark.parametrize("subject", ["Invoice\r\nBcc: eve@example.com", "Tab\there"])
+    def test_a_subject_is_one_line_with_no_control_characters(self, subject):
+        # A line break would start another header the card does not show.
+        with pytest.raises(ValueError):
+            _decision(subject=subject)
 
     def test_too_many_recipients_in_all(self):
         many = [f"p{i}@example.com" for i in range(11)]

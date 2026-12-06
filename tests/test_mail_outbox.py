@@ -28,9 +28,17 @@ OUTLOOK = Mailbox(provider=MailProvider.OUTLOOK, account_id="ca_2", owner_id="u:
 
 
 class FakeTools:
-    def __init__(self, answers: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, answers: dict[str, Any] | None = None, definition: Exception | None = None
+    ) -> None:
         self.answers = answers or {}
+        self.definition = definition
         self.calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+
+    def get(self, user_id: str, *, slug: str) -> list[Any]:
+        if self.definition is not None:
+            raise self.definition
+        return []
 
     def execute(self, slug: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
         self.calls.append((slug, arguments, kwargs))
@@ -52,8 +60,10 @@ class FakeFiles:
         return SimpleNamespace(key=f"req/{name}", new_presigned_url=f"https://storage.test/{name}")
 
 
-def _outbox(answers: dict[str, Any] | None = None) -> tuple[ComposioMailOutbox, FakeTools]:
-    tools = FakeTools(answers)
+def _outbox(
+    answers: dict[str, Any] | None = None, definition: Exception | None = None
+) -> tuple[ComposioMailOutbox, FakeTools]:
+    tools = FakeTools(answers, definition)
     http = SimpleNamespace(files=FakeFiles())
     client: Any = SimpleNamespace(tools=tools, client=http)
     return ComposioMailOutbox(client), tools
@@ -289,5 +299,16 @@ async def test_an_upload_refused_sends_nothing(monkeypatch):
 
     with pytest.raises(MailOutboxUnavailable):
         await outbox.send(GMAIL, _mail(attachments=(REPORT,)))
+
+    assert tools.calls == []
+
+
+async def test_a_definition_composio_cannot_give_sends_nothing() -> None:
+    # Before the call: nothing is out, so the draft stays retryable rather
+    # than locked as maybe sent.
+    outbox, tools = _outbox(definition=composio_client.APIConnectionError(request=_REQUEST))
+
+    with pytest.raises(MailOutboxUnavailable):
+        await outbox.send(GMAIL, _mail())
 
     assert tools.calls == []

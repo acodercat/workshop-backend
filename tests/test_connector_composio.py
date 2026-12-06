@@ -14,7 +14,6 @@ import sys
 from argparse import Namespace
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -57,6 +56,7 @@ from app.services.localized_text import DEFAULT_LOCALE
 from scripts import manage_connector_catalog as script
 from tests.compiled_sql import compiled_sql
 from tests.composio_fakes import FakeAccounts, connected_account
+from tests.db_fakes import refusal
 from tests.redis_fakes import FakeRedis
 
 USER_ID = 7
@@ -484,19 +484,12 @@ class TestAdding:
         db.add.assert_not_called()
 
 
-def _refusal(constraint: str) -> IntegrityError:
-    """What the driver raises when ``constraint`` refuses a write."""
-    orig = Exception("constraint violated")
-    orig.diag = SimpleNamespace(constraint_name=constraint)  # type: ignore[attr-defined]
-    return IntegrityError("INSERT", {}, orig)
-
-
 class TestALostRace:
     """A concurrent add that got there first is refused by the constraint,
     and read as the conflict it names."""
 
     async def _committed(self, constraint: str) -> None:
-        db = MagicMock(commit=AsyncMock(side_effect=_refusal(constraint)), rollback=AsyncMock())
+        db = MagicMock(commit=AsyncMock(side_effect=refusal(constraint)), rollback=AsyncMock())
         await endpoint._commit_or_conflict(db, _connector())
 
     async def test_for_the_app(self):

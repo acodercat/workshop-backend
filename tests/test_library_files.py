@@ -22,15 +22,9 @@ from app.services import file_storage
 from app.services.library import files as library_files
 from app.services.session import files as session_files
 from tests.compiled_sql import compiled_sql
+from tests.db_fakes import refusal
 
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
-
-
-def _refusal(constraint: str) -> IntegrityError:
-    """What the driver raises when ``constraint`` refuses a write."""
-    orig = Exception("constraint violated")
-    orig.diag = SimpleNamespace(constraint_name=constraint)  # type: ignore[attr-defined]
-    return IntegrityError("INSERT", {}, orig)
 
 
 class _Db:
@@ -173,7 +167,7 @@ class TestAdd:
 
     async def test_a_save_of_the_name_that_landed_first_is_a_conflict(self, steps) -> None:
         # Clearing the tag cannot be taken back, so the index refuses first.
-        steps.db.refusal = _refusal("uq_library_file_user_id_filename_live")
+        steps.db.refusal = refusal("uq_library_file_user_id_filename_live")
         with pytest.raises(LibraryFileNameConflictError):
             await library_files.add(steps.db, 7, _upload())
         assert "cleared" not in steps.db.steps
@@ -191,11 +185,11 @@ class TestRename:
         assert file.filename == "b.md"
 
     async def test_a_name_another_file_has_is_a_conflict(self) -> None:
-        db = _Db(refusal=_refusal("uq_library_file_user_id_filename_live"))
+        db = _Db(refusal=refusal("uq_library_file_user_id_filename_live"))
         with pytest.raises(LibraryFileNameConflictError):
             await library_files.rename(db, LibraryFile(id=5, filename="a.md"), "b.md")
 
     async def test_another_constraints_refusal_is_not_read_as_one(self) -> None:
-        db = _Db(refusal=_refusal("ck_library_file_origin_session_consistent"))
+        db = _Db(refusal=refusal("ck_library_file_origin_session_consistent"))
         with pytest.raises(IntegrityError):
             await library_files.rename(db, LibraryFile(id=5, filename="a.md"), "b.md")
