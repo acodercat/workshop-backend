@@ -16,7 +16,7 @@ for that case, invoked by the credit sweeper (the one background process
 guaranteed to keep running) once a reservation has sat OPEN past its
 ``expires_at`` — the "the worker is definitively gone" signal. It flips
 the stranded turn **and** its session to ``FAILED`` so the session stops
-being a zombie, composed into the sweeper's refund transaction so money
+being a zombie, composed into the sweeper's settle transaction so money
 and lifecycle reconcile atomically.
 
 :func:`cancel_unclaimed_turn` is the same mechanism turned toward a
@@ -26,7 +26,9 @@ mid-deploy). The cancel endpoint's pub/sub signal only reaches a worker
 that has already *claimed* the turn, so an unclaimed turn's cancel would
 otherwise be dropped and the turn later claimed and billed. It flips the
 ``PENDING`` turn + session → ``CANCELLED`` and refunds, synchronously in
-the request.
+the request. A claimed turn's stop is not a terminal write here:
+:func:`record_cancel_request` only records it on the turn, for its worker
+to read with its next lease renewal should the pub/sub signal be lost.
 
 **Why this is safe against a still-alive worker.** The worker's terminal
 writes are fenced on ``worker_id = ? AND status = RUNNING`` (turn) and
@@ -71,8 +73,13 @@ async def fail_abandoned_turn(
 
     Flips the session's single non-terminal turn → ``FAILED`` and, **iff**
     that flip touched a row, the parent session → ``FAILED`` — so the two
-    never diverge. Runs in the caller's transaction without committing, so
-    it composes atomically with the sweeper's ``refund_reservation``.
+    never diverge. The turn is billed for what its worker last reported, as
+    the worker's own lease recovery bills it: the ``interim_*`` tokens,
+    copied into the columns settle reads, and the time up to that report
+    (``interim_reported_at`` as ``terminated_at``) — not the hours it then
+    sat dead. A turn never claimed or never renewed reported nothing, and
+    settles as a refund. Runs in the caller's transaction without committing,
+    so it composes atomically with the sweeper's settle.
 
     The turn flip is gated on a dead / absent lease
     (``lease_expires_at IS NULL OR < now()``): a worker actively
@@ -101,8 +108,10 @@ async def fail_abandoned_turn(
         .values(
             status=SessionTurnStatus.FAILED,
             termination_reason=TerminationReason.WORKER_LOST,
+            input_tokens=SessionTurn.interim_input_tokens,
+            output_tokens=SessionTurn.interim_output_tokens,
             lease_expires_at=None,
-            terminated_at=func.now(),
+            terminated_at=func.coalesce(SessionTurn.interim_reported_at, func.now()),
         )
     )
     if turn_result.rowcount == 0:  # type: ignore[attr-defined]  # UPDATE returns a CursorResult
@@ -124,6 +133,30 @@ async def fail_abandoned_turn(
         session_id,
     )
     return True
+
+
+async def record_cancel_request(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    reason: TerminationReason,
+) -> None:
+    """Record a stop for the session's running turn (``cancel_reason``).
+
+    Its worker reads the column with each lease renewal and stops the turn.
+    The ``cancel:*`` publish the caller sends after committing delivers the
+    stop at once; this is what delivers it when that message is lost —
+    pub/sub keeps nothing for a subscriber that is reconnecting. Runs in the
+    caller's transaction without committing.
+    """
+    await db.execute(
+        update(SessionTurn)
+        .where(
+            SessionTurn.session_id == session_id,
+            SessionTurn.status == SessionTurnStatus.RUNNING,
+        )
+        .values(cancel_reason=reason)
+    )
 
 
 async def cancel_unclaimed_turn(

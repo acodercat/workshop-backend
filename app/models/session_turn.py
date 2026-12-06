@@ -219,12 +219,17 @@ class SessionTurn(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Interim usage report — cumulative tokens consumed *so far*, updated
     # by the worker's lease heartbeat while the turn runs (OCS-style
-    # "interim update"). Best-effort telemetry for the backend's budget
-    # enforcer, NEVER read by settle: billing only trusts the fenced
-    # terminal ``input_tokens`` / ``output_tokens`` above. ``NULL`` until
-    # the first heartbeat of a claimed turn.
+    # "interim update"), and when it last did. Read by the backend's budget
+    # enforcer, never by settle, which reads ``input_tokens`` /
+    # ``output_tokens`` and ``terminated_at``: the fenced terminal write
+    # fills those, and a turn whose worker was lost has this report copied
+    # into them, so it is billed for what it reported, up to when it did.
+    # ``NULL`` until the first heartbeat of a claimed turn.
     interim_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     interim_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    interim_reported_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
     status: Mapped[SessionTurnStatus] = mapped_column(
         # ``values_callable`` keeps the Postgres enum holding the
         # ``.value`` strings (default would use Python member names,
@@ -244,6 +249,22 @@ class SessionTurn(Base):
     # unknowable). Plain VARCHAR on the DB side (no native enum / CHECK) so
     # a new reason is a code change, not a migration.
     termination_reason: Mapped[TerminationReason | None] = mapped_column(
+        SAEnum(
+            TerminationReason,
+            native_enum=False,
+            create_constraint=False,
+            length=32,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
+        nullable=True,
+    )
+    # A stop someone asked for, and why: set on a RUNNING turn by the cancel
+    # endpoint (:func:`~app.services.session.recovery.record_cancel_request`).
+    # The worker reads it with each lease renewal and stops the turn as the
+    # ``cancel:*`` message would have — the message is pub/sub, lost if sent
+    # while its subscription reconnects. The turn's ``termination_reason``
+    # records how it actually ended.
+    cancel_reason: Mapped[TerminationReason | None] = mapped_column(
         SAEnum(
             TerminationReason,
             native_enum=False,
@@ -278,8 +299,10 @@ class SessionTurn(Base):
         nullable=False,
     )
     # Set to ``now()`` on the terminal write (COMPLETE / CANCELLED /
-    # FAILED); NULL while PENDING / RUNNING. Anchors duration math —
-    # distinct from ``updated_at``, which lease heartbeats also bump.
+    # FAILED) — for a turn whose worker was lost, to its last usage report
+    # (``interim_reported_at``); NULL while PENDING / RUNNING. Anchors
+    # duration math — distinct from ``updated_at``, which lease heartbeats
+    # also bump.
     terminated_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=True,

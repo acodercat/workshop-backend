@@ -43,7 +43,8 @@ Sweep eligibility (per reservation row, ``state='OPEN'``):
   before its terminal flip, or the fleet is down and the turn was never
   claimed) → terminalize the stranded turn + session to FAILED
   (:func:`~app.services.session.recovery.fail_abandoned_turn`) so it
-  stops being a zombie, then refund — atomically — and announce
+  stops being a zombie, then settle it on the usage its worker last
+  reported, a refund if none — atomically — and announce
   ``FAILED`` to the owner's open clients, since no worker will. Left OPEN
   if a worker still holds a live lease.
 - Otherwise (turn still running, not yet expired) → leave open.
@@ -224,17 +225,14 @@ async def _process_one(candidate: tuple, redis: aioredis.Redis) -> bool:
                 # session: the worker is gone (crashed before its terminal
                 # write, or the fleet is down and the turn was never
                 # claimed). Terminalize the stranded turn + session to FAILED
-                # so it stops being a zombie, THEN refund — same commit, so
-                # lifecycle and money reconcile atomically. A False return
-                # means a worker still holds a live lease; leave it OPEN for
-                # the next sweep rather than refund a turn that may finish.
+                # so it stops being a zombie, THEN settle it on what its
+                # worker last reported (a refund if nothing) — same commit,
+                # so lifecycle and money reconcile atomically. A False return means a
+                # worker still holds a live lease; leave it OPEN for the
+                # next sweep rather than settle a turn that may finish.
                 if not await fail_abandoned_turn(db, session_id=session_id):
                     return False
-                await credits.refund_reservation(
-                    db,
-                    reservation_id=reservation_id,
-                    reason={"cause": "sweeper_expired_no_terminal"},
-                )
+                await credits.settle_open_for_session(db, session_id)
                 await db.commit()
                 await publish_session_status(
                     redis,

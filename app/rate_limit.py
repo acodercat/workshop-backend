@@ -8,18 +8,21 @@ The key is the **principal** when one is present, falling back to the
 **client IP** — see :func:`_rate_limit_key`. Keying on the principal (not
 the IP) is the standard fix for NAT/CGNAT: hundreds of real users behind
 one school / corporate / mobile-carrier egress IP otherwise share a single
-bucket and throttle each other. A principal is a customer (``user:{id}``)
-or a console operator (``staff:{id}``), once authenticated; or, on the
-sign-in and account endpoints, the account a request names
-(``account:{email}``) — what a brute force or a flood of codes is aimed
-at, so it is what those limits count. All are stamped by
+bucket and throttle each other. A principal is a customer
+(``user:{username}``) or a console operator (``staff:{id}``), once
+authenticated; or, on the sign-in and account endpoints, the account a
+request names (``account:{email}``) — what a brute force or a flood of
+codes is aimed at, so it is what those limits count. All are stamped by
 :func:`set_rate_limit_principal`.
 
-That holds for **decorated** limits, which slowapi checks inside the
-endpoint, after the auth dependency has run. The global floor
-(``default_limits``, applied by the middleware in :mod:`app.asgi`) runs
-before any dependency and so always keys on the IP. It is sized as a
-floor accordingly — every limit that matters is a decorator.
+Decorated limits are checked inside the endpoint, after the auth
+dependency has stamped the principal. The global floor (``default_limits``,
+applied by the middleware in :mod:`app.asgi`) runs before any dependency,
+so for it the key reads the user from the request's access token
+(signature and expiry only — it limits, it does not authenticate), and
+only an anonymous request keys on its IP. The middleware skips every
+decorated route, so the floor covers exactly the undecorated ones. A limit
+meant per address whoever asks says so: ``key_func=address_key``.
 
 Counters are stored in **Redis** (``settings.redis_url``), not in
 process memory. With multiple uvicorn workers / hosts an in-memory
@@ -37,10 +40,12 @@ from typing import Literal
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from jwt.exceptions import InvalidTokenError
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from app.services.identity.tokens import read_access_token
 from config import settings
 
 
@@ -63,16 +68,23 @@ def _client_ip(request: Request) -> str:
     return get_remote_address(request)
 
 
-def set_rate_limit_principal(
-    request: Request, kind: Literal["user", "staff", "account"], id_: object
-) -> None:
+PrincipalKind = Literal["user", "staff", "account"]
+
+
+def _principal(kind: PrincipalKind, id_: object) -> str:
+    return f"{kind}:{id_}"
+
+
+def set_rate_limit_principal(request: Request, kind: PrincipalKind, id_: object) -> None:
     """Record the identity slowapi should key on.
 
     Called by the authentication dependencies in :mod:`app.auth` once a
     Bearer token is validated, and by the sign-in and account endpoints
     (:mod:`app.api.public.auth`) with the account the request names.
-    ``kind`` namespaces the id — ``"user"`` for customers, ``"staff"`` for
-    console operators, ``"account"`` for an email not yet signed in — so
+    ``kind`` namespaces the id — ``"user"`` for customers (by username, the
+    one id their token carries, so the floor that reads it counts the same
+    user), ``"staff"`` for console operators, ``"account"`` for an email not
+    yet signed in — so
     the id spaces cannot collide in the shared Redis keyspace, and none can
     collide with the ``ip:`` fallback. The ``Literal`` is the registry of
     principal kinds: a new surface extends it here, visibly, rather than
@@ -82,7 +94,7 @@ def set_rate_limit_principal(
     raw id and never pre-format the key themselves; two places building
     the same string is how a key ends up prefixed twice.
     """
-    request.state.rate_limit_principal = f"{kind}:{id_}"
+    request.state.rate_limit_principal = _principal(kind, id_)
 
 
 def address_key(request: Request) -> str:
@@ -91,19 +103,35 @@ def address_key(request: Request) -> str:
     return f"ip:{_client_ip(request)}"
 
 
+def _token_user(request: Request) -> str | None:
+    """The username a request's Bearer access token was signed for, if it
+    carries a valid one."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return None
+    try:
+        return read_access_token(token).username
+    except InvalidTokenError:
+        return None
+
+
 def _rate_limit_key(request: Request) -> str:
     """Rate-limit key: the principal if known, else the IP.
 
     :func:`set_rate_limit_principal` stamps the principal in a dependency,
     and FastAPI resolves dependencies before a decorated limit evaluates
-    this key — so such a request keys on ``user:{id}`` / ``staff:{id}`` /
-    ``account:{email}`` and is immune to NAT-shared IPs, while any other
-    anonymous request, and the middleware's global floor, key on
-    ``ip:{addr}``.
+    this key — so such a request keys on ``user:{username}`` /
+    ``staff:{id}`` / ``account:{email}``. The middleware's global floor runs
+    before any dependency, so there the user comes from the access token
+    itself. Either way NAT-shared addresses do not share a bucket; only an
+    anonymous request keys on ``ip:{addr}``.
     """
     principal = getattr(request.state, "rate_limit_principal", None)
     if principal is not None:
         return principal
+    username = _token_user(request)
+    if username is not None:
+        return _principal("user", username)
     return address_key(request)
 
 

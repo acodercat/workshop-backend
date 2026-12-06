@@ -6,7 +6,8 @@ Entry points:
   post the two settle ledger rows and flip state. **Idempotent** —
   re-entry on an already-settled reservation is a no-op.
 - :func:`refund_reservation` — full refund (zero actual cost). Used
-  for crashed / cancelled / lost-worker turns.
+  for turns with no measured usage, and reservations whose session is
+  gone.
 - :func:`settle_open_for_session` — settle the single OPEN reservation
   for one session, if any. Called by the background sweeper (poll)
   and subscriber (push) when a terminal session is detected.
@@ -105,8 +106,9 @@ async def _read_usage_and_duration_from_session_turn(
 
     - the turn row no longer exists (cascade delete);
     - the row exists but tokens are ``NULL`` — meaning no usage was
-      *measured*: the worker died before the fenced terminal write, or
-      the runner's finally-fallback failed the turn with ``usage=None``.
+      *measured*: the turn ended before any metered call, or its worker
+      was lost before reporting any (a lost turn otherwise carries the
+      usage its last lease renewal reported).
 
     Both cases route to refund — the user shouldn't pay for a turn
     whose cost we can't measure. Note a FAILED turn *with* measured usage

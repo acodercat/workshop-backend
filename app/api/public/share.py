@@ -49,7 +49,7 @@ from app.errors import ShareNotFoundError
 from app.models.message import Message
 from app.models.session import Session
 from app.models.session_share import SessionShare
-from app.rate_limit import limiter
+from app.rate_limit import address_key, limiter
 from app.schemas.file import DownloadUrlResponse, PreviewUrlResponse
 from app.schemas.session import MessageResponse
 from app.schemas.session_share import (
@@ -169,7 +169,7 @@ async def get_share(
     response_model=ShareAccessTokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit(settings.rate_limit_share_unlock)
+@limiter.limit(settings.rate_limit_share_unlock, key_func=address_key)
 async def create_share_access_token(
     request: Request,
     token: str,

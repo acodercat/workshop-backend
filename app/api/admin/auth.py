@@ -19,7 +19,7 @@ from app.api.admin.dependencies import caller_ip
 from app.api.dependencies import get_db
 from app.auth import authenticate_staff, create_staff_access_token, is_staff_active
 from app.errors import StaffCredentialsError
-from app.rate_limit import limiter
+from app.rate_limit import address_key, limiter
 from app.schemas.admin.auth import StaffLoginRequest, StaffTokenResponse
 from app.schemas.admin.staff import StaffProfileResponse
 from config import settings
@@ -30,7 +30,7 @@ router = APIRouter(tags=["auth"])
 
 
 @router.post("/auth/access-tokens", response_model=StaffTokenResponse)
-@limiter.limit(settings.rate_limit_admin_login)
+@limiter.limit(settings.rate_limit_admin_login, key_func=address_key)
 async def sign_in(
     request: Request,
     body: StaffLoginRequest,

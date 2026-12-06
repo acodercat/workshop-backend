@@ -22,7 +22,7 @@ from app.errors import StaffAuthenticationError, UserAuthenticationError
 from app.rate_limit import set_rate_limit_principal
 from app.services.identity import sessions as identity_sessions
 from app.services.identity.provider import MeetingIdentityProvider
-from app.services.identity.tokens import is_user_active
+from app.services.identity.tokens import is_user_active, read_access_token
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -200,25 +200,14 @@ async def _live_session(
     """
     unauthenticated = UserAuthenticationError(_UNAUTHENTICATED)
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+        # A scoped token (share-view, staff) reaching here is a caller
+        # mistake at best, an attempted privilege escalation at worst;
+        # refused like any other, without distinguishing the two.
+        claims = read_access_token(token)
     except InvalidTokenError as exc:
         logger.info("Rejected token: %s: %s", type(exc).__name__, exc)
         raise unauthenticated
-
-    if "scope" in payload:
-        # A scoped token (share-view, staff) reaching the user-auth path is
-        # a caller mistake at best, an attempted privilege escalation at
-        # worst. Refuse without distinguishing the two.
-        raise unauthenticated
-
-    username = payload.get("sub")
-    sid = payload.get("sid")
-    if not isinstance(username, str) or not isinstance(sid, str):
-        raise unauthenticated
-    try:
-        session_id = uuid.UUID(sid)
-    except ValueError:
-        raise unauthenticated
+    username, session_id = claims.username, claims.session_id
 
     row = (
         await db.execute(
@@ -260,7 +249,7 @@ async def authenticate_session(
     :func:`app.rate_limit.set_rate_limit_principal`.
     """
     principal = await _authenticate(db, token, provider)
-    set_rate_limit_principal(request, "user", principal.user.id)
+    set_rate_limit_principal(request, "user", principal.user.username)
     return principal
 
 
@@ -276,7 +265,7 @@ async def authenticate_for_sign_out(
     nothing is gained by confirming a session that is about to end.
     """
     session, user, _ = await _live_session(db, token)
-    set_rate_limit_principal(request, "user", user.id)
+    set_rate_limit_principal(request, "user", user.username)
     return Principal(user=user, session_id=session.id)
 
 

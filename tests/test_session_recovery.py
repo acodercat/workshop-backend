@@ -8,8 +8,13 @@ RUNNING-guarded session flip) are asserted in isolation.
 
 import uuid
 
+from app.models.session_turn import TerminationReason
 from app.services.session import recovery
-from app.services.session.recovery import cancel_unclaimed_turn, fail_abandoned_turn
+from app.services.session.recovery import (
+    cancel_unclaimed_turn,
+    fail_abandoned_turn,
+    record_cancel_request,
+)
 from tests.compiled_sql import compiled_sql
 
 
@@ -68,7 +73,11 @@ async def test_turn_update_excludes_live_leases_and_terminal_turns() -> None:
     # sets terminated_at).
     assert "status='FAILED'" in turn_sql
     assert "lease_expires_at=NULL" in turn_sql
-    assert "terminated_at=now()" in turn_sql
+    # Billed for what its worker last reported, tokens and time alike — not
+    # refunded, and not for the hours it then sat dead.
+    assert "input_tokens=session_turn.interim_input_tokens" in turn_sql
+    assert "output_tokens=session_turn.interim_output_tokens" in turn_sql
+    assert "terminated_at=coalesce(session_turn.interim_reported_at, now())" in turn_sql
 
 
 async def test_session_flip_is_running_guarded() -> None:
@@ -82,6 +91,22 @@ async def test_session_flip_is_running_guarded() -> None:
     assert "status = 'RUNNING'" in session_sql
     assert "'FAILED'" in session_sql
     assert str(session_id) in session_sql
+
+
+# --- record_cancel_request (the stop a running turn's worker reads back) ---
+
+
+async def test_a_requested_stop_is_recorded_on_the_running_turn_only() -> None:
+    db = _FakeDb(rowcounts=[1])
+    session_id = uuid.uuid4()
+
+    await record_cancel_request(db, session_id=session_id, reason=TerminationReason.USER_CANCELLED)
+
+    sql = compiled_sql(db.statements[0])
+    assert "cancel_reason='user_cancelled'" in sql
+    # A PENDING turn is cancelled outright instead (cancel_unclaimed_turn);
+    # a terminal one is not the request's to touch.
+    assert "status = 'RUNNING'" in sql
 
 
 # --- cancel_unclaimed_turn (user stops a turn still PENDING in the queue) ---

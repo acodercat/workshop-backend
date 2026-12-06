@@ -5,9 +5,11 @@ Minted at sign-in (:mod:`.signin`); read back on every request by
 """
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 import jwt
+from jwt.exceptions import InvalidTokenError
 
 from app.models.user import User, UserStatus
 from config import settings
@@ -23,6 +25,32 @@ def is_user_active(user: User) -> bool:
     the same opaque 401 as a bad one.
     """
     return user.status is UserStatus.ACTIVE
+
+
+@dataclass(frozen=True)
+class AccessTokenClaims:
+    """What an access token says: the user, and the session it names."""
+
+    username: str
+    session_id: uuid.UUID
+
+
+def read_access_token(token: str) -> AccessTokenClaims:
+    """The claims of a user access token this server signed and that has not
+    expired — checked against nothing else, so not yet a signed-in user
+    (:mod:`app.auth` checks the session row).
+
+    Raises ``InvalidTokenError`` for anything else, a scoped token included:
+    share-view and staff tokens carry a ``scope`` and name no user.
+    """
+    payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+    username, sid = payload.get("sub"), payload.get("sid")
+    if "scope" in payload or not isinstance(username, str) or not isinstance(sid, str):
+        raise InvalidTokenError("not a user access token")
+    try:
+        return AccessTokenClaims(username=username, session_id=uuid.UUID(sid))
+    except ValueError as error:
+        raise InvalidTokenError("malformed session id") from error
 
 
 def create_access_token(*, username: str, session_id: uuid.UUID, expires_at: datetime) -> str:

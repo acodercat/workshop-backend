@@ -115,9 +115,9 @@ async def test_process_one_settles_when_live_status_terminal(monkeypatch) -> Non
     assert calls["refund"] == []
 
 
-async def test_process_one_refunds_expired_dead_worker(monkeypatch) -> None:
-    # Live status still RUNNING + expired + no live lease → terminalize and
-    # refund.
+async def test_process_one_settles_expired_dead_worker(monkeypatch) -> None:
+    # Live status still RUNNING + expired + no live lease → terminalize, then
+    # settle on the usage the turn last reported (a refund when none).
     session_id = uuid4()
     calls = _patch_process_one(
         monkeypatch,
@@ -129,8 +129,8 @@ async def test_process_one_refunds_expired_dead_worker(monkeypatch) -> None:
 
     assert touched is True
     assert calls["fail"] == [session_id]
-    assert calls["refund"] == [2]
-    assert calls["settle"] == []
+    assert calls["settle"] == [session_id]
+    assert calls["refund"] == []
 
 
 async def test_a_recovered_session_is_announced_failed(monkeypatch) -> None:

@@ -26,12 +26,14 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.api.dependencies import get_db, get_redis
 from app.api.public import session as session_api
 from app.auth import authenticate_and_get_user
 from app.exception_handlers import install_error_handlers
 from app.models.session import Session, SessionStatus
+from app.models.session_turn import TerminationReason
 from app.models.user import User
 from app.rate_limit import limiter
 
@@ -62,6 +64,7 @@ def _app(monkeypatch, status: SessionStatus, redis) -> TestClient:
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(session_api, "hold_queue", AsyncMock())
+    monkeypatch.setattr(session_api, "record_cancel_request", AsyncMock())
 
     app = FastAPI()
     install_error_handlers(app)
@@ -155,6 +158,7 @@ def test_stopping_a_running_session_holds_its_queue(monkeypatch):
     client = _app(monkeypatch, SessionStatus.RUNNING, redis)
     client.app.dependency_overrides[get_db] = lambda: db
     session_api.hold_queue.side_effect = lambda *_args: calls.append("hold")
+    session_api.record_cancel_request.side_effect = lambda *_args, **_kwargs: calls.append("record")
 
     response = client.post(f"/sessions/{SESSION_ID}/cancel")
 
@@ -164,4 +168,32 @@ def test_stopping_a_running_session_holds_its_queue(monkeypatch):
     # here and the hold.
     assert session_api._get_or_404.await_args.kwargs == {"for_update": True}
     session_api.hold_queue.assert_awaited_once_with(db, SESSION_ID)
-    assert calls == ["hold", "commit", "publish"]
+    assert calls == ["hold", "record", "commit", "publish"]
+
+
+def test_a_running_turns_stop_is_recorded_on_it(monkeypatch):
+    """The worker reads it back with its next lease renewal: the publish is
+    pub/sub, lost while the worker's subscription reconnects."""
+    db = AsyncMock()
+    client = _app(monkeypatch, SessionStatus.RUNNING, AsyncMock())
+    client.app.dependency_overrides[get_db] = lambda: db
+
+    client.post(f"/sessions/{SESSION_ID}/cancel")
+
+    session_api.record_cancel_request.assert_awaited_once_with(
+        db, session_id=SESSION_ID, reason=TerminationReason.USER_CANCELLED
+    )
+
+
+def test_a_failed_publish_is_not_an_error(monkeypatch):
+    """The stop is committed on the turn by then, and reaches the worker
+    with its next renewal; answering 500 would tell the user it failed."""
+    redis = AsyncMock()
+    redis.publish.side_effect = RedisConnectionError("down")
+
+    response = _app(monkeypatch, SessionStatus.RUNNING, redis).post(
+        f"/sessions/{SESSION_ID}/cancel"
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"already_stopped": False}

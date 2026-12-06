@@ -14,14 +14,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits import parse_many
-from limits.storage import MemoryStorage
-from limits.strategies import FixedWindowRateLimiter
 
 from app.api.dependencies import get_db, get_identity_provider
 from app.api.public import auth as public_auth
 from app.errors import InvalidCredentialsError
 from app.exception_handlers import install_error_handlers
-from app.rate_limit import limiter
 from config import settings
 
 
@@ -30,14 +27,7 @@ def _per_minute(limits: str) -> int:
 
 
 @pytest.fixture
-def client(monkeypatch) -> TestClient:
-    # slowapi has no public way to change its storage: its own attributes,
-    # set as its constructor sets them, and the Redis fallback cleared.
-    storage = MemoryStorage()
-    monkeypatch.setattr(limiter, "enabled", True)
-    monkeypatch.setattr(limiter, "_storage", storage)
-    monkeypatch.setattr(limiter, "_limiter", FixedWindowRateLimiter(storage))
-    monkeypatch.setattr(limiter, "_storage_dead", False)
+def client(monkeypatch, counted_in_memory) -> TestClient:
     # Every attempt answered as it would be, short of the limit.
     monkeypatch.setattr(
         public_auth, "sign_in", AsyncMock(side_effect=InvalidCredentialsError("no"))

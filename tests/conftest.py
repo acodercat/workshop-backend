@@ -310,3 +310,21 @@ def run_enqueue(monkeypatch) -> Callable[[AsyncMock], Awaitable[list[str]]]:
         return steps
 
     return run
+
+
+@pytest.fixture
+def counted_in_memory(monkeypatch) -> None:
+    """The real limiter, switched on and counting in memory, never in the
+    deployment's Redis. slowapi has no public way to change its storage, so
+    its own attributes are set as its constructor sets them, and the Redis
+    fallback is cleared."""
+    from limits.storage import MemoryStorage
+    from limits.strategies import FixedWindowRateLimiter
+
+    from app.rate_limit import limiter
+
+    storage = MemoryStorage()
+    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(limiter, "_storage", storage)
+    monkeypatch.setattr(limiter, "_limiter", FixedWindowRateLimiter(storage))
+    monkeypatch.setattr(limiter, "_storage_dead", False)

@@ -390,10 +390,11 @@ class Settings(BaseSettings):
         description="Allowed origins for CORS on the admin app",
     )
 
-    # Rate limits. A decorated limit on an authenticated route keys on the
-    # user, and the sign-in and account routes' on the account they name;
-    # everything else — other pre-login routes and the global floor — on
-    # the client IP (see ``app/rate_limit.py``). Sized for human use.
+    # Rate limits. A limit on an authenticated route, and the global floor
+    # for a request with an access token, keys on the user; the sign-in and
+    # account routes' on the account they name; anonymous requests and the
+    # limits marked per IP on the client IP (see ``app/rate_limit.py``).
+    # Sized for human use.
     #
     # ``trust_proxy_headers``: when the API sits behind a reverse proxy,
     # ``request.client.host`` is the proxy's IP (one shared rate-limit
@@ -407,7 +408,10 @@ class Settings(BaseSettings):
     )
     rate_limit_default: str = Field(
         default="200/minute",
-        description="Global floor for routes without their own limit, per client IP",
+        description=(
+            "Global floor for routes without their own limit, per user "
+            "(read from the access token), per client IP when anonymous"
+        ),
     )
     # The sign-in and account limits count per account (the email the
     # request names — see ``app/api/public/auth.py``), so a school behind

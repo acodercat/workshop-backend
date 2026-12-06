@@ -28,6 +28,7 @@ import redis.asyncio as aioredis
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from openai import OpenAIError
+from redis.exceptions import RedisError
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
@@ -112,6 +113,7 @@ from app.services.session import (
     mail_accounts as session_mail_accounts,
     pinning as session_pinning,
     queue_user_message,
+    record_cancel_request,
     stream_events,
     upgrade_agent_type,
 )
@@ -1220,6 +1222,12 @@ async def cancel_session(
     (and refunds) that case directly in the DB; only a claimed/``RUNNING``
     turn takes the pub/sub path for graceful mid-turn shutdown.
 
+    A ``RUNNING`` turn's stop is recorded on it as well
+    (:func:`record_cancel_request`), in the same commit, and its worker
+    reads it with its next lease renewal. The publish only makes it
+    immediate, so one that fails is logged, not answered with an error:
+    the stop is already on its way.
+
     **The session's queue is held** (:func:`hold_queue`), before either
     path: a stop is not followed by the next queued message going out on
     its own, even when it lands as the answer finishes and the turn ends
@@ -1250,11 +1258,20 @@ async def cancel_session(
             status=SessionStatus.CANCELLED,
         )
         return CancelAcceptedResponse(already_stopped=True)
+    await record_cancel_request(db, session_id=session_id, reason=TerminationReason.USER_CANCELLED)
     await db.commit()
-    await redis.publish(
-        cancel_channel(str(session_id)),
-        TerminationReason.USER_CANCELLED.value,
-    )
+    try:
+        await redis.publish(
+            cancel_channel(str(session_id)),
+            TerminationReason.USER_CANCELLED.value,
+        )
+    except RedisError:
+        logger.warning(
+            "cancel: publish failed for session %s; the worker reads the stop "
+            "with its next lease renewal",
+            session_id,
+            exc_info=True,
+        )
     return CancelAcceptedResponse()
 
 

@@ -26,7 +26,7 @@ Pydantic response models) and have no callers outside the endpoint layer.
 from app.services.session.agent_type import upgrade_agent_type
 from app.services.session.creation import build_session
 from app.services.session.enqueue import queue_user_message
-from app.services.session.recovery import cancel_unclaimed_turn
+from app.services.session.recovery import cancel_unclaimed_turn, record_cancel_request
 from app.services.session.stats import (
     NO_TURN_USAGE,
     TurnUsage,
@@ -42,6 +42,7 @@ __all__ = [
     "TurnUsage",
     "build_session",
     "cancel_unclaimed_turn",
+    "record_cancel_request",
     "count_opened_since",
     "count_tokens_since",
     "generate_title",

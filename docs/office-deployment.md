@@ -62,6 +62,7 @@ PORT=8015 bash scripts/deploy.sh status
 - `PORT` / `WORKERS` 必须带上，脚本的默认值是 8005 / 6，那是另一个部署的端口。
 - 迁移若已由本地新代码跑过，`alembic upgrade head` 什么都不做。
 - 配置项改名时，先检查服务器的 `.env` 有没有覆盖旧名字，有的话一起改。只看键名：`grep -oE '^[a-z_]+=' .env`。
+- **部署 `session_turn.cancel_reason` / `interim_reported_at` 那一版时（迁移 `b3e8f1a6c2d4`）**：先部署后端（跑迁移，加两个可为空的列），再更新 worker；新 worker 续租时要读写这两列，库里没有它们会续租失败，所有在跑的轮次都会丢。旧 worker 与新后端并存无妨。
 - **部署「一轮只由 `agent.stopped` 结束」那一版时**：`agent.stopped` 带上 `status`（`COMPLETE` / `FAILED` / `CANCELLED`），`agent.error` 只是一张错误卡片，失败的一轮是卡片之后再来一个 `status=FAILED` 的结束。依次换 worker、后端、前端，前端最后、紧跟在后：新前端要求 `agent.stopped` 带 `status`，旧 worker 与旧后端发的不带；旧前端照旧在 `agent.error` 处收尾，与新的 worker、后端并存无妨。
 
 验证：
@@ -225,9 +226,14 @@ uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 # 经 HKGAI-H800 跳转，密码登录；本机没有 sshpass，用 SSH_ASKPASS + ControlMaster（socket 放短路径，如 /tmp/claude-1000/sbx）
 cd ~/sandbox/agent-workers/office
 git -C agent-worker pull --ff-only && git -C axon pull --ff-only
-cd agent-worker && ~/.local/bin/uv sync --frozen && PATH=$HOME/.local/bin:$PATH ./scripts/restart_all.sh
+cd agent-worker && ~/.local/bin/uv sync --frozen
+PATH=$HOME/.local/bin:$PATH nohup ./scripts/restart_all.sh > logs/restart_all.log 2>&1 < /dev/null &
+# 之后随时看进度，所有 worker 都 alive 才算完：
+tail -n 20 logs/restart_all.log; ./scripts/worker.sh status
 ```
 
+- **要等多久**：所有 worker 同时重启，每个先排空自己手上的轮次（最长 `shutdown_drain_seconds`，300 秒），排空就立刻起来，空闲的几秒内就回来。整个过程取决于最慢的那个，最坏约 10 分钟（`worker.sh` 的 `STOP_GRACE_SECONDS`）。排空期间这个 worker 不接新的轮次，新消息会排队等到有 worker 起来。
+- **必须用 `nohup` 跑**：前台跑时 SSH 一断脚本就停，正停在「停了还没起」的 worker 会一直停着。断开过的话，用 `./scripts/worker.sh status` 查，停着的用 `./scripts/worker.sh start <名字>` 起来。
 - `restart_all.sh` 用 `uv` 起进程。经非交互 SSH 执行时 PATH 里没有 `~/.local/bin`，脚本会先把 worker 全停掉、再起不来（`setsid: failed to execute uv`），所以必须像上面这样带上 PATH。
 
 worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`，`identity_credential_encryption_key` 必须和后端一致。
