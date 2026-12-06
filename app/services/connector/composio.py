@@ -154,7 +154,7 @@ async def finish_authorization(
     # Composio answers next, for as long as it takes; the row is re-read
     # under a lock before anything is written to it.
     await release_connection(db)
-    async with composio_grants.finishing(redis, slot) as grant:
+    async with composio_grants.finishing(db, redis, slot) as grant:
         try:
             tools = _offered_tools(await toolkits.tools(toolkit, read_only=True))
         except ComposioUnavailableError as error:
@@ -201,8 +201,8 @@ def apply_tools(connector: MCPServer, tools: list[dict[str, str]]) -> None:
 
 async def release(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) -> None:
     """Give up the grant ``connector`` holds, and stop waiting for any in
-    progress. The held grant is revoked through ``defer`` — after the
-    response, so after the change commits. Inert for a Connector that is
+    progress. Both are revoked through ``defer`` — after the response, so
+    after the change commits. Inert for a Connector that is
     not a Composio app.
 
     ``connector`` must have been read under its row lock
@@ -212,7 +212,7 @@ async def release(redis: aioredis.Redis, connector: MCPServer, *, defer: Defer) 
     """
     if connector.composio_toolkit is None:
         return
-    await composio_grants.release(redis, _slot(connector.id, connector.user_id))
+    await composio_grants.release(redis, _slot(connector.id, connector.user_id), defer=defer)
     if connector.composio_account_id is not None:
         defer(composio_grants.revoke, connector.composio_account_id)
     connector.composio_account_id = None

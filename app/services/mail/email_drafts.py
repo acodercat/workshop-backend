@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import oss2
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,9 +87,9 @@ _PROVIDER_NAMES: Mapping[MailProvider, str] = {
     MailProvider.OUTLOOK: "Outlook",
 }
 _ONE_CLICK_PER_DRAFT = "uq_email_draft_outcome_session_id_tool_use_id"
-# How long a claim may wait on the provider before the agent is told its
-# send is unconfirmed: far past any request's timeout, so a send still in
-# flight is never reported as lost.
+# How long a claim may wait on the provider before it counts as unconfirmed
+# — told to the agent, listed on the Mail page: far past any request's
+# timeout, so a send still in flight is never called lost.
 _UNCONFIRMED_AFTER = timedelta(minutes=5)
 
 
@@ -169,11 +169,13 @@ async def list_user_outcomes(
 ) -> tuple[list[tuple[EmailDraftOutcome, str | None]], int]:
     """One page of what the user did with their drafts across their
     sessions, newest first, each with its session's title; and how many
-    there are in all. A deleted session's drafts are gone with it."""
+    there are in all. A deleted session's drafts are gone with it, and a
+    click still in flight is not listed until it settles: read once, the
+    page would go on calling it unconfirmed after it went out."""
     owned = (
         select(EmailDraftOutcome)
         .join(Session, Session.id == EmailDraftOutcome.session_id)
-        .where(Session.user_id == user_id, Session.deleted_at.is_(None))
+        .where(Session.user_id == user_id, Session.deleted_at.is_(None), _settled())
     )
     total = await db.scalar(owned.with_only_columns(func.count(EmailDraftOutcome.id)))
     rows = await db.execute(
@@ -299,7 +301,6 @@ async def report_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[str]:
     system's word, and a body can be anything pasted from anyone's email.
     Recipients are the only values from the request, and those passed the
     bare-address pattern."""
-    unconfirmed_before = datetime.now(UTC) - _UNCONFIRMED_AFTER
     outcomes = list(
         (
             await db.execute(
@@ -307,13 +308,7 @@ async def report_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[str]:
                 .where(
                     EmailDraftOutcome.session_id == session_id,
                     EmailDraftOutcome.reported_at.is_(None),
-                    or_(
-                        EmailDraftOutcome.status == EmailDraftOutcomeStatus.DONE,
-                        and_(
-                            EmailDraftOutcome.status == EmailDraftOutcomeStatus.PENDING,
-                            EmailDraftOutcome.created_at < unconfirmed_before,
-                        ),
-                    ),
+                    _settled(),
                 )
                 .order_by(EmailDraftOutcome.id)
             )
@@ -323,6 +318,19 @@ async def report_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[str]:
     for outcome in outcomes:
         outcome.reported_at = now
     return [_report(outcome) for outcome in outcomes]
+
+
+def _settled() -> ColumnElement[bool]:
+    """Whether a draft's outcome is known: done, or a click whose answer
+    has not come in :data:`_UNCONFIRMED_AFTER` and never will. One still in
+    flight is neither yet."""
+    return or_(
+        EmailDraftOutcome.status == EmailDraftOutcomeStatus.DONE,
+        and_(
+            EmailDraftOutcome.status == EmailDraftOutcomeStatus.PENDING,
+            EmailDraftOutcome.created_at < datetime.now(UTC) - _UNCONFIRMED_AFTER,
+        ),
+    )
 
 
 def _report(outcome: EmailDraftOutcome) -> str:

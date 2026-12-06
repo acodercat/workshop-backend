@@ -150,7 +150,7 @@ async def finish_connection(
     # Composio answers next, for as long as it takes; the row is read under
     # a lock after that.
     await release_connection(db)
-    async with composio_grants.finishing(redis, slot) as grant:
+    async with composio_grants.finishing(db, redis, slot) as grant:
         if not can_read_mail(provider, grant.account):
             raise MailScopeMissingError("The grant does not cover the mailbox")
         account = await db.scalar(
@@ -188,8 +188,8 @@ async def disconnect(
     db: AsyncSession, redis: aioredis.Redis, user_id: int, mailbox_id: int, *, defer: Defer
 ) -> None:
     """Forget the user's mailbox ``mailbox_id``, and stop waiting for any
-    reconnect in progress. Its grant is revoked through ``defer`` — after
-    the commit. Does not commit.
+    reconnect in progress. Its grant, and the reconnect's, are revoked
+    through ``defer`` — after the commit. Does not commit.
 
     The grant is read off the deleted row itself: ``DELETE`` waits on a
     finishing reconnect's row lock, so the grant revoked is the one the row
@@ -208,7 +208,7 @@ async def disconnect(
     if deleted is None:
         raise MailAccountNotFoundError(f"Mailbox {mailbox_id} not found")
     provider, held = deleted
-    await composio_grants.release(redis, _slot(user_id, provider))
+    await composio_grants.release(redis, _slot(user_id, provider), defer=defer)
     defer(composio_grants.revoke, held)
 
 

@@ -15,7 +15,7 @@ from app.errors import AppError
 from app.integrations.composio.client import ComposioUnavailableError
 from app.services import composio_grants
 from app.services.composio_grants import Refusals, Slot
-from tests.composio_fakes import FakeAccounts, connected_account
+from tests.composio_fakes import Deferred, FakeAccounts, connected_account
 from tests.redis_fakes import FakeRedis
 
 OWNER = "hkgai-office:7"
@@ -57,13 +57,17 @@ def accounts(monkeypatch) -> FakeAccounts:
     return fake
 
 
+def _db() -> MagicMock:
+    return MagicMock(commit=AsyncMock(), rollback=AsyncMock())
+
+
 async def _begun(redis: FakeRedis) -> str:
     return await composio_grants.begin(redis, SLOT, auth_config_id="ac_x", return_url="https://cb")
 
 
 async def _finished(redis: FakeRedis) -> str:
     """Finish and record nothing but the grant's id."""
-    async with composio_grants.finishing(redis, SLOT) as grant:
+    async with composio_grants.finishing(_db(), redis, SLOT) as grant:
         await grant.ensure_awaited()
         return grant.account_id
 
@@ -154,9 +158,26 @@ class TestFinishing:
         accounts.accounts["ca_1"] = connected_account(OWNER)
 
         with pytest.raises(FeatureRefusal):
-            async with composio_grants.finishing(redis, SLOT):
+            async with composio_grants.finishing(_db(), redis, SLOT):
                 raise FeatureRefusal("not of use")
 
+        assert accounts.revoked == ["ca_1"]
+
+    async def test_the_block_is_rolled_back_before_the_grant_is_revoked(self, accounts):
+        # The block may hold a row lock; Composio answers for as long as it
+        # takes, so the lock and the connection are given back first.
+        redis = FakeRedis()
+        await _begun(redis)
+        accounts.accounts["ca_1"] = connected_account(OWNER)
+        db = _db()
+        revoked_at_rollback: list[list[str]] = []
+        db.rollback.side_effect = lambda: revoked_at_rollback.append(list(accounts.revoked))
+
+        with pytest.raises(FeatureRefusal):
+            async with composio_grants.finishing(db, redis, SLOT):
+                raise FeatureRefusal("not of use")
+
+        assert revoked_at_rollback == [[]]
         assert accounts.revoked == ["ca_1"]
 
     async def test_a_cancellation_does_not_revoke(self, accounts):
@@ -168,7 +189,7 @@ class TestFinishing:
         accounts.accounts["ca_1"] = connected_account(OWNER)
 
         with pytest.raises(asyncio.CancelledError):
-            async with composio_grants.finishing(redis, SLOT):
+            async with composio_grants.finishing(_db(), redis, SLOT):
                 raise asyncio.CancelledError
 
         assert accounts.revoked == []
@@ -179,9 +200,10 @@ class TestCommitting:
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = connected_account(OWNER)
-        db = MagicMock(commit=AsyncMock(side_effect=RuntimeError("connection lost")))
+        db = _db()
+        db.commit.side_effect = RuntimeError("connection lost")
 
-        async with composio_grants.finishing(redis, SLOT) as grant:
+        async with composio_grants.finishing(db, redis, SLOT) as grant:
             await grant.ensure_awaited()
         with pytest.raises(RuntimeError):
             await composio_grants.commit_or_revoke(db, grant)
@@ -192,9 +214,9 @@ class TestCommitting:
         redis = FakeRedis()
         await _begun(redis)
         accounts.accounts["ca_1"] = connected_account(OWNER)
-        db = MagicMock(commit=AsyncMock())
+        db = _db()
 
-        async with composio_grants.finishing(redis, SLOT) as grant:
+        async with composio_grants.finishing(db, redis, SLOT) as grant:
             await grant.ensure_awaited()
         await composio_grants.commit_or_revoke(db, grant)
 
@@ -210,8 +232,8 @@ class TestWhatEndsAnAuthorization:
         accounts.accounts["ca_1"] = connected_account(OWNER)
 
         with pytest.raises(Expired):
-            async with composio_grants.finishing(redis, SLOT) as grant:
-                await composio_grants.release(redis, SLOT)
+            async with composio_grants.finishing(_db(), redis, SLOT) as grant:
+                await composio_grants.release(redis, SLOT, defer=Deferred())
                 await grant.ensure_awaited()
 
         assert accounts.revoked == ["ca_1"]
@@ -222,21 +244,23 @@ class TestWhatEndsAnAuthorization:
         accounts.accounts["ca_1"] = connected_account(OWNER)
 
         with pytest.raises(Superseded):
-            async with composio_grants.finishing(redis, SLOT) as grant:
+            async with composio_grants.finishing(_db(), redis, SLOT) as grant:
                 await _begun(redis)
                 await grant.ensure_awaited()
 
         assert accounts.revoked == ["ca_1"]
 
     async def test_a_release_before_the_return_revokes_the_grant_in_progress(self, accounts):
-        # Now, not after the caller's commit: no row names it, and a commit
-        # that failed would otherwise leave it where nothing can find it.
+        # After the caller's commit: the caller holds its row locked till
+        # then, and Composio answers for as long as it takes.
         redis = FakeRedis()
         await _begun(redis)
+        deferred = Deferred()
 
-        await composio_grants.release(redis, SLOT)
+        await composio_grants.release(redis, SLOT, defer=deferred)
 
-        assert accounts.revoked == ["ca_1"]
+        assert deferred.revoked == ["ca_1"]
+        assert accounts.revoked == []
         with pytest.raises(Expired):
             await _finished(redis)
 

@@ -549,6 +549,8 @@ class TestListing:
             assert f"session.user_id = {USER_ID}" in sql
             # A deleted session's drafts are gone with it.
             assert "session.deleted_at IS NULL" in sql
+            # A click still in flight waits until it settles.
+            assert "email_draft_outcome.created_at <" in sql
         assert "ORDER BY email_draft_outcome.created_at DESC, email_draft_outcome.id DESC" in page
         assert "LIMIT 20 OFFSET 20" in page
 

@@ -1,11 +1,13 @@
 """Composio's connected accounts, faked for the tests of the features that
-grant through them: the shared flow, mailboxes, app Connectors."""
+grant through them: the shared flow, mailboxes, app Connectors — and the
+``defer`` they revoke through."""
 
 from collections.abc import Mapping
 from typing import Any
 
 from app.integrations.composio.accounts import AccountLink, ConnectedAccount
 from app.integrations.composio.client import ComposioUnavailableError
+from app.services import composio_grants
 
 
 class FakeAccounts:
@@ -44,3 +46,16 @@ def connected_account(
     return ConnectedAccount(
         owner_id=owner_id, auth_config_id=auth_config_id, active=active, data=data or {}
     )
+
+
+class Deferred(list):
+    """A :data:`~app.services.deferred.Defer` that keeps what it was
+    handed; ``revoked`` is the grants it would revoke after the response."""
+
+    def __call__(self, fn: object, *args: object) -> None:
+        self.append((fn, *args))
+
+    @property
+    def revoked(self) -> list[str]:
+        assert all(call[0] is composio_grants.revoke for call in self)
+        return [call[1] for call in self]

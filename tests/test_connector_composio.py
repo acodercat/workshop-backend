@@ -55,7 +55,7 @@ from app.services.connector import catalog, composio
 from app.services.localized_text import DEFAULT_LOCALE
 from scripts import manage_connector_catalog as script
 from tests.compiled_sql import compiled_sql
-from tests.composio_fakes import FakeAccounts, connected_account
+from tests.composio_fakes import Deferred, FakeAccounts, connected_account
 from tests.db_fakes import refusal
 from tests.redis_fakes import FakeRedis
 
@@ -137,6 +137,7 @@ def _db(auth_config_id: str | None = "ac_slack", row: MCPServer | None = None) -
         scalar=AsyncMock(return_value=auth_config_id),
         get=AsyncMock(return_value=row),
         commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
 
@@ -291,9 +292,11 @@ class TestReleasing:
         await _begun(redis)
         accounts.accounts["ca_1"] = _account()
 
-        await composio.release(redis, _connector(), defer=lambda *_call: None)
+        deferred = Deferred()
+        await composio.release(redis, _connector(), defer=deferred)
 
-        assert accounts.revoked == ["ca_1"]
+        assert deferred.revoked == ["ca_1"]
+        assert accounts.revoked == []  # not under the Connector's row lock
         with pytest.raises(ConnectorAuthorizationExpiredError):
             await _finish(redis, _connector())
 

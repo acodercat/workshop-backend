@@ -28,7 +28,7 @@ from app.services.composio import composio_user_id
 from app.services.mail import accounts
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
-from tests.composio_fakes import FakeAccounts, connected_account
+from tests.composio_fakes import Deferred, FakeAccounts, connected_account
 from tests.db_fakes import refusal
 from tests.redis_fakes import FakeRedis
 
@@ -59,20 +59,8 @@ def _db(existing: MailAccount | None = None, flush_error: Exception | None = Non
         add=MagicMock(),
         flush=AsyncMock(side_effect=flush_error),
         commit=AsyncMock(),
+        rollback=AsyncMock(),
     )
-
-
-class Deferred(list):
-    """A :data:`~app.services.deferred.Defer` that keeps what it was
-    handed; ``revoked`` is the grants it would revoke after the response."""
-
-    def __call__(self, fn: object, *args: object) -> None:
-        self.append((fn, *args))
-
-    @property
-    def revoked(self) -> list[str]:
-        assert all(call[0] is composio_grants.revoke for call in self)
-        return [call[1] for call in self]
 
 
 async def _finish(db: MagicMock, redis: FakeRedis) -> tuple[MailAccount, Deferred]:
@@ -216,15 +204,16 @@ class TestDisconnecting:
 
     async def test_ends_a_reconnect_in_progress(self, composio):
         # The user started a reconnect, then disconnected while at the
-        # provider: that grant is revoked now, and coming back connects
-        # nothing.
+        # provider: that grant is revoked with the old one, after the
+        # commit, and coming back connects nothing.
         redis = FakeRedis()
         await _begun(redis)
         composio.accounts["ca_1"] = _mailbox_grant()
 
-        await _disconnect(_deleting((MailProvider.GMAIL, "ca_old")), redis)
+        deferred = await _disconnect(_deleting((MailProvider.GMAIL, "ca_old")), redis)
 
-        assert composio.revoked == ["ca_1"]
+        assert deferred.revoked == ["ca_1", "ca_old"]
+        assert composio.revoked == []  # not under the DELETE's row lock
         with pytest.raises(MailAuthorizationExpiredError):
             await _finish(_db(), redis)
 

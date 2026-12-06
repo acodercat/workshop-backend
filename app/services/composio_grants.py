@@ -44,6 +44,7 @@ from app.errors import AppError
 from app.integrations.composio.accounts import ComposioAccounts, ConnectedAccount
 from app.integrations.composio.client import ComposioUnavailableError
 from app.services.composio import composio_accounts
+from app.services.deferred import Defer
 
 logger = logging.getLogger(__name__)
 
@@ -159,12 +160,14 @@ class Grant:
 
 
 @asynccontextmanager
-async def finishing(redis: aioredis.Redis, slot: Slot) -> AsyncIterator[Grant]:
+async def finishing(db: AsyncSession, redis: aioredis.Redis, slot: Slot) -> AsyncIterator[Grant]:
     """Take the grant ``slot`` started last, read it back, and hand it over
-    for the feature to check and record. Whatever the block raises revokes
-    the grant — a grant that will not be recorded is not kept — so a
-    feature's own refusal is simply raised. The block records without
-    committing; :func:`commit_or_revoke` commits after it.
+    for the feature to check and record on ``db``. Whatever the block raises
+    rolls ``db`` back and revokes the grant — a grant that will not be
+    recorded is not kept — so a feature's own refusal is simply raised. The
+    rollback comes first: the block may hold a row lock, and Composio
+    answers for as long as it takes. The block records without committing;
+    :func:`commit_or_revoke` commits after it.
 
     Only an :class:`Exception` revokes. A cancellation is not proof that
     nothing was recorded, and revoking a grant a row names would leave a
@@ -199,6 +202,7 @@ async def finishing(redis: aioredis.Redis, slot: Slot) -> AsyncIterator[Grant]:
     try:
         yield Grant(redis=redis, slot=slot, account_id=account_id, account=account)
     except Exception:
+        await db.rollback()
         await revoke(account_id)
         raise
 
@@ -215,14 +219,16 @@ async def commit_or_revoke(db: AsyncSession, grant: Grant) -> None:
         raise
 
 
-async def release(redis: aioredis.Redis, slot: Slot) -> None:
+async def release(redis: aioredis.Redis, slot: Slot, *, defer: Defer) -> None:
     """Stop waiting for any grant in progress for ``slot``, and revoke the
-    one started, if any. A finish already past taking its pending key sees
-    the awaited key gone, and lands nothing.
+    one started, if any, through ``defer`` — after the caller's change
+    commits. A finish already past taking its pending key sees the awaited
+    key gone, and lands nothing.
 
-    The grant in progress is revoked now, not after the caller's change
-    commits: no row names it, so revoking early is safe, and a commit that
-    then fails cannot leave it behind with nothing able to find it.
+    Deferred because the caller holds the row it is changing, locked, until
+    it commits, and Composio answers for as long as it takes. A commit that
+    fails leaves the grant unrevoked, as :func:`revoke` failing does: no row
+    names it, so it reads nothing of ours.
     """
     async with redis.pipeline(transaction=True) as pipe:
         pipe.getdel(_pending_key(slot))
@@ -230,7 +236,7 @@ async def release(redis: aioredis.Redis, slot: Slot) -> None:
         taken, _ = await pipe.execute()
     pending = _account_id(taken)
     if pending is not None:
-        await revoke(pending)
+        defer(revoke, pending)
 
 
 async def revoke(account_id: str) -> None:
