@@ -146,7 +146,7 @@ def _schedule(*, late_by: timedelta = timedelta(minutes=1), **overrides) -> Sche
         "skills": [],
         "tier": Tier.STANDARD,
         "agent_type": AgentType.FULL,
-        "thinking_enabled": True,
+        "thinking_effort": "high",
     }
     return Schedule(**{**spec, **overrides})
 
@@ -235,6 +235,18 @@ class TestCarriedContext:
         # Rendered for the occurrence that came due, not the moment of the
         # enqueue — this one is forty minutes late.
         assert calls["queue"][0]["reminders"] == [render_run_reminder(schedule, occurrence)]
+
+    @pytest.mark.parametrize("effort", ["xhigh", None])
+    async def test_the_turn_thinks_as_the_schedule_says(self, monkeypatch, effort):
+        schedule = _schedule(thinking_effort=effort)
+        _, calls = _patch(monkeypatch, schedule)
+
+        await schedule_dispatcher._process_one(7, redis=None)
+
+        # On the session it opens and on the turn — ``None`` included, which
+        # is "not thinking".
+        assert calls["build"][0]["thinking_effort"] == effort
+        assert calls["queue"][0]["thinking_effort"] == effort
 
     async def test_passes_the_schedules_connectors_to_the_session(self, monkeypatch):
         schedule = _schedule()

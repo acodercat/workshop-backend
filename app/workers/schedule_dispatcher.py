@@ -491,7 +491,7 @@ async def _enqueue(
         title=_session_title(schedule.prompt),
         tier=schedule.tier,
         agent_type=schedule.agent_type,
-        thinking_enabled=schedule.thinking_enabled,
+        thinking_effort=schedule.thinking_effort,
         # Copied onto the new session, which from here follows the ordinary
         # path: its enqueue re-reads each Connector by id and keeps only the
         # ones still owned and still connected. So a Connector the owner
@@ -525,6 +525,7 @@ async def _enqueue(
         # Nobody is there to answer a clarifying question, and "today" means
         # the owner's zone at the occurrence, not the host clock at enqueue.
         reminders=[render_run_reminder(schedule, occurrence)],
+        thinking_effort=schedule.thinking_effort,
     )
 
 

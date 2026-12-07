@@ -1,10 +1,11 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Final, Literal, get_args
 
 from sqlalchemy import (
     TIMESTAMP,
-    Boolean,
+    CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
     Index,
@@ -83,12 +84,34 @@ class AgentType(StrEnum):
     LITE = "LITE"
 
 
-class Tier(StrEnum):
-    """Capability tier the user picks for a session — the product-facing
-    "how powerful" choice, decoupled from any vendor model name.
+#: How hard the agent thinks, one of the model's reasoning-effort levels in
+#: increasing depth; ``None`` where it is stored means not thinking. A Literal
+#: plus a CHECK rather than a StrEnum like its neighbours: the column is
+#: nullable, the wire values are lowercase, and there is no PG enum to migrate
+#: when the model's levels change.
+ThinkingEffort = Literal["low", "high", "xhigh", "max"]
+THINKING_EFFORT_LENGTH: Final = 8
+#: What a session or schedule thinks at when its request names no level — a
+#: chat platform's, which has no selector. The level the models ran at
+#: before levels existed, so those keep behaving as they did.
+DEFAULT_THINKING_EFFORT: Final[ThinkingEffort] = "high"
 
-    - ``FAST`` — quick responses for everyday chat / light tasks.
-    - ``STANDARD`` — balanced speed and capability (the default).
+
+def thinking_effort_check(name: str) -> CheckConstraint:
+    """The CHECK each table holding a ``thinking_effort`` column carries:
+    one of :data:`ThinkingEffort`, or NULL. Same expression as the
+    migration that added the columns (``26a7264ba061``)."""
+    levels = ", ".join(f"'{level}'" for level in get_args(ThinkingEffort))
+    return CheckConstraint(f"thinking_effort IS NULL OR thinking_effort IN ({levels})", name=name)
+
+
+class Tier(StrEnum):
+    """Capability tier of a session — the product-facing "how powerful"
+    choice, decoupled from any vendor model name.
+
+    - ``FAST`` — the default, and the only tier a new session is created at
+      now that the composer offers no model choice.
+    - ``STANDARD`` — balanced speed and capability.
     - ``ADVANCED`` — strongest reasoning / long-task capability.
 
     Stamped at ``build_session`` alongside the resolved ``model_id``
@@ -145,13 +168,14 @@ class Session(Base):
         ),
         nullable=False,
     )
-    # Whether the agent's thinking is on for this session (surfaced to users
-    # as "deep think"). Stamped at creation from the composer toggle (default
-    # on), switched later by ``PATCH /sessions/{id}``; the worker reads it at
-    # claim time to toggle the model's thinking config, so a switch applies
-    # from the next turn. No Python-side ``default=`` — ``build_session`` sets it
-    # explicitly (the migration backfilled existing rows to FALSE).
-    thinking_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # How hard the agent thinks (``ThinkingEffort``; NULL = not thinking).
+    # Set at creation and by ``PATCH /sessions/{id}`` only; a send that names
+    # no effort takes this, and each send snapshots its own onto
+    # ``session_turn.thinking_effort`` — the value the worker runs the turn
+    # with. The composer reopens on it.
+    thinking_effort: Mapped[ThinkingEffort | None] = mapped_column(
+        String(THINKING_EFFORT_LENGTH), nullable=True
+    )
     # Which agent kind this session runs (FULL = sandbox agent, LITE =
     # Q&A + web search). Stamped at creation like ``model_id``; the only
     # mutation is the one-way LITE → FULL upgrade riding a message send
@@ -269,6 +293,7 @@ class Session(Base):
             text("updated_at DESC"),
             postgresql_where=text("project_id IS NOT NULL"),
         ),
+        thinking_effort_check("ck_session_thinking_effort"),
     )
 
     def __repr__(self) -> str:

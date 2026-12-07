@@ -247,6 +247,7 @@ def test_a_session_row_says_which_chat_platform_it_came_from() -> None:
         updated_at=now,
         pinned_at=None,
         im_platform=Platform.WEIXIN,
+        thinking_effort="high",
     )
 
     assert SessionResponse.model_validate(row).model_dump(mode="json")["im_platform"] == "WEIXIN"

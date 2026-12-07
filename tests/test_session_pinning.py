@@ -25,7 +25,7 @@ def _session(*, pinned: bool) -> Session:
         status=SessionStatus.IDLE,
         tier=Tier.STANDARD,
         agent_type=AgentType.FULL,
-        thinking_enabled=True,
+        thinking_effort="high",
         created_at=now,
         updated_at=now,
         pinned_at=now if pinned else None,
@@ -141,12 +141,12 @@ class TestUpdateSession:
         assert written.pinned_at == pinned_at
         assert written.updated_at is not Session.updated_at
 
-    async def test_switching_thinking_keeps_updated_at(self, monkeypatch) -> None:
+    async def test_choosing_a_level_keeps_updated_at(self, monkeypatch) -> None:
         session = _session(pinned=False)
 
-        written = await self._patch(monkeypatch, session, SessionUpdate(thinking_enabled=False))
+        written = await self._patch(monkeypatch, session, SessionUpdate(thinking_effort="max"))
 
-        assert session.thinking_enabled is False
+        assert session.thinking_effort == "max"
         assert written.updated_at is Session.updated_at
 
     async def test_a_rename_leaves_thinking_alone(self, monkeypatch) -> None:
@@ -154,7 +154,7 @@ class TestUpdateSession:
 
         await self._patch(monkeypatch, session, SessionUpdate(title="renamed"))
 
-        assert session.thinking_enabled is True
+        assert session.thinking_effort == "high"
 
 
 class _ListDb:

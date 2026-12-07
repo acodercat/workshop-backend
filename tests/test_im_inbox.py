@@ -24,6 +24,7 @@ from app.integrations.im.protocol import (
     Platform,
     Recipient,
 )
+from app.models.session import DEFAULT_THINKING_EFFORT, Tier
 from app.services.im import inbox
 from app.services.im.briefing import CHAT_REMINDER
 from app.services.im.notices import Notice
@@ -91,7 +92,7 @@ def session_calls(monkeypatch) -> SimpleNamespace:
     """The session layer, replaced: a session that is idle unless a test
     says otherwise."""
     calls = SimpleNamespace(
-        session=SimpleNamespace(id=uuid4()),
+        session=SimpleNamespace(id=uuid4(), thinking_effort="xhigh"),
         send=AsyncMock(),
     )
     monkeypatch.setattr(inbox, "_session_for", AsyncMock(return_value=calls.session))
@@ -114,6 +115,8 @@ class TestAct:
         assert sent.kwargs["content"] == "帮我写周报"
         # The agent is told the reply goes to a chat.
         assert sent.kwargs["reminders"] == [CHAT_REMINDER]
+        # A chat has no thinking selector: the turn thinks as its session.
+        assert sent.kwargs["thinking_effort"] == "xhigh"
 
     async def test_someone_else_is_not_answered(self, session_calls) -> None:
         # The agent spends its owner's credits on its owner's files.
@@ -366,6 +369,9 @@ class TestSessionFor:
         assert session is self.opened
         assert self.build.await_args.kwargs["user_id"] == 7
         assert self.build.await_args.kwargs["title"] == "帮我写周报"
+        # At the tier the page creates sessions at, thinking at the default.
+        assert self.build.await_args.kwargs["tier"] is Tier.FAST
+        assert self.build.await_args.kwargs["thinking_effort"] == DEFAULT_THINKING_EFFORT
         # It says where it came from, for the sidebar's channels.
         assert self.opened.im_platform is Platform.WECOM
         (conversation,) = db.added

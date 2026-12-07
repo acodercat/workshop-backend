@@ -37,7 +37,7 @@ def _session(session_id: uuid.UUID) -> Session:
         title="调研报告",
         model_id="qwen-main",
         tier=Tier.STANDARD,
-        thinking_enabled=True,
+        thinking_effort="high",
         agent_type=AgentType.FULL,
         status=SessionStatus.COMPLETE,
     )

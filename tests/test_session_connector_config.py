@@ -130,6 +130,7 @@ class TestTheWireCarriesItOnTheSession:
             updated_at=now,
             pinned_at=None,
             im_platform=None,
+            thinking_effort="high",
         )
 
         assert "connectors" not in SessionResponse.model_fields
@@ -143,7 +144,7 @@ class TestTheWireCarriesItOnTheSession:
             project_id=row.project_id,
             connectors=[3, 7],
             mail_accounts=[],
-            thinking_enabled=True,
+            thinking_effort="high",
             created_at=now,
             updated_at=now,
             messages=[],

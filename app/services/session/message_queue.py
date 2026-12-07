@@ -108,6 +108,7 @@ async def dispatch_queued_message(
     moment would be. Nothing here commits. ``queue_user_message`` does, and
     the row's removal rides that commit — the message leaves the queue iff
     its turn exists. On a refusal the caller rolls back and the row stays.
+    It goes out under the thinking effort it was queued under.
     """
     await db.delete(queued)
     await queue_user_message(
@@ -118,6 +119,7 @@ async def dispatch_queued_message(
         files=[FileRef.model_validate(file) for file in queued.files],
         skills=queued.skills,
         timezone=queued.timezone,
+        thinking_effort=queued.thinking_effort,
     )
 
 

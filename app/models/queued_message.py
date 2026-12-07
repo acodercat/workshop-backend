@@ -39,6 +39,7 @@ from sqlalchemy.orm import Mapped, column_property, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.session import THINKING_EFFORT_LENGTH, ThinkingEffort, thinking_effort_check
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
 
 
@@ -78,6 +79,11 @@ class QueuedMessage(Base):
     )
     # The client's IANA zone, as on ``session_turn.timezone``.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The thinking effort the message was queued under (its own pick, else
+    # the session's then; NULL = not thinking): it goes out with it.
+    thinking_effort: Mapped[ThinkingEffort | None] = mapped_column(
+        String(THINKING_EFFORT_LENGTH), nullable=True
+    )
     # When the dispatcher declined to send this message on. While any of a
     # session's messages has one, its queue is held: nothing is sent on
     # until the session's next turn starts, which clears it (see
@@ -118,7 +124,10 @@ class QueuedMessage(Base):
         nullable=False,
     )
 
-    __table_args__ = (Index("ix_queued_message_session_id", "session_id", "position"),)
+    __table_args__ = (
+        Index("ix_queued_message_session_id", "session_id", "position"),
+        thinking_effort_check("ck_queued_message_thinking_effort"),
+    )
 
     def __repr__(self) -> str:
         return f"<QueuedMessage(id={self.id}, session_id={self.session_id})>"

@@ -8,7 +8,13 @@ from app.common.filenames import validate_input_filename
 from app.common.timezones import is_known_timezone
 from app.integrations.im.protocol import Platform
 from app.integrations.mail.protocol import MailProvider
-from app.models.session import AgentType, SessionStatus, Tier
+from app.models.session import (
+    DEFAULT_THINKING_EFFORT,
+    AgentType,
+    SessionStatus,
+    ThinkingEffort,
+    Tier,
+)
 from app.schemas.mail import EmailDraftOutcomeResponse
 from app.schemas.message_feedback import FeedbackResponse
 from config import settings
@@ -48,12 +54,14 @@ class MeetingReference(BaseModel):
 class SessionCreate(BaseModel):
     title: str | None = None
     # Capability tier; the backend resolves it to a model_id (the model name
-    # is never sent over the wire). FAST / STANDARD / ADVANCED.
-    tier: Tier = Tier.STANDARD
+    # is never sent over the wire). The composer offers no choice, so it is
+    # left out and the session runs at FAST.
+    tier: Tier = Tier.FAST
     # FULL = sandbox agent (default, back-compat); LITE = Q&A + web search.
     agent_type: AgentType = AgentType.FULL
-    # Agent thinking toggle ("deep think" in the UI); default on.
-    thinking_enabled: bool = True
+    # How hard the agent thinks (``null`` = not at all); see
+    # ``session.thinking_effort``. The web client always sends it.
+    thinking_effort: ThinkingEffort | None = DEFAULT_THINKING_EFFORT
     # What the session starts configured with; the ``?connector=`` deep
     # link is the one caller that arrives with any.
     connectors: list[int] = Field(default_factory=list, max_length=CONNECTORS_MAX)
@@ -82,15 +90,15 @@ class SessionUpdate(BaseModel):
     ``null`` it moves the session out of its project, sent as an id it moves
     the session into that project, and left out it changes nothing.
     ``pinned``: ``True`` pins the session, ``False`` unpins it, ``None``
-    leaves it alone. ``thinking_enabled``: the agent's thinking from the
-    next turn on (the worker reads it at claim time, so a running turn
-    keeps what it started with); ``None`` leaves it alone.
+    leaves it alone. ``thinking_effort``: how hard the agent thinks from the
+    next turn on; read through ``model_fields_set`` too, as ``null`` is
+    thinking off.
     """
 
     title: str | None = None
     project_id: UUID | None = None
     pinned: bool | None = None
-    thinking_enabled: bool | None = None
+    thinking_effort: ThinkingEffort | None = None
 
 
 class SessionResponse(BaseModel):
@@ -109,6 +117,8 @@ class SessionResponse(BaseModel):
     pinned_at: datetime | None
     # The chat platform the session was opened from; ``None`` = the page.
     im_platform: Platform | None
+    # The session's latest thinking choice (``null`` = off).
+    thinking_effort: ThinkingEffort | None
 
     model_config = {"from_attributes": True}
 
@@ -180,6 +190,9 @@ class MessageInput(BaseModel):
     # deployment can compute with; the agent then has no ``create_schedule``
     # tool this turn.
     timezone: str | None = None
+    # How hard the agent thinks on this turn; ``null`` = off. Left out, the
+    # session's ``thinking_effort``. Read through ``model_fields_set``.
+    thinking_effort: ThinkingEffort | None = None
 
     @field_validator("content")
     @classmethod
@@ -338,7 +351,7 @@ class SessionDetailResponse(BaseModel):
     # What the composer renders its switches from on open.
     connectors: list[int]
     mail_accounts: list[int]
-    thinking_enabled: bool
+    thinking_effort: ThinkingEffort | None
     created_at: datetime
     updated_at: datetime
     messages: list[MessageResponse]

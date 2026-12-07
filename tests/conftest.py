@@ -253,7 +253,7 @@ async def http_client(test_user: dict) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-def run_enqueue(monkeypatch) -> Callable[[AsyncMock], Awaitable[list[str]]]:
+def run_enqueue(monkeypatch) -> Callable[..., Awaitable[list[str]]]:
     """``queue_user_message`` for one message, every collaborator stubbed.
 
     ``await run_enqueue(redis)`` enqueues against a fresh session owned by
@@ -296,9 +296,11 @@ def run_enqueue(monkeypatch) -> Callable[[AsyncMock], Awaitable[list[str]]]:
     ]:
         monkeypatch.setattr(owner, name, stub(name, result))
 
-    async def run(redis: AsyncMock, **options: object) -> list[str]:
-        """``options`` go to ``queue_user_message`` as given."""
-        db = MagicMock(flush=AsyncMock(), commit=AsyncMock())
+    async def run(redis: AsyncMock, db: MagicMock | None = None, **options: object) -> list[str]:
+        """``options`` go to ``queue_user_message`` as given; ``db`` is for a
+        test that reads what was added to it."""
+        db = db or MagicMock(flush=AsyncMock(), commit=AsyncMock())
+        options.setdefault("thinking_effort", None)
         await enqueue.queue_user_message(
             db,
             redis,

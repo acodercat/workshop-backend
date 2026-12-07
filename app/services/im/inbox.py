@@ -51,7 +51,7 @@ from app.integrations.im.protocol import ChannelError, InboundMessage, Recipient
 from app.models.im_account import ImAccount, ImAccountStatus
 from app.models.im_conversation import ImConversation
 from app.models.im_inbound import ImInbound
-from app.models.session import AgentType, Session, Tier
+from app.models.session import DEFAULT_THINKING_EFFORT, AgentType, Session, Tier
 from app.models.user import User, UserStatus
 from app.services.im import accounts
 from app.services.im.briefing import CHAT_REMINDER
@@ -227,7 +227,15 @@ async def _act(
         )
         return Notice.NEW_SESSION
     session = await _session_for(db, account, message, text)
-    await queue_user_message(db, redis, session, content=text, files=[], reminders=[CHAT_REMINDER])
+    await queue_user_message(
+        db,
+        redis,
+        session,
+        content=text,
+        files=[],
+        reminders=[CHAT_REMINDER],
+        thinking_effort=session.thinking_effort,
+    )
     return Notice.STARTED
 
 
@@ -283,16 +291,17 @@ async def _live_session(db: AsyncSession, session_id: uuid.UUID) -> Session | No
 
 
 async def _open_session(db: AsyncSession, account: ImAccount, first_message: str) -> Session:
-    """A new session for a chat, as the page's defaults would make it,
+    """A new session for a chat, at the tier the page creates sessions at,
     named by the message that opens it and marked with the platform it came
-    from."""
+    from. A chat has no thinking selector, so it thinks at the level a
+    request that names none gets."""
     session = await build_session(
         db,
         user_id=account.user_id,
         title=title_from_first_line(first_message) or None,
-        tier=Tier.STANDARD,
+        tier=Tier.FAST,
         agent_type=AgentType.FULL,
-        thinking_enabled=True,
+        thinking_effort=DEFAULT_THINKING_EFFORT,
         connector_ids=[],
         mail_account_ids=[],
         project_id=None,

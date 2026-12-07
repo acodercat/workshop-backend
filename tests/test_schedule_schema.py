@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from app.integrations.mail.protocol import MailProvider
 from app.models.schedule import ScheduleFrequency
+from app.models.session import Tier
 from app.schemas.schedule import (
     RecurrenceSpec,
     ScheduleCreate,
@@ -206,12 +207,27 @@ class TestCarriedContext:
 
 
 class TestThinking:
-    def test_a_new_schedule_thinks_unless_told_otherwise(self):
-        # The default a new session has, so a client that never sends the
-        # field keeps the behaviour schedules had before it was a choice.
+    def test_a_new_schedule_left_silent_thinks_at_high(self):
         body = ScheduleCreate(prompt="x", recurrence=_spec(ScheduleFrequency.DAILY))
-        assert body.thinking_enabled is True
+        assert body.thinking_effort == "high"
+
+    def test_an_explicit_null_effort_creates_one_that_does_not_think(self):
+        body = ScheduleCreate(
+            prompt="x", recurrence=_spec(ScheduleFrequency.DAILY), thinking_effort=None
+        )
+        assert body.thinking_effort is None
 
     def test_update_tells_leave_alone_apart_from_switching_off(self):
-        assert ScheduleUpdate().thinking_enabled is None
-        assert ScheduleUpdate(thinking_enabled=False).thinking_enabled is False
+        # ``null`` is thinking off, so only leaving the field out leaves it.
+        assert "thinking_effort" not in ScheduleUpdate().model_fields_set
+        assert "thinking_effort" in ScheduleUpdate(thinking_effort=None).model_fields_set
+
+    def test_an_unknown_level_is_refused(self):
+        with pytest.raises(ValidationError):
+            ScheduleUpdate(thinking_effort="medium")
+
+
+def test_a_new_schedule_that_names_no_tier_runs_at_fast():
+    # The form offers no model choice, as the composer does not.
+    body = ScheduleCreate(prompt="x", recurrence=_spec(ScheduleFrequency.DAILY))
+    assert body.tier is Tier.FAST

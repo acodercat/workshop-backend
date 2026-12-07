@@ -33,7 +33,6 @@ from enum import StrEnum
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
-    Boolean,
     CheckConstraint,
     Date,
     Enum as SAEnum,
@@ -52,7 +51,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
-from app.models.session import AgentType, Tier
+from app.models.session import (
+    THINKING_EFFORT_LENGTH,
+    AgentType,
+    ThinkingEffort,
+    Tier,
+    thinking_effort_check,
+)
 
 
 class ScheduleStatus(StrEnum):
@@ -246,7 +251,11 @@ class Schedule(Base):
         ),
         nullable=False,
     )
-    thinking_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # How hard each firing's turn thinks (``ThinkingEffort``; NULL = not
+    # thinking).
+    thinking_effort: Mapped[ThinkingEffort | None] = mapped_column(
+        String(THINKING_EFFORT_LENGTH), nullable=True
+    )
     # The project each firing's session is created in, so the run works
     # under the project's instructions and files; NULL for none.
     #
@@ -311,6 +320,7 @@ class Schedule(Base):
             "day_of_month IS NULL OR (day_of_month BETWEEN 1 AND 31)",
             name="ck_schedule_day_of_month_range",
         ),
+        thinking_effort_check("ck_schedule_thinking_effort"),
     )
 
     def __repr__(self) -> str:

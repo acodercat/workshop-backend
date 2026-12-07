@@ -22,7 +22,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import UnconfiguredTierError
-from app.models.session import AgentType, Session, SessionStatus, Tier
+from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort, Tier
 from app.services.credits.rates import snapshot_rate
 from app.services.session import (
     connectors as session_connectors,
@@ -76,7 +76,7 @@ async def build_session(
     title: str | None,
     tier: Tier,
     agent_type: AgentType,
-    thinking_enabled: bool,
+    thinking_effort: ThinkingEffort | None,
     connector_ids: list[int],
     mail_account_ids: list[int],
     project_id: uuid.UUID | None,
@@ -98,7 +98,7 @@ async def build_session(
         model_id=resolve_tier(tier),
         tier=tier,
         agent_type=agent_type,
-        thinking_enabled=thinking_enabled,
+        thinking_effort=thinking_effort,
         status=SessionStatus.IDLE,
         project_id=project_id,
     )

@@ -20,7 +20,7 @@ from app.common.text import printable
 from app.common.timezones import is_known_timezone
 from app.integrations.mail.protocol import MailProvider
 from app.models.schedule import ScheduleFrequency, ScheduleSkipReason, ScheduleStatus
-from app.models.session import Tier
+from app.models.session import DEFAULT_THINKING_EFFORT, ThinkingEffort, Tier
 from app.models.session_turn import SessionTurnStatus, TerminationReason
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 
@@ -132,10 +132,12 @@ class ScheduleCreate(BaseModel):
     # occurrence asking it.
     prompt: str = Field(..., min_length=1, max_length=8000)
     recurrence: RecurrenceSpec
-    tier: Tier = Tier.STANDARD
-    # Whether each firing's session thinks ("deep think"), on by default as
-    # in a new session.
-    thinking_enabled: bool = True
+    # Left out by the form, which offers no model choice: FAST, as a new
+    # session.
+    tier: Tier = Tier.FAST
+    # How hard each firing's turn thinks (``null`` = not at all), as for a
+    # new session.
+    thinking_effort: ThinkingEffort | None = DEFAULT_THINKING_EFFORT
     # Skill *names*, the same shape the composer sends. Since the worker's
     # listing narrowed to live SYSTEM skills plus the turn's own picks,
     # this is the only way an OFFICIAL or CUSTOM skill reaches a scheduled
@@ -164,13 +166,14 @@ class ScheduleUpdate(BaseModel):
 
     ``project_id`` is read through ``model_fields_set``, as on
     ``PATCH /sessions/{id}``: an id moves the schedule into that project,
-    ``null`` moves it out, and leaving it out changes nothing.
+    ``null`` moves it out, and leaving it out changes nothing. So is
+    ``thinking_effort``, whose ``null`` is thinking off.
     """
 
     prompt: str | None = Field(default=None, min_length=1, max_length=8000)
     recurrence: RecurrenceSpec | None = None
     tier: Tier | None = None
-    thinking_enabled: bool | None = None
+    thinking_effort: ThinkingEffort | None = None
     # Whole-set replacements, not deltas: the form submits what it wants,
     # and ``None`` means "leave alone" while ``[]`` means "clear". A patch
     # that sent one id at a time would need the two to be distinguishable
@@ -247,7 +250,7 @@ class ScheduleResponse(BaseModel):
     # Assembled by the endpoint, like ``connectors``.
     last_run: ScheduleRunResponse | None = None
     tier: Tier
-    thinking_enabled: bool
+    thinking_effort: ThinkingEffort | None
     # What each firing will carry. ``skills`` reads straight off the row;
     # ``connectors`` and ``mail_accounts`` are assembled from
     # ``schedule_mcp_server`` and ``schedule_mail_account``.

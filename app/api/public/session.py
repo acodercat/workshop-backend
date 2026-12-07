@@ -59,7 +59,7 @@ from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.message_feedback import MessageFeedback
 from app.models.queued_message import QueuedMessage
-from app.models.session import AgentType, Session, SessionStatus
+from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.models.session_share import SessionShare
 from app.models.session_site import SessionSite
@@ -80,6 +80,7 @@ from app.schemas.session import (
     QUEUED_MESSAGES_MAX,
     CancelAcceptedResponse,
     MessageCreate,
+    MessageInput,
     MessagePageResponse,
     MessageQueuedResponse,
     MessageResponse,
@@ -143,7 +144,7 @@ DEFAULT_HISTORY_TURNS = 5
 
 #: ``PATCH`` fields that are not activity on the session: sent on their own,
 #: they leave its place among the recent ones alone.
-_NOT_ACTIVITY = frozenset({"pinned", "thinking_enabled"})
+_NOT_ACTIVITY = frozenset({"pinned", "thinking_effort"})
 
 router = APIRouter(tags=["sessions"])
 
@@ -182,6 +183,14 @@ async def _get_or_404(
     if session is None:
         raise SessionNotFoundError("Session not found.")
     return session
+
+
+def _turn_effort(body: MessageInput, session: Session) -> ThinkingEffort | None:
+    """How hard a message's turn thinks: its own pick, ``null`` included,
+    else the session's. Only the turn takes it; the session is unchanged."""
+    if "thinking_effort" in body.model_fields_set:
+        return body.thinking_effort
+    return session.thinking_effort
 
 
 async def _owned_connector_or_404(db: AsyncSession, connector_id: int, user_id: int) -> None:
@@ -349,7 +358,7 @@ async def create_session(
         title=body.title,
         tier=body.tier,
         agent_type=body.agent_type,
-        thinking_enabled=body.thinking_enabled,
+        thinking_effort=body.thinking_effort,
         connector_ids=configured,
         mail_account_ids=mailboxes,
         project_id=body.project_id,
@@ -707,7 +716,7 @@ async def get_session(
         project_id=session.project_id,
         connectors=await session_connectors.configured_ids(db, session_id),
         mail_accounts=await session_mail_accounts.configured_ids(db, session_id),
-        thinking_enabled=session.thinking_enabled,
+        thinking_effort=session.thinking_effort,
         created_at=session.created_at,
         updated_at=session.updated_at,
         messages=messages,
@@ -730,8 +739,9 @@ async def update_session(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> SessionResponse:
     """Rename a session, move it into a project or out of one, pin or unpin
-    it (:mod:`app.services.session.pinning`; 403 past the pin cap), or switch
-    the agent's thinking on or off.
+    it (:mod:`app.services.session.pinning`; 403 past the pin cap), or set
+    how hard the agent thinks from the next turn (``thinking_effort``,
+    ``null`` = off).
 
     A move into a project locks the project before the session — the order
     every write that changes what a project holds takes, so a move cannot
@@ -758,8 +768,8 @@ async def update_session(
         session.project_id = body.project_id
     if body.pinned is not None:
         await session_pinning.set_pinned(db, session, body.pinned)
-    if body.thinking_enabled is not None:
-        session.thinking_enabled = body.thinking_enabled
+    if "thinking_effort" in body.model_fields_set:
+        session.thinking_effort = body.thinking_effort
     if body.model_fields_set <= _NOT_ACTIVITY:
         # Set to itself, or ``onupdate`` would stamp now() and lift the
         # session to the top of the recent ones.
@@ -964,6 +974,7 @@ async def create_message(
         skills=body.skills,
         agent_type=body.agent_type,
         timezone=body.timezone,
+        thinking_effort=_turn_effort(body, session),
         answers=body.answers,
         meetings=body.meetings,
         # Ids only: the titles are the client's, and stay out of what the
@@ -1038,6 +1049,8 @@ async def create_queued_message(
         files=[file_ref.model_dump() for file_ref in body.files],
         skills=body.skills,
         timezone=body.timezone,
+        # Fixed now, as what it was typed under: it goes out with it.
+        thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)
     await db.flush()

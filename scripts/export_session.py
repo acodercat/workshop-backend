@@ -50,20 +50,20 @@ def main() -> None:
     uri = re.sub(r"postgresql\+\w+", "postgresql", settings.db_uri)
     with psycopg.connect(uri) as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT title, model_id, tier, agent_type, thinking_enabled, status, "
-            "created_at, updated_at FROM session WHERE id=%s",
+            "SELECT title, model_id, tier, agent_type, thinking_effort, "
+            "status, created_at, updated_at FROM session WHERE id=%s",
             (sid,),
         )
         row = cur.fetchone()
         if row is None:
             sys.exit(f"source session {sid} not found")
-        title, model_id, tier, agent_type, thinking, status, created, updated = row
+        title, model_id, tier, agent_type, effort, status, created, updated = row
         session = {
             "title": title,
             "model_id": model_id,
             "tier": tier,
             "agent_type": agent_type,
-            "thinking_enabled": thinking,
+            "thinking_effort": effort,
             "status": status,
             "created_at": created.isoformat(),
             "updated_at": updated.isoformat(),

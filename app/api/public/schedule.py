@@ -363,7 +363,7 @@ async def create_schedule(
         prompt=body.prompt,
         status=ScheduleStatus.ACTIVE,
         tier=body.tier,
-        thinking_enabled=body.thinking_enabled,
+        thinking_effort=body.thinking_effort,
         # Not exposed by the create form: a scheduled task runs the sandbox
         # agent. A stored column rather than a constant at the dispatch site
         # because a Session cannot be built without it, and surfacing it
@@ -481,8 +481,8 @@ async def update_schedule(
         schedule.prompt = body.prompt
     if body.tier is not None:
         schedule.tier = body.tier
-    if body.thinking_enabled is not None:
-        schedule.thinking_enabled = body.thinking_enabled
+    if "thinking_effort" in body.model_fields_set:
+        schedule.thinking_effort = body.thinking_effort
     if body.skills is not None:
         schedule.skills = body.skills
     if connector_ids is not None:

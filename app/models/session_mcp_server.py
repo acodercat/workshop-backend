@@ -1,7 +1,7 @@
 """Which MCP servers a session is configured to use.
 
 Session-level configuration, like ``session.tier`` and
-``session.thinking_enabled``: declared once and applied to every turn rather
+``session.thinking_effort``: declared once and applied to every turn rather
 than re-sent per message. The composer's Connector switches write it.
 
 A table rather than an id array on ``session`` because these point at *live*

@@ -59,7 +59,7 @@ from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.queued_message import QueuedMessage
-from app.models.session import AgentType, Session, SessionStatus
+from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.models.session_mail_account import SessionMailAccount
 from app.models.session_turn import SessionTurn, SessionTurnStatus
@@ -106,6 +106,7 @@ async def queue_user_message(
     *,
     content: str,
     files: list[FileRef],
+    thinking_effort: ThinkingEffort | None,
     skills: list[str] | None = None,
     agent_type: AgentType | None = None,
     reminders: list[str] | None = None,
@@ -169,6 +170,9 @@ async def queue_user_message(
     they are kept on the user message for the conversation to draw.
     ``meetings`` are the user's meetings the message points at, kept on it
     the same way; what the agent is told of them is a reminder.
+    ``thinking_effort`` is how hard the agent thinks on this turn (``None`` =
+    not at all), snapshotted onto the turn. The caller resolves it (a send
+    that names none takes the session's); the session itself is not touched.
 
     Sandbox ownership lives on ``sandbox.session_id``. The worker
     resumes the latest non-TERMINATED sandbox for this session, or
@@ -247,6 +251,7 @@ async def queue_user_message(
         mail_accounts=readable_mailboxes,
         reminders=[*(reminders or []), *email_draft_reports],
         timezone=timezone,
+        thinking_effort=thinking_effort,
         status=SessionTurnStatus.PENDING,
     )
     db.add(session_turn)

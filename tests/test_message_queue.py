@@ -48,6 +48,7 @@ def _queued(queued_id: int, position: int = 0, **overrides) -> QueuedMessage:
         "files": [],
         "skills": [],
         "timezone": None,
+        "thinking_effort": None,
         "held_at": None,
         "steer_turn_id": None,
         "steer_taken": False,
@@ -91,6 +92,28 @@ class TestDispatch:
         assert [file.file_key for file in kwargs["files"]] == ["u/1/a.txt"]
         assert kwargs["skills"] == ["pdf"]
         assert kwargs["timezone"] == "Asia/Tokyo"
+
+    async def test_goes_out_under_the_thinking_effort_it_was_queued_with(self, monkeypatch) -> None:
+        sent = AsyncMock()
+        monkeypatch.setattr(message_queue, "queue_user_message", sent)
+        db = MagicMock(delete=AsyncMock())
+
+        await dispatch_queued_message(
+            db, "redis", SimpleNamespace(id=uuid4()), _queued(1, thinking_effort="max")
+        )
+
+        assert sent.await_args.kwargs["thinking_effort"] == "max"
+
+    async def test_a_message_queued_not_thinking_goes_out_not_thinking(self, monkeypatch) -> None:
+        # ``None`` is a choice (off), not "use the session's": it must reach
+        # the enqueue as ``None``, never as the session's.
+        sent = AsyncMock()
+        monkeypatch.setattr(message_queue, "queue_user_message", sent)
+        db = MagicMock(delete=AsyncMock())
+
+        await dispatch_queued_message(db, "redis", SimpleNamespace(id=uuid4()), _queued(1))
+
+        assert sent.await_args.kwargs["thinking_effort"] is None
 
     async def test_leaves_the_commit_to_the_enqueue(self, monkeypatch) -> None:
         # The row's removal and the turn commit together or not at all.
@@ -154,9 +177,15 @@ class TestQueueIsMoving:
         assert not queue_is_moving(self._session(SessionStatus.COMPLETE), queue)
 
 
-def _endpoint_db(monkeypatch, *, status: SessionStatus, queue: list[QueuedMessage]) -> MagicMock:
+def _endpoint_db(
+    monkeypatch,
+    *,
+    status: SessionStatus,
+    queue: list[QueuedMessage],
+    thinking_effort: str | None = "high",
+) -> MagicMock:
     """A request whose session is the caller's, with ``queue`` waiting."""
-    session = SimpleNamespace(id=uuid4(), user_id=7, status=status)
+    session = SimpleNamespace(id=uuid4(), user_id=7, status=status, thinking_effort=thinking_effort)
     monkeypatch.setattr(endpoint, "_get_or_404", AsyncMock(return_value=session))
     monkeypatch.setattr(endpoint, "list_queued_messages", AsyncMock(return_value=queue))
     return MagicMock(add=MagicMock(), flush=AsyncMock(), commit=AsyncMock(), refresh=AsyncMock())
@@ -167,13 +196,13 @@ def _writes(db: MagicMock) -> list[str]:
     return [name for name, _, _ in db.mock_calls if name in ("flush", "refresh", "commit")]
 
 
-async def _create(db: MagicMock) -> QueuedMessage:
+async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> QueuedMessage:
     # ``__wrapped__``: the handler beneath the rate limiter, which needs a
     # real request to key on.
     return await endpoint.create_queued_message.__wrapped__(
         request=None,
         session_id=uuid4(),
-        body=QueuedMessageCreate(content="next"),
+        body=body or QueuedMessageCreate(content="next"),
         db=db,
         current_user=SimpleNamespace(id=7),
     )
@@ -190,6 +219,32 @@ class TestCreate:
         # ``steer`` is derived: read before the commit, while the lock holds.
         db.refresh.assert_awaited_once_with(queued, ["steer"])
         assert _writes(db) == ["flush", "refresh", "commit"]
+
+    async def test_keeps_the_thinking_effort_it_was_written_under(self, monkeypatch) -> None:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+
+        queued = await _create(db, QueuedMessageCreate(content="next", thinking_effort="xhigh"))
+
+        assert queued.thinking_effort == "xhigh"
+
+    async def test_an_explicit_null_queues_it_not_thinking(self, monkeypatch) -> None:
+        db = _endpoint_db(
+            monkeypatch, status=SessionStatus.RUNNING, queue=[], thinking_effort="max"
+        )
+
+        queued = await _create(db, QueuedMessageCreate(content="next", thinking_effort=None))
+
+        assert queued.thinking_effort is None
+
+    async def test_naming_none_takes_the_sessions_latest_choice_now(self, monkeypatch) -> None:
+        # Resolved at enqueue: a later change to the session does not reach it.
+        db = _endpoint_db(
+            monkeypatch, status=SessionStatus.RUNNING, queue=[], thinking_effort="low"
+        )
+
+        queued = await _create(db)
+
+        assert queued.thinking_effort == "low"
 
     async def test_an_idle_session_takes_none(self, monkeypatch) -> None:
         # The turn ended first: queued now, the message would wait behind

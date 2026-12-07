@@ -35,6 +35,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.session import THINKING_EFFORT_LENGTH, ThinkingEffort, thinking_effort_check
 
 
 class SessionTurnStatus(StrEnum):
@@ -206,6 +207,13 @@ class SessionTurn(Base):
     # client that does not send it. The worker registers the tool only for a
     # turn that has it.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # How hard the agent thinks on this turn (``ThinkingEffort``; NULL = not
+    # thinking): the value the worker runs it with. Snapshotted at enqueue —
+    # the send's own pick, else the session's — so a ``PATCH`` mid-turn
+    # changes the next turn, never this one.
+    thinking_effort: Mapped[ThinkingEffort | None] = mapped_column(
+        String(THINKING_EFFORT_LENGTH), nullable=True
+    )
     # Token usage as reported by axon's ``AgentStoppedEvent.usage``,
     # written by the worker in the same fenced UPDATE that flips
     # ``status`` terminal (see
@@ -331,6 +339,7 @@ class SessionTurn(Base):
             unique=True,
             postgresql_where=text("status IN ('PENDING', 'RUNNING')"),
         ),
+        thinking_effort_check("ck_session_turn_thinking_effort"),
     )
 
     def __repr__(self) -> str:
