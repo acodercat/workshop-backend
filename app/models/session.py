@@ -89,8 +89,6 @@ class Tier(StrEnum):
     - ``FAST`` — quick responses for everyday chat / light tasks.
     - ``STANDARD`` — balanced speed and capability (the default).
     - ``ADVANCED`` — strongest reasoning / long-task capability.
-    - ``HKGAI_V3`` — HKGAI's own model, offered by name beside the three
-      rather than as a step on that ladder.
 
     Stamped at ``build_session`` alongside the resolved ``model_id``
     (``settings.session_tier_models[tier]``); the tier round-trips to the
@@ -101,7 +99,6 @@ class Tier(StrEnum):
     FAST = "FAST"
     STANDARD = "STANDARD"
     ADVANCED = "ADVANCED"
-    HKGAI_V3 = "HKGAI_V3"
 
 
 class Session(Base):
@@ -133,9 +130,9 @@ class Session(Base):
     # immediately rather than silently writing a stale model name. Read by
     # the worker (agent build) and credits (billing); the UI never sees it.
     model_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    # Capability tier the user picked (FAST / STANDARD / ADVANCED /
-    # HKGAI_V3). Stamped at creation like ``model_id`` and round-tripped to
-    # the UI for the session badge; ``model_id`` above is the tier resolved through
+    # Capability tier the user picked (FAST / STANDARD / ADVANCED). Stamped
+    # at creation like ``model_id`` and round-tripped to the UI for the
+    # session badge; ``model_id`` above is the tier resolved through
     # ``settings.session_tier_models``. No Python-side ``default=`` —
     # ``build_session`` sets it explicitly (migration backfilled existing
     # rows to STANDARD).
