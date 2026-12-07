@@ -17,7 +17,9 @@ buckets that must NOT be synced from metaseq:
 2. **Model / tier config** (`config.py`) — `supported_session_model_ids` includes `glm-5.1`
    and `fable` (metaseq omits both) and leaves out metaseq's `kimi-k2-code` (not in this
    deployment's worker registry); `session_tier_models` maps **FAST=deepseek-v4-flash,
-   STANDARD=glm-5.2, ADVANCED=deepseek-v4-pro** (metaseq uses FAST=glm-5.2, etc.). Pricing in
+   STANDARD=glm-5.2, ADVANCED=deepseek-v4-pro, HKGAI_V3=HKGAI-V3** (metaseq uses FAST=glm-5.2,
+   etc.). `HKGAI_V3` is a hkgai-only `Tier` value (`app/models/session.py`) with its own
+   migration, `03a85c90f069` — see "Tier labels name no model". Pricing in
    `credit_rates` must have an entry for every whitelisted model (incl. `glm-5.1`).
 3. **Brand + deploy** — "HKGAI Agent" / 香港生成式人工智能研发中心 wherever they appear;
    `scripts/deploy.sh` (hkgai uvicorn worker count), `scripts/seed_users.py` (hkgai dev seed).
@@ -76,7 +78,8 @@ deliberately not taken (`e47c14a`, metaseq's brand).
 | Model whitelist excludes kimi-k2-code | `grep -A16 "supported_session_model_ids" config.py \| grep -c '"kimi-k2-code"'` | 0 |
 | BEARER catalog entries | `grep -n "CREDENTIAL_AUTH_TYPES = " app/services/connector/catalog.py` and `grep -c ConnectorCatalogCredentialError app/errors.py` | one line, ≥1 |
 | Model whitelist | `grep -E "glm-5.1\|fable" config.py` | both present |
-| Tier mapping | `grep -A4 session_tier_models config.py` | `"FAST": "deepseek-v4-flash"` |
+| Tier mapping | `grep -A5 session_tier_models config.py` | `"FAST": "deepseek-v4-flash"` and `"HKGAI_V3": "HKGAI-V3"` |
+| HKGAI V3 tier | `grep -c 'HKGAI_V3 = "HKGAI_V3"' app/models/session.py` | 1. hkgai-only; metaseq's `Tier` has three values, and taking its `session.py` drops this one while the database keeps the label |
 | No phone / SMS channel | `grep -rniE "phone\|sms\|dysms" app/ config.py` | Only the comment in `models/user.py` saying the field is gone. The channel was removed in `5fcf505` and the column in `b7e2d9a4c1f5`; a `phone:` field reappearing on the model is a merge bringing back a column this database does not have |
 | SMS dep gone | `grep -c 'dysmsapi' pyproject.toml uv.lock` | 0 in both |
 | OAuth client name | `grep -A1 "mcp_client_name" config.py` and `grep -c _CLIENT_NAME app/services/mcp/oauth.py` | `default="HKGAI Connector"` in `config.py`, and **0** in `oauth.py`. This is the name an authorization server prints on its consent screen, so a wrong value is visible only to the user and to nothing else. It moved out of `oauth.py` precisely so the conflict lands in `config.py`, where the two branches diverge by design — metaseq's default reads `Axon Connector`, and taking metaseq's side here is the mistake this row exists to catch. A `_CLIENT_NAME` constant reappearing in `oauth.py` means a merge undid the move |
@@ -97,7 +100,7 @@ If any probe fails, metaseq's version leaked over a hkgai delta — fix before p
 ### `config.py` (the biggest)
 Take metaseq's **new** fields (e.g. `oss_preview_domain`, `max_session_files_*`, new model
 entries) BUT keep hkgai's: email (`smtp_*`, drop any `aliyun_dm_*`), model whitelist
-(`glm-5.1`/`fable`), and `session_tier_models` (FAST=deepseek-v4-flash / STANDARD=glm-5.2 / ADVANCED=deepseek-v4-pro). For a
+(`glm-5.1`/`fable`), and `session_tier_models` (FAST=deepseek-v4-flash / STANDARD=glm-5.2 / ADVANCED=deepseek-v4-pro / HKGAI_V3=HKGAI-V3). For a
 **shared** model's price in `credit_rates`, metaseq is canonical (converge); for a hkgai-only
 model (`glm-5.1`), keep hkgai's entry — every whitelisted model needs a rate or reserve raises.
 
@@ -277,7 +280,9 @@ the migration-head probe row above, which is the one that is right. As of 2026-0
 `cd91a1a5179a` (a merge revision), `a3f9c1d7e2b4` (see below) and `c8f2a5e1d94b`
 (drops `admin_audit_log`). Since then: `b6c1e83f27d4` / `c5e1a8f3b92d` (twins, below) and
 `d8a4f1c6e290` (`session_files` unique per session — ahead of metaseq; metaseq's
-`e1c6a8d40b73` does the same change and is edited here, see "Scheduled tasks").
+`e1c6a8d40b73` does the same change and is edited here, see "Scheduled tasks"), and
+`03a85c90f069` (adds `HKGAI_V3` to `session_tier`; 2026-12-07). A metaseq revision that
+hangs off `e09400a96810` after that one makes two heads: join them, do not re-point it.
 
 ### Revisions deliberately not taken, and re-points (2026-09-14 sync)
 
@@ -428,6 +433,11 @@ different model; the frontend dropped the name (project-mars `ecd6ef5`) rather t
 Which model a tier runs is decided here, in `session_tier_models`, and nowhere else — so a change
 to that mapping needs no frontend edit. The frontend guide carries a probe that fails if a model
 name comes back into a tier label.
+
+**The one exception is `HKGAI_V3`** (2026-12-07): HKGAI's own model, offered by name in a row
+above the capability slider. There the tier *is* the model, so its label is the model's name
+and cannot go stale the way a ladder label naming its model did. It maps to `HKGAI-V3` and
+nothing else; pointing it at another model would make the label a lie.
 
 ## When in doubt
 

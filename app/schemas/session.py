@@ -29,7 +29,7 @@ QUEUED_MESSAGES_MAX = 20
 class SessionCreate(BaseModel):
     title: str | None = None
     # Capability tier; the backend resolves it to a model_id (the model name
-    # is never sent over the wire). FAST / STANDARD / ADVANCED.
+    # is never sent over the wire). FAST / STANDARD / ADVANCED, or HKGAI_V3.
     tier: Tier = Tier.STANDARD
     # FULL = sandbox agent (default, back-compat); LITE = Q&A + web search.
     agent_type: AgentType = AgentType.FULL
