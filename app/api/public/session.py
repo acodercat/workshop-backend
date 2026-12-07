@@ -1049,7 +1049,6 @@ async def create_queued_message(
         files=[file_ref.model_dump() for file_ref in body.files],
         skills=body.skills,
         timezone=body.timezone,
-        # Fixed now, as what it was typed under: it goes out with it.
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)

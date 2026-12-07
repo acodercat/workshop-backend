@@ -86,14 +86,14 @@ class AgentType(StrEnum):
 
 #: How hard the agent thinks, one of the model's reasoning-effort levels in
 #: increasing depth; ``None`` where it is stored means not thinking. A Literal
-#: plus a CHECK rather than a StrEnum like its neighbours: the column is
-#: nullable, the wire values are lowercase, and there is no PG enum to migrate
-#: when the model's levels change.
+#: plus a CHECK rather than a StrEnum and PG enum like its neighbours: the
+#: levels are the serving model's, not ours, and the next model may drop one,
+#: which a PG enum cannot do without rebuilding the type under four tables.
 ThinkingEffort = Literal["low", "high", "xhigh", "max"]
 THINKING_EFFORT_LENGTH: Final = 8
-#: What a session or schedule thinks at when its request names no level — a
-#: chat platform's, which has no selector. The level the models ran at
-#: before levels existed, so those keep behaving as they did.
+#: The level a session or schedule gets when its create request names none,
+#: and the one chat-platform sessions run at, having no selector. It is the
+#: level the models ran at before levels existed.
 DEFAULT_THINKING_EFFORT: Final[ThinkingEffort] = "high"
 
 

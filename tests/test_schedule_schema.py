@@ -217,11 +217,6 @@ class TestThinking:
         )
         assert body.thinking_effort is None
 
-    def test_update_tells_leave_alone_apart_from_switching_off(self):
-        # ``null`` is thinking off, so only leaving the field out leaves it.
-        assert "thinking_effort" not in ScheduleUpdate().model_fields_set
-        assert "thinking_effort" in ScheduleUpdate(thinking_effort=None).model_fields_set
-
     def test_an_unknown_level_is_refused(self):
         with pytest.raises(ValidationError):
             ScheduleUpdate(thinking_effort="medium")

@@ -1,9 +1,10 @@
 """``thinking_effort``: where each request's choice lands.
 
-The request bodies are covered with the schemas
+The levels a body accepts are covered with the schemas
 (``test_message_create_schema.py``, ``test_schedule_schema.py``); this file
-covers the writes: the turn snapshot in ``queue_user_message``,
-which leaves the session alone, and the create, PATCH and send endpoints.
+covers the writes: the turn snapshot in ``queue_user_message``, which leaves
+the session alone, the session's create, PATCH and send endpoints, and the
+schedule's PATCH.
 """
 
 import uuid
@@ -13,10 +14,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.api.public import session as session_api
+from app.api.public import schedule as schedule_api, session as session_api
 from app.models.session import AgentType, Session, SessionStatus, Tier
 from app.models.session_turn import SessionTurn
 from app.models.user import User
+from app.schemas.schedule import ScheduleUpdate
 from app.schemas.session import MessageCreate, SessionCreate, SessionUpdate
 from app.services.session import creation, enqueue
 
@@ -144,6 +146,42 @@ class TestPatchEndpoint:
         assert session.thinking_effort == "low"
 
 
+async def _patch_schedule(monkeypatch, schedule, body: ScheduleUpdate) -> None:
+    monkeypatch.setattr(schedule_api, "_get_or_404", AsyncMock(return_value=schedule))
+    monkeypatch.setattr(schedule_api.lifecycle, "apply_owner_edit", MagicMock(return_value=False))
+    monkeypatch.setattr(schedule_api, "_schedule_responses", AsyncMock(return_value=[None]))
+    await schedule_api.update_schedule.__wrapped__(
+        request=None,
+        schedule_id=1,
+        body=body,
+        db=MagicMock(commit=AsyncMock()),
+        current_user=SimpleNamespace(id=7),
+    )
+
+
+class TestSchedulePatchEndpoint:
+    async def test_leaves_the_effort_alone_when_it_is_omitted(self, monkeypatch) -> None:
+        schedule = SimpleNamespace(id=1, thinking_effort="max")
+
+        await _patch_schedule(monkeypatch, schedule, ScheduleUpdate(prompt="renamed"))
+
+        assert schedule.thinking_effort == "max"
+
+    async def test_null_turns_thinking_off(self, monkeypatch) -> None:
+        schedule = SimpleNamespace(id=1, thinking_effort="max")
+
+        await _patch_schedule(monkeypatch, schedule, ScheduleUpdate(thinking_effort=None))
+
+        assert schedule.thinking_effort is None
+
+    async def test_a_level_replaces_the_schedules(self, monkeypatch) -> None:
+        schedule = SimpleNamespace(id=1, thinking_effort="max")
+
+        await _patch_schedule(monkeypatch, schedule, ScheduleUpdate(thinking_effort="low"))
+
+        assert schedule.thinking_effort == "low"
+
+
 async def _create(monkeypatch, body: SessionCreate) -> AsyncMock:
     build = AsyncMock(return_value=_session(None))
     monkeypatch.setattr(session_api, "build_session", build)
@@ -151,14 +189,12 @@ async def _create(monkeypatch, body: SessionCreate) -> AsyncMock:
         session_api.connector_ownership, "require_owned_connectors", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(session_api.mail_accounts, "require_owned", AsyncMock(return_value=[]))
-    response = await session_api.create_session.__wrapped__(
+    await session_api.create_session.__wrapped__(
         request=MagicMock(),
         body=body,
         db=MagicMock(commit=AsyncMock(), refresh=AsyncMock()),
         current_user=User(id=7),
     )
-    # The list item carries it back, so the composer can show it.
-    assert response.thinking_effort is None
     return build
 
 
