@@ -945,10 +945,6 @@ class Settings(BaseSettings):
     # Invitations: registering through this app takes one of its own invite
     # codes — an operator's ``SYSTEM`` code or a user's personal
     # ``REFERRAL`` code — and a referral pays its owner.
-    invite_referral_max_uses: int = Field(
-        default=20,
-        description="Max successful registrations per user's personal referral code. Growth-control cap; raise to widen referral reach.",
-    )
     invite_referral_reward_credits: int = Field(
         default=500,
         description="Whole credits granted to the referrer for each successful registration via their referral code. Set to 0 to disable referral rewards.",

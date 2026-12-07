@@ -227,8 +227,8 @@ shown the deployment's own invitation — see `CLAUDE.md`, *Invite codes*).
 | `GET /invite-redemptions` | Who redeemed what, invitee and referrer both resolved through aliased joins |
 
 **Only `SYSTEM` codes are mintable here.** A `REFERRAL` code is a
-user's own, minted on first request (`GET /me/referral`) and capped by
-`invite_referral_max_uses`; letting an operator conjure one would hand
+user's own, minted on first request (`GET /me/referral`) with no cap on
+its uses; letting an operator conjure one would hand
 out someone else's referral credit. The endpoint calls the same
 `invite_service.create_invite_code` referral codes are minted through —
 one code path, never a second implementation of it.

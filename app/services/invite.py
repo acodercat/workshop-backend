@@ -39,7 +39,6 @@ from app.errors import (
 )
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
-from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -109,8 +108,8 @@ async def create_invite_code(
 async def get_or_create_referral_code(db: AsyncSession, *, user_id: int) -> InviteCode:
     """Return the user's personal referral code, minting one if absent.
 
-    One per user (``uq_invite_code_referral_owner``), capped at
-    ``settings.invite_referral_max_uses``. Minted on first request rather
+    One per user (``uq_invite_code_referral_owner``), with no cap on how
+    many register through it. Minted on first request rather
     than at provisioning: an account can arrive by a first sign-in with
     no registration here at all, and one path covers both. Flushes on
     create, does not commit.
@@ -127,7 +126,6 @@ async def get_or_create_referral_code(db: AsyncSession, *, user_id: int) -> Invi
             db,
             origin=InviteCodeOrigin.REFERRAL,
             owner_user_id=user_id,
-            max_uses=settings.invite_referral_max_uses,
         )
     except IntegrityError:
         # A concurrent first request created it (the one-per-user index);

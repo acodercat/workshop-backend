@@ -81,6 +81,23 @@ async def test_a_redeemable_code_passes_the_check(monkeypatch) -> None:
     assert find.await_args.args[1] == "ABCD2345"
 
 
+async def test_a_referral_code_is_minted_with_no_cap(monkeypatch) -> None:
+    create = AsyncMock(return_value=_code())
+    monkeypatch.setattr(invite, "create_invite_code", create)
+    db = AsyncMock()
+    db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+
+    await invite.get_or_create_referral_code(db, user_id=7)
+
+    assert create.await_args.kwargs.get("max_uses") is None
+
+
+async def test_a_code_with_no_cap_stays_redeemable_however_often_used(monkeypatch) -> None:
+    monkeypatch.setattr(invite, "_find", AsyncMock(return_value=_code(used_count=10_000)))
+
+    await invite.check_redeemable(AsyncMock(), code="ABCD2345")
+
+
 # ── What a registration must carry ──────────────────────────────────────────
 
 
