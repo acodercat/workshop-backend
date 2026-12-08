@@ -13,16 +13,15 @@ Deleting a file soft-deletes every version of its name — the owner removed
 numbers on from the highest version ever written, deleted ones included,
 so ``uq_project_file_project_id_filename_version`` never collides.
 
-**Only the owner adds files**, on the project's page or from a session: the
-agent reads them and never writes here, since what a project holds is the
-user's to decide. A version is allocated under ``FOR UPDATE`` on the
+**Only members who may edit add files**, on the project's page or from a
+session: the agent reads them and never writes here, since what a project
+holds is its members' to decide. A version is allocated under ``FOR UPDATE`` on the
 ``project`` row, as ``coalesce(max(version), 0) + 1`` over every row of
 that ``(project_id, filename)``; the lock makes the read-then-insert safe,
 and the unique constraint is the backstop.
 
-``user_id`` is denormalized from the project, as ``session_files.user_id``
-is from its session: the upload quota and ``assert_files_owned_by`` both
-look rows up by owner and should not join ``project`` to do it.
+``user_id`` is whoever added the file: the upload quota counts it against
+them, and ``assert_files_owned_by`` treats the key as theirs.
 """
 
 import uuid
@@ -51,11 +50,14 @@ class ProjectFileOrigin(StrEnum):
     """Where a project file came from.
 
     - ``UPLOAD`` — uploaded on the project's page.
-    - ``SESSION_FILE`` — added from one of the owner's session files.
+    - ``SESSION_FILE`` — added from one of the adder's session files.
+    - ``LIBRARY`` — added from the library: the adder's own file, or a
+      public one.
     """
 
     UPLOAD = "UPLOAD"
     SESSION_FILE = "SESSION_FILE"
+    LIBRARY = "LIBRARY"
 
 
 class ProjectFile(Base):
@@ -92,6 +94,9 @@ class ProjectFile(Base):
     # ``ck_project_file_origin_session_consistent``. Referenced by value,
     # like ``sandbox.session_id``.
     origin_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # The library file a ``LIBRARY`` file came from. Provenance by value, for
+    # the same reason.
+    origin_library_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
@@ -108,8 +113,12 @@ class ProjectFile(Base):
             name="uq_project_file_project_id_filename_version",
         ),
         CheckConstraint(
-            "(origin = 'UPLOAD') = (origin_session_id IS NULL)",
+            "(origin = 'SESSION_FILE') = (origin_session_id IS NOT NULL)",
             name="ck_project_file_origin_session_consistent",
+        ),
+        CheckConstraint(
+            "(origin = 'LIBRARY') = (origin_library_file_id IS NOT NULL)",
+            name="ck_project_file_origin_library_consistent",
         ),
         # Postgres does not auto-index FK columns. The quota reads by owner,
         # and deleting a ``user`` row runs a reference check that would

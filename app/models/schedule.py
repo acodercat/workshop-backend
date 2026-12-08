@@ -268,7 +268,9 @@ class Schedule(Base):
     # session outside any project, and the API reports ``null``. An archived
     # project stays named and reported, so an edit does not drop it, but the
     # dispatcher runs outside it until it is restored: nothing new goes into
-    # an archived project.
+    # an archived project. So, too, while the schedule's owner is no longer
+    # a member who may start sessions in it — removed, or made a viewer;
+    # one who left reads as none.
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )

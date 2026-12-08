@@ -1,4 +1,7 @@
-"""Projects — a user's named group of sessions, with shared files and instructions.
+"""Projects — a named group of sessions, with shared files and instructions.
+
+Shared by membership (``app/models/project_member.py``): every member reads
+the project, and their role says what else they may do.
 
 A session belongs to at most one project (``session.project_id``). Every
 session in a project runs under its instructions and sees its files
@@ -14,7 +17,7 @@ session never points at a deleted project, and no reader of
 when the project itself changes — a rename, new instructions, a file added
 or removed, a session created in it or moved into it — and not when a
 message is sent in one of its sessions. That keeps the list ordered by
-what the owner did to the project, and keeps every enqueue from writing
+what its members did to the project, and keeps every enqueue from writing
 and locking a second row. Nor when a session is moved *out*: that is done
 from the session, and takes no lock on the project it leaves. Writes to
 ``project_file`` or ``session`` do not fire this row's ``onupdate``, so
@@ -45,6 +48,8 @@ class Project(Base):
     # A UUID, like ``session.id``: it is the id in ``/projects/{id}``, and a
     # sequence would let anyone count other users' projects.
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # The creator, kept as provenance. Grants nothing: access is
+    # ``project_member``, and the per-account cap counts OWNER memberships.
     user_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("user.id", ondelete="CASCADE"),
@@ -76,31 +81,21 @@ class Project(Base):
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-    # When the owner pinned the project; NULL = not pinned. A time rather
-    # than a flag, like ``session.pinned_at``: pinned projects list most
-    # recently pinned first. Pinning is not a change to the project, so it
-    # leaves ``updated_at`` alone.
-    pinned_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
-    # When the owner archived the project; NULL = in use. An archived
+    # When an owner archived the project; NULL = in use. An archived
     # project keeps everything it holds and its sessions stay where they
     # are, but nothing new goes into it — no session created or moved in,
     # no file added, no schedule run in it — until it is restored
-    # (``ownership.require_open_project``). Archiving unpins it, and is no
-    # more a change to the project than pinning, so ``updated_at`` stays.
+    # (``access.require_project(open=True)``). Archiving unpins it for every
+    # member, and is no more a change to the project than pinning, so
+    # ``updated_at`` stays.
     archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     # Soft-delete tombstone. NULL = live.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
     __table_args__ = (
-        # Backs ``GET /projects`` — one owner's live projects, most recently
-        # updated first — and the per-user cap's count. Partial because both
-        # only ever ask about live rows.
-        Index(
-            "ix_project_user_id_updated_at",
-            "user_id",
-            text("updated_at DESC"),
-            postgresql_where=text("deleted_at IS NULL"),
-        ),
+        # Postgres does not auto-index FK columns; deleting a ``user`` row
+        # runs a reference check on this one.
+        Index("ix_project_user_id", "user_id"),
     )
 
     def __repr__(self) -> str:

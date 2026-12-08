@@ -13,14 +13,17 @@ import pytest
 from app.errors import FileRetentionFailedError, ProjectFileLimitError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
-from app.schemas.file import FileSource
+from app.schemas.project import ProjectFileSource
 from app.services import file_storage
+from app.services.library import files as library_files
 from app.services.project import files as project_files
 from app.services.session import files as session_files
 from tests.compiled_sql import compiled_sql
 
 PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+# A member adding a file to a project someone else created.
+ADDER = 9
 
 
 class _Db:
@@ -49,8 +52,8 @@ def _project() -> Project:
     return Project(id=PROJECT_ID, user_id=7)
 
 
-def _upload(filename: str = "report.pdf") -> FileSource:
-    return FileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+def _upload(filename: str = "report.pdf") -> ProjectFileSource:
+    return ProjectFileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
 
 
 class TestLatest:
@@ -138,13 +141,15 @@ def steps(monkeypatch):
 class TestAdd:
     async def test_an_upload_is_checked_sized_and_kept_then_stored(self, steps) -> None:
         db = _Db()
-        file = await project_files.add(db, _project(), _upload())
+        file = await project_files.add(db, _project(), _upload(), user_id=ADDER)
 
         assert steps.order == ["owned", "headroom", "sized", "cleared"]
         assert db.added == [file]
         assert file.origin is ProjectFileOrigin.UPLOAD
         assert file.origin_session_id is None
-        assert (file.project_id, file.user_id) == (PROJECT_ID, 7)
+        # The member who added it, not the project's creator: the quota and
+        # the key's ownership are theirs.
+        assert (file.project_id, file.user_id) == (PROJECT_ID, ADDER)
         # OSS's size, never the client's.
         assert (file.size_bytes, file.version) == (123, 2)
 
@@ -153,7 +158,7 @@ class TestAdd:
         steps.at_cap = True
         db = _Db()
         with pytest.raises(ProjectFileLimitError):
-            await project_files.add(db, _project(), _upload())
+            await project_files.add(db, _project(), _upload(), user_id=ADDER)
         assert "cleared" not in steps.order
         assert db.added == []
 
@@ -161,7 +166,7 @@ class TestAdd:
         steps.refuse_clear = True
         db = _Db()
         with pytest.raises(FileRetentionFailedError):
-            await project_files.add(db, _project(), _upload())
+            await project_files.add(db, _project(), _upload(), user_id=ADDER)
         assert db.added == []
 
     async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:
@@ -174,13 +179,47 @@ class TestAdd:
             )
 
         monkeypatch.setattr(session_files, "owned_session_file", bound)
-        body = FileSource(
+        body = ProjectFileSource(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )
-        file = await project_files.add(_Db(), _project(), body)
+        file = await project_files.add(_Db(), _project(), body, user_id=ADDER)
 
         assert file.origin is ProjectFileOrigin.SESSION_FILE
         assert file.origin_session_id == SESSION_ID
         # An older row without a filename is named from its key.
         assert file.filename == "chart.png"
         assert file.mime_type == "image/png"
+
+    async def test_a_library_file_is_one_the_adder_may_open(self, steps, monkeypatch) -> None:
+        opened: list[tuple[int, int]] = []
+
+        async def readable(_db, user_id, file_id):
+            opened.append((user_id, file_id))
+            return SimpleNamespace(
+                id=file_id, file_key="documents/u/brief.md", filename="brief.md", mime_type=None
+            )
+
+        monkeypatch.setattr(library_files, "get_readable", readable)
+        body = ProjectFileSource(library_file={"id": 31})
+        file = await project_files.add(_Db(), _project(), body, user_id=ADDER)
+
+        assert opened == [(ADDER, 31)]
+        assert file.origin is ProjectFileOrigin.LIBRARY
+        assert (file.origin_library_file_id, file.origin_session_id) == (31, None)
+        assert file.filename == "brief.md"
+
+
+class TestSource:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {
+                "upload": {"file_key": "k", "filename": "a.md"},
+                "library_file": {"id": 1},
+            },
+        ],
+    )
+    def test_exactly_one_source(self, body: dict) -> None:
+        with pytest.raises(ValueError):
+            ProjectFileSource(**body)

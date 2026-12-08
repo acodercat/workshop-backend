@@ -1,7 +1,9 @@
 """HTTP adapters for session resources.
 
 Auth policy — every session operation requires the caller to own the
-session. Each handler injects an auth dependency that returns the
+session, except reading one: a member of the project a session is in may
+read it too (detail, history, stream, files — :func:`_readable_or_404`),
+but never write to it. Each handler injects an auth dependency that returns the
 ``User`` object: :func:`authenticate_and_get_user` for normal
 request/response endpoints (request-scoped DB session), and
 :func:`authenticate_for_streaming` for the SSE endpoint (short-lived
@@ -22,14 +24,14 @@ SSE streaming — lives in :mod:`app.services.session`.
 import logging
 import secrets
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import redis.asyncio as aioredis
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from openai import OpenAIError
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, UnaryExpression, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
@@ -49,6 +51,7 @@ from app.errors import (
     GenerationInProgressError,
     MessageNotFoundError,
     NotAssistantMessageError,
+    ProjectWorkItemNotFoundError,
     QueuedMessageLimitError,
     QueuedMessageNotFoundError,
     SessionHasExpertError,
@@ -59,6 +62,9 @@ from app.models.library_file import LibraryFile
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.message_feedback import MessageFeedback
+from app.models.project import Project
+from app.models.project_activity import ProjectActivityAction
+from app.models.project_member import ProjectMember, ProjectRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
@@ -109,7 +115,11 @@ from app.services.localized_text import DEFAULT_LOCALE, normalize_locale, resolv
 from app.services.mail import accounts as mail_accounts, email_drafts
 from app.services.mail.briefing import render_mail_reminder
 from app.services.meeting.briefing import render_meeting_reminder
-from app.services.project import ownership as project_ownership
+from app.services.project import (
+    access as project_access,
+    activity as project_activity,
+    work_items as project_work_items,
+)
 from app.services.redis import SESSION_STREAM_PREFIX, cancel_channel, stream_key
 from app.services.session import (
     build_session,
@@ -188,6 +198,57 @@ async def _get_or_404(
     if session is None:
         raise SessionNotFoundError("Session not found.")
     return session
+
+
+async def _readable_or_404(db: AsyncSession, session_id: str | uuid.UUID, user_id: int) -> Session:
+    """:func:`_get_or_404` for reading: the caller's own session, or one in
+    a project they are a member of. A project's members read one another's
+    sessions; only the owner writes to one, so this guards reads alone.
+    """
+    member_of_its_project = (
+        select(ProjectMember.project_id)
+        .join(Project, Project.id == ProjectMember.project_id)
+        .where(
+            ProjectMember.project_id == Session.project_id,
+            ProjectMember.user_id == user_id,
+            Project.deleted_at.is_(None),
+        )
+        .exists()
+    )
+    session = await db.scalar(
+        select(Session).where(
+            Session.id == session_id,
+            Session.deleted_at.is_(None),
+            (Session.user_id == user_id) | member_of_its_project,
+        )
+    )
+    if session is None:
+        raise SessionNotFoundError("Session not found.")
+    return session
+
+
+async def _project_to_write_in(db: AsyncSession, user_id: int, project_id: uuid.UUID) -> Project:
+    """The project a session is created in or moved into, locked so it
+    cannot be deleted meanwhile (see ``app/models/project.py``): one the
+    caller may edit, and in use."""
+    project, _ = await project_access.require_project(
+        db,
+        user_id=user_id,
+        project_id=project_id,
+        role=ProjectRole.EDITOR,
+        open=True,
+        for_update=True,
+    )
+    return project
+
+
+def _response(session: Session, owner_name: str | None, viewer_id: int) -> SessionResponse:
+    """A session as ``viewer_id`` reads it. A pin sorts its owner's own
+    list, so another member reads none."""
+    update: dict[str, object] = {"owner_name": owner_name}
+    if session.user_id != viewer_id:
+        update["pinned_at"] = None
+    return SessionResponse.model_validate(session).model_copy(update=update)
 
 
 def _turn_effort(body: MessageInput, session: Session) -> ThinkingEffort | None:
@@ -348,15 +409,17 @@ async def create_session(
         db, user_id=current_user.id, ids=body.connectors
     )
     mailboxes = await mail_accounts.require_owned(db, current_user.id, body.mail_accounts)
-    # Locked, so the project cannot be deleted while a session is created in
-    # it — see ``app/models/project.py``.
     project = (
-        await project_ownership.require_open_project(
-            db, user_id=current_user.id, project_id=body.project_id, for_update=True
-        )
+        await _project_to_write_in(db, current_user.id, body.project_id)
         if body.project_id is not None
         else None
     )
+    if body.work_item_id is not None:
+        if project is None:
+            raise ProjectWorkItemNotFoundError("A to-do belongs to a project.")
+        # Safe to point at once read: deleting a to-do locks the project
+        # first, and this request holds that lock to its commit.
+        await project_work_items.get(db, project.id, body.work_item_id)
     if body.expert_id is not None:
         await require_ready_expert(db, body.expert_id)
     session = await build_session(
@@ -372,10 +435,14 @@ async def create_session(
         expert_id=body.expert_id,
     )
     if project is not None:
+        session.work_item_id = body.work_item_id
         project.updated_at = func.now()
+        project_activity.record(
+            db, project.id, current_user.id, ProjectActivityAction.TASK_CREATED, session.title
+        )
     await db.commit()
     await db.refresh(session)
-    return SessionResponse.model_validate(session)
+    return _response(session, current_user.name, current_user.id)
 
 
 @router.get("/sessions")
@@ -384,11 +451,14 @@ async def list_sessions(
     page_size: int = Query(20, ge=1, le=100),
     search: str | None = Query(None),
     project_id: uuid.UUID | None = Query(None),
+    source: Literal["work_item", "direct"] | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[SessionResponse]:
     """List the caller's non-deleted sessions: pinned ones first, the most
     recently pinned on top, then the rest, most recently updated first.
+    A project's list is every member's, so it is in update order alone, and
+    only the caller's own sessions carry their pin.
 
     ``search`` is an optional substring match on the session title,
     applied server-side (like ``GET /sessions/files``) so the client can
@@ -397,28 +467,37 @@ async def list_sessions(
     ``NULL ILIKE`` is NULL — which is the wanted answer: an untitled row
     has nothing to match against.
 
-    ``project_id`` narrows the list to one project's sessions. Someone
-    else's project needs no check of its own: the owner filter already
-    leaves it empty.
+    ``project_id`` lists one project's sessions — every member's, not only
+    the caller's, so the caller must be a member (404 otherwise). There
+    ``source`` narrows them to the ones started from a to-do
+    (``work_item``) or not (``direct``).
     """
-    conditions = [
-        Session.user_id == current_user.id,
-        Session.deleted_at.is_(None),
-    ]
+    conditions: list[ColumnElement[bool]] = [Session.deleted_at.is_(None)]
+    # A project's list is every member's, so another's pin cannot sort it.
+    order: list[UnaryExpression[Any]] = [Session.updated_at.desc()]
+    if project_id is None:
+        conditions.append(Session.user_id == current_user.id)
+        order.insert(0, Session.pinned_at.desc().nulls_last())
+    else:
+        await project_access.require_project(db, user_id=current_user.id, project_id=project_id)
+        conditions.append(Session.project_id == project_id)
+        if source == "work_item":
+            conditions.append(Session.work_item_id.is_not(None))
+        elif source == "direct":
+            conditions.append(Session.work_item_id.is_(None))
     if search:
         conditions.append(ilike_contains(Session.title, search))
-    if project_id is not None:
-        conditions.append(Session.project_id == project_id)
     filter_clause = sa.and_(*conditions)
     base = (
-        select(Session)
+        select(Session, User.name)
+        .join(User, User.id == Session.user_id)
         .where(filter_clause)
-        .order_by(Session.pinned_at.desc().nulls_last(), Session.updated_at.desc())
+        .order_by(*order)
     )
     total = (await db.execute(select(func.count(Session.id)).where(filter_clause))).scalar() or 0
-    rows = (await db.execute(paginate(base, page, page_size))).scalars().all()
+    rows = (await db.execute(paginate(base, page, page_size))).tuples().all()
     return PaginatedResponse(
-        items=[SessionResponse.model_validate(session) for session in rows],
+        items=[_response(session, owner_name, current_user.id) for session, owner_name in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -676,7 +755,7 @@ async def get_session_history(
     below, and two GETs on one path resolve by registration order rather than
     by intent — the loser disappears from the API with nothing to say so.
     """
-    await _get_or_404(db, session_id, current_user.id)
+    await _readable_or_404(db, session_id, current_user.id)
     messages, has_more = await _load_messages(
         db, session_id, current_user.id, turn_limit=turn_limit, before=before
     )
@@ -703,30 +782,46 @@ async def get_session(
     ``GET /sessions/{id}/history`` has more above. Omitting it returns the
     whole history, which is what callers that have not adopted paging get.
     """
-    session = await _get_or_404(db, session_id, current_user.id)
+    session = await _readable_or_404(db, session_id, current_user.id)
     messages, has_more = await _load_messages(
         db, session_id, current_user.id, turn_limit=turn_limit
     )
+    # Another member reads what was done, not the owner's own settings and
+    # pending work: their Connectors and mailboxes, their queue, what
+    # became of the emails they were drafted.
+    own = session.user_id == current_user.id
+    owner_name = (
+        current_user.name
+        if own
+        else await db.scalar(select(User.name).where(User.id == session.user_id))
+    )
     return SessionDetailResponse(
         id=session.id,
+        user_id=session.user_id,
+        owner_name=owner_name,
+        work_item_id=session.work_item_id,
         title=session.title,
         status=session.status,
         tier=session.tier,
         agent_type=session.agent_type,
         project_id=session.project_id,
         expert_id=session.expert_id,
-        connectors=await session_connectors.configured_ids(db, session_id),
-        mail_accounts=await session_mail_accounts.configured_ids(db, session_id),
+        connectors=await session_connectors.configured_ids(db, session_id) if own else [],
+        mail_accounts=(await session_mail_accounts.configured_ids(db, session_id) if own else []),
         thinking_effort=session.thinking_effort,
         created_at=session.created_at,
         updated_at=session.updated_at,
         messages=messages,
         has_more_messages=has_more,
-        queued_messages=await list_queued_messages(db, session_id),
-        email_draft_outcomes=[
-            EmailDraftOutcomeResponse.of(outcome)
-            for outcome in await email_drafts.list_outcomes(db, session_id)
-        ],
+        queued_messages=await list_queued_messages(db, session_id) if own else [],
+        email_draft_outcomes=(
+            [
+                EmailDraftOutcomeResponse.of(outcome)
+                for outcome in await email_drafts.list_outcomes(db, session_id)
+            ]
+            if own
+            else []
+        ),
     )
 
 
@@ -752,9 +847,7 @@ async def update_session(
     """
     moving = "project_id" in body.model_fields_set
     target = (
-        await project_ownership.require_open_project(
-            db, user_id=current_user.id, project_id=body.project_id, for_update=True
-        )
+        await _project_to_write_in(db, current_user.id, body.project_id)
         if moving and body.project_id is not None
         else None
     )
@@ -766,7 +859,13 @@ async def update_session(
             # The agent reads a project's files from its sandbox.
             upgrade_agent_type(session, AgentType.FULL)
             target.updated_at = func.now()
+            # A session moved into a project is a task there too.
+            project_activity.record(
+                db, target.id, current_user.id, ProjectActivityAction.TASK_CREATED, session.title
+            )
         session.project_id = body.project_id
+        # A to-do is in one project; the session has left it.
+        session.work_item_id = None
     if body.pinned is not None:
         await session_pinning.set_pinned(db, session, body.pinned)
     if "thinking_effort" in body.model_fields_set:
@@ -777,7 +876,7 @@ async def update_session(
         session.updated_at = Session.updated_at
     await db.commit()
     await db.refresh(session)
-    return SessionResponse.model_validate(session)
+    return _response(session, current_user.name, current_user.id)
 
 
 @router.put(
@@ -1353,7 +1452,7 @@ async def stream_session(
     :func:`stream_events` for the full rationale).
     """
     async with AsyncSessionLocal() as db:
-        await _get_or_404(db, session_id, current_user.id)
+        await _readable_or_404(db, session_id, current_user.id)
     return EventSourceResponse(stream_events(redis, str(session_id), last_event_id=last_event_id))
 
 
@@ -1369,7 +1468,7 @@ async def list_messages(
 ):
     """Deprecated — use ``GET /sessions/{id}`` for the structured payload,
     or ``GET /sessions/{id}/history`` to page back through a long one."""
-    await _get_or_404(db, session_id, current_user.id)
+    await _readable_or_404(db, session_id, current_user.id)
     messages, _ = await _load_messages(db, session_id, current_user.id)
     return messages
 
@@ -1518,13 +1617,13 @@ async def get_download_url(
     must follow. ``download-url`` is the resource being minted;
     ``file_key`` and ``filename`` are parameters to that minting.
 
-    Two-step authorization: ``_get_or_404`` verifies the caller owns
-    the session, then a ``session_files`` lookup verifies the
+    Two-step authorization: ``_readable_or_404`` verifies the caller may
+    read the session, then a ``session_files`` lookup verifies the
     ``file_key`` actually belongs to it. Refuses with 403 on the
     second check so a probe can't use someone else's file_key against
     their own session.
     """
-    session = await _get_or_404(db, session_id, current_user.id)
+    session = await _readable_or_404(db, session_id, current_user.id)
     await assert_file_belongs_to_session(
         db,
         session_id=session.id,
@@ -1567,7 +1666,7 @@ async def get_preview_url(
     parameter to it (same path-vs-bytes reasoning as ``download-url``).
     Same two-step authorization as the download variant.
     """
-    session = await _get_or_404(db, session_id, current_user.id)
+    session = await _readable_or_404(db, session_id, current_user.id)
     await assert_file_belongs_to_session(
         db,
         session_id=session.id,

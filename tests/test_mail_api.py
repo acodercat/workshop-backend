@@ -21,7 +21,7 @@ from app.schemas.mail import MailAccountCreate
 from app.schemas.session import MessageCreate, SessionCreate
 from app.services import composio_grants
 
-USER = SimpleNamespace(id=7)
+USER = SimpleNamespace(id=7, name="Owner")
 
 
 def _account(**overrides: object) -> SimpleNamespace:
@@ -197,7 +197,7 @@ async def test_a_new_session_starts_with_the_vetted_mailboxes(monkeypatch) -> No
     build = AsyncMock(return_value=SimpleNamespace())
     monkeypatch.setattr(session_endpoint, "build_session", build)
     monkeypatch.setattr(
-        session_endpoint.SessionResponse, "model_validate", classmethod(lambda cls, s: s)
+        session_endpoint, "_response", lambda session, _owner_name, _viewer_id: session
     )
     db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
 

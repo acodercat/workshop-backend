@@ -59,6 +59,7 @@ from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
 from app.models.project import Project
+from app.models.project_member import ProjectMember
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
@@ -233,7 +234,7 @@ async def queue_user_message(
     picked_skills = await filter_invokable_skills(
         db,
         session.user_id,
-        [*(skills or []), *await _project_skills(db, session.project_id)],
+        [*(skills or []), *await _project_skills(db, session)],
     )
     # An expert's skills are the OFFICIAL ones it was checked ready with —
     # never a same-named CUSTOM skill of the user's — and stand in for a
@@ -619,17 +620,24 @@ async def filter_invokable_skills(
     return [by_name[name] for name in requested_unique if name in by_name]
 
 
-async def _project_skills(db: AsyncSession, project_id: UUID | None) -> list[str]:
+async def _project_skills(db: AsyncSession, session: Session) -> list[str]:
     """The skill names the session's project has every turn carry, or none.
 
     Read per turn rather than copied onto the session, so editing the
     project reaches the conversations already in it. A live session never
     points at a deleted project (deleting one moves its sessions out), so
-    no ``deleted_at`` check is needed.
+    no ``deleted_at`` check is needed. Only while the session's owner is
+    still a member: one removed since keeps their session, outside what the
+    project gives — the rule the worker's claim applies to its instructions
+    and files.
     """
-    if project_id is None:
+    if session.project_id is None:
         return []
-    names = await db.scalar(select(Project.skills).where(Project.id == project_id))
+    names = await db.scalar(
+        select(Project.skills)
+        .join(ProjectMember, ProjectMember.project_id == Project.id)
+        .where(Project.id == session.project_id, ProjectMember.user_id == session.user_id)
+    )
     return list(names or [])
 
 

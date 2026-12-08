@@ -1,5 +1,5 @@
 """Archiving a project: ``PATCH /projects/{id}`` with ``archived``, and what
-an archived project refuses (``ownership.require_open_project``)."""
+an archived project refuses (``access.require_project(open=True)``)."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -11,62 +11,58 @@ import pytest
 from app.api.public import project as endpoint, schedule as schedule_api
 from app.errors import ProjectArchivedError
 from app.models.project import Project
+from app.models.project_member import ProjectMember, ProjectRole
 from app.schemas.project import ProjectUpdate
 from app.schemas.schedule import ScheduleUpdate
-from app.services.project import ownership
+from tests.project_fakes import access_db, member_of, project_row
 
 _NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
 
-def _project(*, archived: bool = False, pinned: bool = False) -> Project:
-    return Project(
-        id=uuid4(),
-        user_id=7,
-        name="p",
-        instructions="",
-        icon=None,
-        skills=[],
-        created_at=_NOW,
-        updated_at=_NOW,
-        pinned_at=_NOW if pinned else None,
-        archived_at=_NOW if archived else None,
-    )
+def _project(*, archived: bool = False) -> Project:
+    return project_row(archived_at=_NOW if archived else None)
 
 
-async def _patch(monkeypatch, project: Project, body: ProjectUpdate) -> SimpleNamespace:
-    """Run the handler; return what it was about to write to the row."""
+async def _patch(
+    monkeypatch, project: Project, body: ProjectUpdate, *, pinned: bool = False
+) -> SimpleNamespace:
+    """Run the handler as the project's owner; return what it was about to
+    write to the project row and to the owner's membership."""
     written = SimpleNamespace()
+    member = member_of(project, ProjectRole.OWNER, pinned_at=_NOW if pinned else None)
 
-    async def refresh(row: Project) -> None:
+    async def refresh(row: Project | ProjectMember) -> None:
         # The SQL expressions a real refresh would read back, recorded.
+        if isinstance(row, ProjectMember):
+            written.pinned_at = row.pinned_at
+            row.pinned_at = None if row.pinned_at is None else _NOW
+            return
         written.updated_at = row.updated_at
-        written.pinned_at = row.pinned_at
         written.archived_at = row.archived_at
         row.updated_at = _NOW
-        row.pinned_at = None if row.pinned_at is None else _NOW
         row.archived_at = None if row.archived_at is None else _NOW
 
-    db = MagicMock(commit=AsyncMock(), refresh=refresh)
-    monkeypatch.setattr(
-        endpoint.project_ownership, "require_owned_project", AsyncMock(return_value=project)
-    )
+    db = access_db(project, member, refresh=refresh)
     monkeypatch.setattr(endpoint.project_connectors, "configured_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(endpoint.project_members, "unpin_for_everyone", AsyncMock())
     await endpoint.update_project.__wrapped__(
         request=None,
         project_id=project.id,
         body=body,
         db=db,
-        current_user=SimpleNamespace(id=project.user_id),
+        current_user=SimpleNamespace(id=member.user_id, name="Owner"),
     )
+    written.unpinned_for_everyone = endpoint.project_members.unpin_for_everyone.await_count > 0
     return written
 
 
-async def test_archiving_stamps_the_time_and_unpins(monkeypatch) -> None:
-    written = await _patch(monkeypatch, _project(pinned=True), ProjectUpdate(archived=True))
+async def test_archiving_stamps_the_time_and_unpins_for_everyone(monkeypatch) -> None:
+    written = await _patch(monkeypatch, _project(), ProjectUpdate(archived=True), pinned=True)
 
     assert str(written.archived_at) == "now()"
     # Pinning is for the projects in use.
     assert written.pinned_at is None
+    assert written.unpinned_for_everyone
 
 
 async def test_restoring_clears_it(monkeypatch) -> None:
@@ -108,21 +104,6 @@ async def test_an_archived_project_can_still_be_renamed(monkeypatch) -> None:
     assert written.updated_at is not Project.updated_at
 
 
-class TestRequireOpenProject:
-    async def _require(self, monkeypatch, project: Project) -> Project:
-        monkeypatch.setattr(ownership, "require_owned_project", AsyncMock(return_value=project))
-        return await ownership.require_open_project(MagicMock(), user_id=7, project_id=project.id)
-
-    async def test_a_project_in_use_is_open(self, monkeypatch) -> None:
-        project = _project()
-
-        assert await self._require(monkeypatch, project) is project
-
-    async def test_an_archived_project_takes_nothing_new(self, monkeypatch) -> None:
-        with pytest.raises(ProjectArchivedError):
-            await self._require(monkeypatch, _project(archived=True))
-
-
 class TestScheduleNamingAnArchivedProject:
     """The schedule form sends ``project_id`` on every save, so keeping an
     archived project named must pass, and only a move into one is refused."""
@@ -134,12 +115,11 @@ class TestScheduleNamingAnArchivedProject:
             schedule_api.lifecycle, "apply_owner_edit", MagicMock(return_value=False)
         )
         monkeypatch.setattr(schedule_api, "_schedule_responses", AsyncMock(return_value=[None]))
-        monkeypatch.setattr(ownership, "require_owned_project", AsyncMock(return_value=archived))
         await schedule_api.update_schedule.__wrapped__(
             request=None,
             schedule_id=1,
             body=body,
-            db=MagicMock(commit=AsyncMock()),
+            db=access_db(archived, member_of(archived, ProjectRole.EDITOR)),
             current_user=SimpleNamespace(id=7),
         )
 

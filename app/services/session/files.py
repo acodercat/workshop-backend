@@ -168,7 +168,9 @@ async def assert_files_owned_by(
     published library file's key passes for anyone: referencing it binds
     it to the caller's session, and the publisher must still be able to
     use their own file after that. Once the file is taken back, only those
-    who hold it may bind it again.
+    who hold it may bind it again — which includes whoever added it to a
+    project while it was public: the ``project_file`` row is theirs, and the
+    project keeps it (see :func:`app.services.project.files.add`).
 
     ``IS DISTINCT FROM`` rather than ``!=`` for rows whose owner is NULL:
     ``user_id != 7`` is unknown for such a row and drops it, so the caller

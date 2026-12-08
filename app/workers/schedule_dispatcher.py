@@ -49,11 +49,13 @@ from app.errors import (
     ModelUnavailableError,
     ProjectArchivedError,
     ProjectNotFoundError,
+    ProjectPermissionError,
     UnconfiguredTierError,
 )
+from app.models.project_member import ProjectRole
 from app.models.schedule import Schedule, ScheduleRun, ScheduleSkipReason, ScheduleStatus
 from app.models.user import User, UserStatus
-from app.services.project import ownership as project_ownership
+from app.services.project import access as project_access
 from app.services.schedule import (
     catch_up_grace,
     connectors as schedule_connectors,
@@ -534,22 +536,27 @@ async def _enqueue(
 
 async def _project_to_run_in(db: AsyncSession, schedule: Schedule) -> uuid.UUID | None:
     """The project the occurrence's session is created in: the schedule's,
-    while it is live and not archived, and none otherwise (see
-    ``Schedule.project_id``).
+    while it is live and not archived and the schedule's owner may still
+    start sessions in it, and none otherwise (see ``Schedule.project_id``).
 
     Locked, as every write that creates a session in a project locks it
     first, so the project cannot be deleted before the session lands in it.
     The schedule is already locked, and no path locks a project and then a
-    schedule. ``updated_at`` is left alone: it tracks what the owner did to
+    schedule. ``updated_at`` is left alone: it tracks what members did to
     the project, and a firing is not that.
     """
     if schedule.project_id is None:
         return None
     try:
-        project = await project_ownership.require_open_project(
-            db, user_id=schedule.user_id, project_id=schedule.project_id, for_update=True
+        project, _ = await project_access.require_project(
+            db,
+            user_id=schedule.user_id,
+            project_id=schedule.project_id,
+            role=ProjectRole.EDITOR,
+            open=True,
+            for_update=True,
         )
-    except (ProjectNotFoundError, ProjectArchivedError):
+    except (ProjectNotFoundError, ProjectArchivedError, ProjectPermissionError):
         return None
     return project.id
 

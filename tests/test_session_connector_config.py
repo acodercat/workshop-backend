@@ -138,6 +138,7 @@ class TestTheWireCarriesItOnTheSession:
         SessionResponse.model_validate(row)
         assert SessionDetailResponse(
             id=row.id,
+            user_id=row.user_id,
             title=row.title,
             status=row.status,
             tier=row.tier,

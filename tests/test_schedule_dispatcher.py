@@ -18,9 +18,12 @@ from sqlalchemy.exc import IntegrityError
 from app.errors import (
     ConcurrentTaskLimitError,
     InsufficientCreditsError,
+    ProjectArchivedError,
     ProjectNotFoundError,
+    ProjectPermissionError,
     UnconfiguredTierError,
 )
+from app.models.project_member import ProjectRole
 from app.models.schedule import (
     Schedule,
     ScheduleFrequency,
@@ -283,21 +286,18 @@ class TestProject:
     """The project a firing's session is created in."""
 
     @staticmethod
-    def _projects(monkeypatch, *, state: str = "live") -> list[dict]:
-        """``state``: ``live``, ``archived`` or ``deleted``."""
+    def _projects(monkeypatch, *, refusal: Exception | None = None) -> list[dict]:
+        """Answer the access check with the project, or ``refusal``."""
         lookups: list[dict] = []
 
-        async def fake_require_owned_project(_db, **kwargs):
+        async def fake_require_project(_db, **kwargs):
             lookups.append(kwargs)
-            if state == "deleted":
-                raise ProjectNotFoundError("Project not found.")
-            archived_at = datetime.now(UTC) if state == "archived" else None
-            return SimpleNamespace(id=kwargs["project_id"], archived_at=archived_at)
+            if refusal is not None:
+                raise refusal
+            return SimpleNamespace(id=kwargs["project_id"]), SimpleNamespace()
 
         monkeypatch.setattr(
-            schedule_dispatcher.project_ownership,
-            "require_owned_project",
-            fake_require_owned_project,
+            schedule_dispatcher.project_access, "require_project", fake_require_project
         )
         return lookups
 
@@ -311,7 +311,16 @@ class TestProject:
 
         await schedule_dispatcher._process_one(7, redis=None)
 
-        assert lookups == [{"user_id": 42, "project_id": project_id, "for_update": True}]
+        # Only while the schedule's owner may still start sessions in it.
+        assert lookups == [
+            {
+                "user_id": 42,
+                "project_id": project_id,
+                "role": ProjectRole.EDITOR,
+                "open": True,
+                "for_update": True,
+            }
+        ]
         assert calls["build"][0]["project_id"] == project_id
 
     async def test_a_deleted_project_runs_in_none(self, monkeypatch):
@@ -319,7 +328,7 @@ class TestProject:
         # still runs, outside any project.
         schedule = _schedule(project_id=uuid4())
         _, calls = _patch(monkeypatch, schedule)
-        self._projects(monkeypatch, state="deleted")
+        self._projects(monkeypatch, refusal=ProjectNotFoundError("Project not found."))
 
         await schedule_dispatcher._process_one(7, redis=None)
 
@@ -331,7 +340,18 @@ class TestProject:
         # runs, outside it, as for a deleted one.
         schedule = _schedule(project_id=uuid4())
         _, calls = _patch(monkeypatch, schedule)
-        self._projects(monkeypatch, state="archived")
+        self._projects(monkeypatch, refusal=ProjectArchivedError("The project is archived."))
+
+        await schedule_dispatcher._process_one(7, redis=None)
+
+        assert calls["build"][0]["project_id"] is None
+        assert len(calls["queue"]) == 1
+
+    async def test_an_owner_no_longer_an_editor_runs_in_none(self, monkeypatch):
+        # Made a viewer of the project since: their runs go on, outside it.
+        schedule = _schedule(project_id=uuid4())
+        _, calls = _patch(monkeypatch, schedule)
+        self._projects(monkeypatch, refusal=ProjectPermissionError("Needs EDITOR."))
 
         await schedule_dispatcher._process_one(7, redis=None)
 

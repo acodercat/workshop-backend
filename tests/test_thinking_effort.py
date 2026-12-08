@@ -119,7 +119,7 @@ async def _patch(monkeypatch, session: Session, body: SessionUpdate) -> None:
         session_id=session.id,
         body=body,
         db=db,
-        current_user=SimpleNamespace(id=session.user_id),
+        current_user=SimpleNamespace(id=session.user_id, name="Owner"),
     )
 
 

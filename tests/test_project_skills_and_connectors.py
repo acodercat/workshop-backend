@@ -12,9 +12,12 @@ from pydantic import ValidationError
 from app.api.public import project as endpoint
 from app.errors import ConnectorNotOwnedError
 from app.models.project import Project
+from app.models.project_member import ProjectRole
 from app.schemas.project import ProjectCreate, ProjectUpdate
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 from app.services.session import enqueue
+from tests.compiled_sql import compiled_sql
+from tests.project_fakes import access_db, member_of, project_row
 
 _NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -38,17 +41,7 @@ class TestSchema:
 
 
 def _project() -> Project:
-    return Project(
-        id=uuid4(),
-        user_id=7,
-        name="p",
-        instructions="",
-        icon=None,
-        skills=[],
-        created_at=_NOW,
-        updated_at=_NOW,
-        pinned_at=None,
-    )
+    return project_row()
 
 
 class TestUpdate:
@@ -59,17 +52,16 @@ class TestUpdate:
         body: ProjectUpdate,
         *,
         require_owned: AsyncMock | None = None,
+        configured: list[int] | None = None,
     ) -> tuple[AsyncMock, SimpleNamespace]:
         written = SimpleNamespace()
 
-        async def refresh(row: Project) -> None:
-            written.updated_at = row.updated_at
-            row.updated_at = _NOW
+        async def refresh(row: object) -> None:
+            if isinstance(row, Project):
+                written.updated_at = row.updated_at
+                row.updated_at = _NOW
 
-        db = MagicMock(commit=AsyncMock(), refresh=refresh)
-        monkeypatch.setattr(
-            endpoint.project_ownership, "require_owned_project", AsyncMock(return_value=project)
-        )
+        db = access_db(project, member_of(project, ProjectRole.EDITOR), refresh=refresh)
         monkeypatch.setattr(
             endpoint.connector_ownership,
             "require_owned_connectors",
@@ -78,14 +70,16 @@ class TestUpdate:
         replace = AsyncMock()
         monkeypatch.setattr(endpoint.project_connectors, "replace", replace)
         monkeypatch.setattr(
-            endpoint.project_connectors, "configured_ids", AsyncMock(return_value=[3])
+            endpoint.project_connectors,
+            "configured_ids",
+            AsyncMock(return_value=[] if configured is None else configured),
         )
         await endpoint.update_project.__wrapped__(
             request=None,
             project_id=project.id,
             body=body,
             db=db,
-            current_user=SimpleNamespace(id=project.user_id),
+            current_user=SimpleNamespace(id=project.user_id, name="Editor"),
         )
         return replace, written
 
@@ -115,6 +109,24 @@ class TestUpdate:
                 require_owned=AsyncMock(side_effect=ConnectorNotOwnedError("Unknown: [9]")),
             )
 
+    async def test_an_editor_may_keep_connectors_that_are_not_theirs(self, monkeypatch) -> None:
+        # Connectors are someone's own credentials: an editor can add only
+        # theirs, but saving the set must not refuse another member's that
+        # is already in it.
+        project = _project()
+        require_owned = AsyncMock(return_value=[5])
+
+        replace, _ = await self._patch(
+            monkeypatch,
+            project,
+            ProjectUpdate(connectors=[3, 5]),
+            require_owned=require_owned,
+            configured=[3],
+        )
+
+        assert require_owned.await_args.kwargs["ids"] == [5]
+        assert replace.await_args.args[1:] == (project.id, [3, 5])
+
     async def test_skills_replace_the_whole_set(self, monkeypatch) -> None:
         project = _project()
         project.skills = ["old"]
@@ -138,13 +150,20 @@ class TestTurnSkills:
     async def test_a_session_outside_any_project_reads_nothing(self) -> None:
         db = MagicMock(scalar=AsyncMock())
 
-        assert await enqueue._project_skills(db, None) == []
+        session = SimpleNamespace(project_id=None, user_id=7)
+        assert await enqueue._project_skills(db, session) == []
         db.scalar.assert_not_awaited()
 
     async def test_a_session_in_a_project_reads_its_skills(self) -> None:
         db = MagicMock(scalar=AsyncMock(return_value=["pdf"]))
+        session = SimpleNamespace(project_id=uuid4(), user_id=7)
 
-        assert await enqueue._project_skills(db, uuid4()) == ["pdf"]
+        assert await enqueue._project_skills(db, session) == ["pdf"]
+
+        # Only while the session's owner is a member, as the worker's claim.
+        sql = compiled_sql(db.scalar.await_args.args[0])
+        assert "JOIN project_member ON project_member.project_id = project.id" in sql
+        assert "project_member.user_id = 7" in sql
 
     async def test_they_follow_the_turns_own_picks_through_the_same_filter(
         self, monkeypatch, run_enqueue

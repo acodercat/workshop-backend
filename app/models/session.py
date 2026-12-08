@@ -147,6 +147,11 @@ class Session(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )
+    # The to-do in the session's project it was started from, or NULL — a
+    # task started directly. Cleared when the session leaves the project.
+    work_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("project_work_item.id", ondelete="SET NULL"), nullable=True
+    )
     # The expert the session runs under, or NULL. Set at creation and never
     # changed (see ``app/models/expert.py``). Experts are retired, not
     # deleted, so ``SET NULL`` is only a backstop.
@@ -298,6 +303,13 @@ class Session(Base):
             "project_id",
             text("updated_at DESC"),
             postgresql_where=text("project_id IS NOT NULL"),
+        ),
+        # Deleting a to-do clears ``work_item_id`` from its sessions, a
+        # reference check that would otherwise seq-scan this table.
+        Index(
+            "ix_session_work_item_id",
+            "work_item_id",
+            postgresql_where=text("work_item_id IS NOT NULL"),
         ),
         thinking_effort_check("ck_session_thinking_effort"),
     )

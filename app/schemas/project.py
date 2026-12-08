@@ -1,13 +1,19 @@
 """Schemas for the /api/projects surface."""
 
 from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.icon_name import IconName
 from app.common.text import printable
+from app.models.project_activity import ProjectActivityAction
 from app.models.project_file import ProjectFileOrigin
+from app.models.project_member import ProjectRole
+from app.models.project_work_item import WorkItemPriority, WorkItemStatus
+from app.schemas.file import FileSource
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 
 # What the instructions dialog lets the owner type. Every session in the
@@ -65,9 +71,9 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     """Body of ``PATCH /api/projects/{id}``. ``None`` leaves a field alone.
 
-    ``pinned``: ``True`` pins the project, ``False`` unpins it.
-    ``archived``: ``True`` archives the project (and unpins it), ``False``
-    restores it.
+    ``pinned``: ``True`` pins the project for the caller, ``False`` unpins
+    it. ``archived``: ``True`` archives the project (and unpins it for
+    everyone), ``False`` restores it.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -84,18 +90,18 @@ class ProjectUpdate(BaseModel):
 
 
 class ProjectResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: UUID
     name: str
     instructions: str
     icon: str | None
     created_at: datetime
     updated_at: datetime
-    # When the owner pinned the project; ``None`` = not pinned.
+    # When the caller pinned the project; ``None`` = not pinned.
     pinned_at: datetime | None
-    # When the owner archived the project; ``None`` = in use.
+    # When an owner archived the project; ``None`` = in use.
     archived_at: datetime | None
+    # The caller's role in the project.
+    role: ProjectRole
     # ``skills`` reads straight off the row; ``connectors`` is assembled by
     # the endpoint from ``project_mcp_server``, like a schedule's.
     skills: list[str]
@@ -115,4 +121,155 @@ class ProjectFileResponse(BaseModel):
     size_bytes: int
     origin: ProjectFileOrigin
     origin_session_id: UUID | None
+    created_at: datetime
+
+
+class LibraryFileRef(BaseModel):
+    """A library file the caller may open: their own, or a public one."""
+
+    id: int
+
+
+class ProjectFileSource(FileSource):
+    """Body of ``POST /api/projects/{id}/files``: :class:`FileSource`'s two
+    sources, or a library file. Exactly one."""
+
+    library_file: LibraryFileRef | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> "ProjectFileSource":
+        given = [self.upload, self.session_file, self.library_file]
+        if sum(source is not None for source in given) != 1:
+            raise ValueError("Give exactly one of upload, session_file or library_file")
+        return self
+
+
+class ProjectMemberResponse(BaseModel):
+    user_id: int
+    name: str
+    email: str | None
+    # The seed the client draws the member's avatar from.
+    avatar_revision: int
+    role: ProjectRole
+    joined_at: datetime
+
+
+class ProjectMemberUpdate(BaseModel):
+    role: ProjectRole
+
+
+class InvitationStatus(StrEnum):
+    PENDING = "PENDING"
+    ACCEPTED = "ACCEPTED"
+    REVOKED = "REVOKED"
+    EXPIRED = "EXPIRED"
+
+
+class ProjectInvitationCreate(BaseModel):
+    """An invitation is for an editor or a viewer; owners are made from
+    members, by an owner who knows them."""
+
+    role: Literal[ProjectRole.EDITOR, ProjectRole.VIEWER]
+
+
+class ProjectInvitationResponse(BaseModel):
+    id: UUID
+    role: ProjectRole
+    status: InvitationStatus
+    created_at: datetime
+    expires_at: datetime
+    accepted_by_name: str | None
+
+
+class ProjectInvitationCreated(BaseModel):
+    """The new invitation, and its token — returned this once and never
+    again, since only its hash is kept."""
+
+    invitation: ProjectInvitationResponse
+    token: str
+
+
+class ProjectInvitationAccept(BaseModel):
+    token: str = Field(..., min_length=1, max_length=200)
+
+
+class ProjectInvitationAccepted(BaseModel):
+    project_id: UUID
+    role: ProjectRole
+    # False for someone already a member: nothing changed, the link is
+    # left unused.
+    joined: bool
+
+
+_WORK_ITEM_TITLE_MAX_LENGTH = 500
+_WORK_ITEM_ASSIGNEE_MAX_LENGTH = 100
+_WORK_ITEM_TAGS_MAX = 10
+_WORK_ITEM_TAG_MAX_LENGTH = 30
+
+WorkItemTags = list[Annotated[str, Field(min_length=1, max_length=_WORK_ITEM_TAG_MAX_LENGTH)]]
+
+
+def _checked_title(value: str | None) -> str | None:
+    """A to-do's title, trimmed; one that shows nothing is refused."""
+    if value is None:
+        return None
+    if "\x00" in value or not printable(value).strip():
+        raise ValueError("title must contain visible text")
+    return value.strip()
+
+
+def _checked_tags(value: list[str] | None) -> list[str] | None:
+    """Tags trimmed, blanks and repeats dropped, order kept."""
+    if value is None:
+        return None
+    return list(dict.fromkeys(tag.strip() for tag in value if tag.strip()))
+
+
+class WorkItemCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=_WORK_ITEM_TITLE_MAX_LENGTH)
+    status: WorkItemStatus = WorkItemStatus.TODO
+    assignee: str | None = Field(default=None, max_length=_WORK_ITEM_ASSIGNEE_MAX_LENGTH)
+    priority: WorkItemPriority = WorkItemPriority.NONE
+    tags: WorkItemTags = Field(default_factory=list, max_length=_WORK_ITEM_TAGS_MAX)
+
+    _check_title = field_validator("title")(_checked_title)
+    _check_tags = field_validator("tags")(_checked_tags)
+
+
+class WorkItemUpdate(BaseModel):
+    """``None`` leaves a field alone; ``assignee: ""`` clears it.
+    ``expected_version`` is the version the caller last read."""
+
+    expected_version: int
+    title: str | None = Field(default=None, min_length=1, max_length=_WORK_ITEM_TITLE_MAX_LENGTH)
+    status: WorkItemStatus | None = None
+    assignee: str | None = Field(default=None, max_length=_WORK_ITEM_ASSIGNEE_MAX_LENGTH)
+    priority: WorkItemPriority | None = None
+    tags: WorkItemTags | None = Field(default=None, max_length=_WORK_ITEM_TAGS_MAX)
+
+    _check_title = field_validator("title")(_checked_title)
+    _check_tags = field_validator("tags")(_checked_tags)
+
+
+class WorkItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    status: WorkItemStatus
+    assignee: str | None
+    priority: WorkItemPriority
+    tags: list[str]
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectActivityResponse(BaseModel):
+    id: int
+    action: ProjectActivityAction
+    subject: str
+    actor_id: int | None
+    # ``None`` once the actor's account is gone.
+    actor_name: str | None
     created_at: datetime

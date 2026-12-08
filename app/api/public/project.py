@@ -7,16 +7,21 @@ belong to one is ``session.project_id``, set through the session endpoints
 the files it shares. The rules for those live in
 :mod:`app.services.project.files`.
 
-Every write that changes what a project holds locks its row first
-(``project_ownership.require_owned_project(for_update=True)``) — see
-``app/models/project.py``
-for why that one order is enough.
+Who may do what is the caller's role (``app/models/project_member.py``),
+checked by :func:`app.services.project.access.require_project`. Every write
+that changes what a project holds locks its row first (``for_update=True``)
+— see ``app/models/project.py`` for why that one order is enough. Every
+change to the project is recorded in its activity
+(:mod:`app.services.project.activity`), in the same transaction.
+
+Members, invitations, to-dos and the activity record have their own
+modules: ``project_members``, ``project_work_items``, ``project_activity``.
 """
 
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from sqlalchemy import ColumnElement, Update, func, select, update
+from sqlalchemy import Update, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
@@ -24,43 +29,51 @@ from app.auth import authenticate_and_get_user
 from app.common.pagination import paginate
 from app.errors import ProjectArchivedError, ProjectLimitError
 from app.models.project import Project
+from app.models.project_activity import ProjectActivityAction
+from app.models.project_member import ProjectMember, ProjectRole
 from app.models.session import Session
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.schemas.file import DownloadUrlResponse, FileSource
+from app.schemas.file import DownloadUrlResponse
 from app.schemas.project import (
     ProjectCreate,
     ProjectFileResponse,
+    ProjectFileSource,
     ProjectResponse,
     ProjectUpdate,
 )
 from app.services import file_storage
 from app.services.connector import ownership as connector_ownership
 from app.services.project import (
+    access as project_access,
+    activity as project_activity,
     connectors as project_connectors,
     files as project_files,
-    ownership as project_ownership,
+    members as project_members,
 )
 from config import settings
 
 router = APIRouter(tags=["projects"])
 
-# Per-user cap on live projects. Bounds rows, and the client's one-request
-# read of the whole list: the sidebar, the move-to-project menu and a
-# session's breadcrumb all look projects up in it.
+# Per-user cap on the live projects a user owns. Bounds rows, and the
+# client's one-request read of the whole list: the sidebar, the
+# move-to-project menu and a session's breadcrumb all look projects up in it.
 _MAX_PROJECTS_PER_USER = 100
 
-
-def _live_projects(user_id: int) -> ColumnElement[bool]:
-    """The caller's live projects, archived or not — what the cap counts,
-    and what the list narrows to one side of, so the two cannot disagree
-    about which projects there are."""
-    return (Project.user_id == user_id) & Project.deleted_at.is_(None)
+# What a ``PATCH`` field needs. Content is for editors; archiving is for
+# owners; pinning sorts the caller's own sidebar, so any member may.
+_CONTENT_FIELDS = frozenset({"name", "instructions", "icon", "skills", "connectors"})
 
 
-# Not activity on the project: they leave ``updated_at`` alone.
-_NOT_ACTIVITY = frozenset({"pinned", "archived"})
+def _needed_role(fields: set[str]) -> ProjectRole:
+    """``fields``: the ones given a value; ``None`` leaves a field alone, so
+    it asks for nothing."""
+    if "archived" in fields:
+        return ProjectRole.OWNER
+    if fields & _CONTENT_FIELDS:
+        return ProjectRole.EDITOR
+    return ProjectRole.VIEWER
 
 
 async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
@@ -70,7 +83,18 @@ async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
     each pass and put the user one over, which is not worth a row lock for a
     soft policy limit.
     """
-    total = await db.scalar(select(func.count(Project.id)).where(_live_projects(user_id)))
+    # Every live project they own, theirs from the start or made an owner
+    # of since: an owner is who answers for a project.
+    owned = (
+        (ProjectMember.user_id == user_id)
+        & (ProjectMember.role == ProjectRole.OWNER)
+        & Project.deleted_at.is_(None)
+    )
+    total = await db.scalar(
+        select(func.count(Project.id))
+        .join(ProjectMember, ProjectMember.project_id == Project.id)
+        .where(owned)
+    )
     if total is not None and total >= _MAX_PROJECTS_PER_USER:
         raise ProjectLimitError(_MAX_PROJECTS_PER_USER)
 
@@ -90,10 +114,22 @@ def _moved_out(project_id: uuid.UUID) -> Update:
     )
 
 
-def _response(project: Project, connector_ids: list[int]) -> ProjectResponse:
-    """A project as the client reads it: the row, and its Connectors from
-    ``project_mcp_server``."""
-    return ProjectResponse.model_validate(project).model_copy(update={"connectors": connector_ids})
+def _response(project: Project, member: ProjectMember, connector_ids: list[int]) -> ProjectResponse:
+    """A project as the caller reads it: the row, their own role and pin,
+    and its Connectors from ``project_mcp_server``."""
+    return ProjectResponse(
+        id=project.id,
+        name=project.name,
+        instructions=project.instructions,
+        icon=project.icon,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+        pinned_at=member.pinned_at,
+        archived_at=project.archived_at,
+        role=member.role,
+        skills=project.skills,
+        connectors=connector_ids,
+    )
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED)
@@ -104,8 +140,9 @@ async def create_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
-    """Create a project owned by the caller. 403 at the per-account cap; 400
-    ``connector_not_owned`` for a Connector that is not the caller's."""
+    """Create a project, with the caller its owner. 403 at the per-account
+    cap; 400 ``connector_not_owned`` for a Connector that is not the
+    caller's."""
     await _assert_headroom(db, current_user.id)
     connector_ids = await connector_ownership.require_owned_connectors(
         db, user_id=current_user.id, ids=body.connectors
@@ -121,10 +158,16 @@ async def create_project(
     # The binding rows are inserted with Core, outside the unit of work, so
     # the row they reference has to be written first.
     await db.flush()
+    member = ProjectMember(project_id=project.id, user_id=current_user.id, role=ProjectRole.OWNER)
+    db.add(member)
     await project_connectors.replace(db, project.id, connector_ids)
+    project_activity.record(
+        db, project.id, current_user.id, ProjectActivityAction.PROJECT_CREATED, project.name
+    )
     await db.commit()
     await db.refresh(project)
-    return _response(project, connector_ids)
+    await db.refresh(member)
+    return _response(project, member, connector_ids)
 
 
 @router.get("/projects")
@@ -135,20 +178,34 @@ async def list_projects(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[ProjectResponse]:
-    """The caller's projects in use, most recently updated first; with
-    ``archived``, the archived ones, most recently archived first."""
-    live = _live_projects(current_user.id) & (
-        Project.archived_at.is_not(None) if archived else Project.archived_at.is_(None)
+    """The projects the caller is a member of and that are in use, most
+    recently updated first; with ``archived``, the archived ones, most
+    recently archived first."""
+    mine = (
+        (ProjectMember.user_id == current_user.id)
+        & Project.deleted_at.is_(None)
+        & (Project.archived_at.is_not(None) if archived else Project.archived_at.is_(None))
     )
     order = Project.archived_at.desc() if archived else Project.updated_at.desc()
-    base = select(Project).where(live).order_by(order)
-    total = (await db.execute(select(func.count(Project.id)).where(live))).scalar() or 0
-    rows = (await db.execute(paginate(base, page, page_size))).scalars().all()
+    joined = select(Project, ProjectMember).join(
+        ProjectMember, ProjectMember.project_id == Project.id
+    )
+    total = (
+        await db.scalar(
+            select(func.count(Project.id))
+            .join(ProjectMember, ProjectMember.project_id == Project.id)
+            .where(mine)
+        )
+        or 0
+    )
+    rows = (await db.execute(paginate(joined.where(mine).order_by(order), page, page_size))).all()
     connectors = await project_connectors.configured_ids_by_project(
-        db, [project.id for project in rows]
+        db, [project.id for project, _ in rows]
     )
     return PaginatedResponse(
-        items=[_response(project, connectors.get(project.id, [])) for project in rows],
+        items=[
+            _response(project, member, connectors.get(project.id, [])) for project, member in rows
+        ],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -159,10 +216,10 @@ async def get_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
-    project = await project_ownership.require_owned_project(
+    project, member = await project_access.require_project(
         db, user_id=current_user.id, project_id=project_id
     )
-    return _response(project, await project_connectors.configured_ids(db, project.id))
+    return _response(project, member, await project_connectors.configured_ids(db, project.id))
 
 
 @router.patch("/projects/{project_id}")
@@ -175,25 +232,33 @@ async def update_project(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
     """Rename a project, replace its instructions, icon, skills or
-    Connectors, pin or unpin it, or archive or restore it. ``None`` leaves a
-    field alone.
+    Connectors (editors), pin or unpin it for the caller (any member), or
+    archive or restore it (owners). ``None`` leaves a field alone.
 
     Re-pinning a pinned project keeps its place among the pinned. Archiving
-    unpins, and an archived project cannot be pinned (409
+    unpins it for everyone, and an archived project cannot be pinned (409
     ``project_archived``): pinning is for the projects in use.
+
+    A Connector is someone's own credentials, so an editor may add only
+    their own; ones already in the project, whoever's they are, may stay.
     """
-    project = await project_ownership.require_owned_project(
-        db, user_id=current_user.id, project_id=project_id
+    # ``None`` leaves a field alone, so a field sent as ``null`` is as if
+    # not sent: it needs no role and is no change.
+    fields = {name for name in body.model_fields_set if getattr(body, name) is not None}
+    project, member = await project_access.require_project(
+        db, user_id=current_user.id, project_id=project_id, role=_needed_role(fields)
     )
     archived = project.archived_at is not None if body.archived is None else body.archived
     if body.pinned and archived:
         # Pinning is for the projects in use.
         raise ProjectArchivedError("An archived project cannot be pinned.")
     if body.connectors is not None:
-        connector_ids = await connector_ownership.require_owned_connectors(
-            db, user_id=current_user.id, ids=body.connectors
+        current = set(await project_connectors.configured_ids(db, project.id))
+        added = await connector_ownership.require_owned_connectors(
+            db, user_id=current_user.id, ids=[id_ for id_ in body.connectors if id_ not in current]
         )
-        await project_connectors.replace(db, project.id, connector_ids)
+        kept = [id_ for id_ in dict.fromkeys(body.connectors) if id_ in current]
+        await project_connectors.replace(db, project.id, kept + added)
         # A change to the project, but not to its row, so ``onupdate``
         # would not see it.
         project.updated_at = func.now()
@@ -205,19 +270,34 @@ async def update_project(
         project.instructions = body.instructions
     if body.icon is not None:
         project.icon = body.icon
-    if archived != (project.archived_at is not None):
-        project.archived_at = func.now() if archived else None
-    if archived:
-        project.pinned_at = None
-    elif body.pinned is not None and body.pinned != (project.pinned_at is not None):
-        project.pinned_at = func.now() if body.pinned else None
-    if body.model_fields_set <= _NOT_ACTIVITY:
+    if fields & _CONTENT_FIELDS:
+        project_activity.record(
+            db, project.id, current_user.id, ProjectActivityAction.PROJECT_UPDATED, project.name
+        )
+    else:
         # Not a change to the project. Set to itself, or ``onupdate`` would
         # stamp now() and lift it to the top of the list.
         project.updated_at = Project.updated_at
+    if archived != (project.archived_at is not None):
+        project.archived_at = func.now() if archived else None
+        project_activity.record(
+            db,
+            project.id,
+            current_user.id,
+            ProjectActivityAction.PROJECT_ARCHIVED
+            if archived
+            else ProjectActivityAction.PROJECT_RESTORED,
+            project.name,
+        )
+    if archived:
+        await project_members.unpin_for_everyone(db, project.id)
+        member.pinned_at = None
+    elif body.pinned is not None and body.pinned != (member.pinned_at is not None):
+        member.pinned_at = func.now() if body.pinned else None
     await db.commit()
     await db.refresh(project)
-    return _response(project, await project_connectors.configured_ids(db, project.id))
+    await db.refresh(member)
+    return _response(project, member, await project_connectors.configured_ids(db, project.id))
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -241,10 +321,14 @@ async def delete_project(
 
     The project row is locked first, as every write that changes what a
     project holds does, so no session can be created in or moved into it
-    while it is being emptied.
+    while it is being emptied. Owners only.
     """
-    project = await project_ownership.require_owned_project(
-        db, user_id=current_user.id, project_id=project_id, for_update=True
+    project, _ = await project_access.require_project(
+        db,
+        user_id=current_user.id,
+        project_id=project_id,
+        role=ProjectRole.OWNER,
+        for_update=True,
     )
     await db.execute(_moved_out(project.id))
     project.deleted_at = func.now()
@@ -260,7 +344,7 @@ async def list_project_files(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[ProjectFileResponse]:
     """The current version of each of the project's files, newest first."""
-    project = await project_ownership.require_owned_project(
+    project, _ = await project_access.require_project(
         db, user_id=current_user.id, project_id=project_id
     )
     current = project_files.latest(project.id)
@@ -281,21 +365,30 @@ async def list_project_files(
 async def add_project_file(
     request: Request,
     project_id: uuid.UUID,
-    body: FileSource,
+    body: ProjectFileSource,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectFileResponse:
-    """Add an upload or one of the caller's session files to the project.
+    """Add an upload, one of the caller's session files or a library file
+    they may open to the project. Editors only.
 
     A name the project already has becomes its next version. The project
     is locked for the whole add, which includes two round trips to object
     storage; a concurrent add to the same project waits that long, which
     is the price of an exact version and cap.
     """
-    project = await project_ownership.require_open_project(
-        db, user_id=current_user.id, project_id=project_id, for_update=True
+    project, _ = await project_access.require_project(
+        db,
+        user_id=current_user.id,
+        project_id=project_id,
+        role=ProjectRole.EDITOR,
+        open=True,
+        for_update=True,
     )
-    file = await project_files.add(db, project, body)
+    file = await project_files.add(db, project, body, user_id=current_user.id)
+    project_activity.record(
+        db, project.id, current_user.id, ProjectActivityAction.FILE_ADDED, file.filename
+    )
     await db.commit()
     await db.refresh(file)
     return ProjectFileResponse.model_validate(file)
@@ -315,7 +408,7 @@ async def get_project_file_download_url(
 ) -> DownloadUrlResponse:
     """Mint a presigned GET URL for a project file, the same shape a session
     file's download URL has."""
-    project = await project_ownership.require_owned_project(
+    project, _ = await project_access.require_project(
         db, user_id=current_user.id, project_id=project_id
     )
     file = await project_files.get(db, project.id, file_id)
@@ -340,11 +433,18 @@ async def delete_project_file(
     """Remove a file — every version of its name — from the project.
 
     The OSS object stays, as a deleted session's uploads do: another
-    session or schedule may bind the same key.
+    session or schedule may bind the same key. Editors only.
     """
-    project = await project_ownership.require_owned_project(
-        db, user_id=current_user.id, project_id=project_id, for_update=True
+    project, _ = await project_access.require_project(
+        db,
+        user_id=current_user.id,
+        project_id=project_id,
+        role=ProjectRole.EDITOR,
+        for_update=True,
     )
     file = await project_files.get(db, project.id, file_id)
     await project_files.remove(db, project, file)
+    project_activity.record(
+        db, project.id, current_user.id, ProjectActivityAction.FILE_REMOVED, file.filename
+    )
     await db.commit()

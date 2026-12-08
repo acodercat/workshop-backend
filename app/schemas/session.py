@@ -90,9 +90,12 @@ class SessionCreate(BaseModel):
     # The mailboxes the session starts with on — the new-session page's
     # switches. One per provider at most.
     mail_accounts: list[int] = Field(default_factory=list, max_length=len(MailProvider))
-    # Start the session in this project. Ownership is checked in the
+    # Start the session in this project. Membership is checked in the
     # endpoint.
     project_id: UUID | None = None
+    # The to-do in that project the session is started from — a task of
+    # the project's plan. Checked to be in the project in the endpoint.
+    work_item_id: UUID | None = None
     # Start the session under this expert, for its whole life (see
     # ``app/models/expert.py``). Checked to be ready in the endpoint.
     expert_id: int | None = None
@@ -149,6 +152,10 @@ class SessionResponse(BaseModel):
     im_platform: Platform | None
     # The session's latest thinking choice (``null`` = off).
     thinking_effort: ThinkingEffort | None
+    # The to-do in its project the session was started from, if any.
+    work_item_id: UUID | None = None
+    # The owner's display name: a project's sessions are its members'.
+    owner_name: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -396,11 +403,16 @@ class SessionDetailResponse(BaseModel):
     """Full session payload: metadata + status + structured message history."""
 
     id: UUID
+    # The owner. A project's members read one another's sessions; only the
+    # owner writes to one.
+    user_id: int
+    owner_name: str | None = None
     title: str | None
     status: SessionStatus
     tier: Tier
     agent_type: AgentType
     project_id: UUID | None
+    work_item_id: UUID | None = None
     # The expert the session runs under; never changes.
     expert_id: int | None
     # What the composer renders its switches from on open.

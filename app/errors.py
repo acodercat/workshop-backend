@@ -628,9 +628,9 @@ class SessionHasExpertError(AppError):
 
 
 class ProjectNotFoundError(AppError):
-    """No live project with that id that the caller owns. One answer for a
-    deleted project, someone else's and one that never existed, so ids are
-    not leaked."""
+    """No live project with that id that the caller is a member of. One
+    answer for a deleted project, someone else's and one that never existed,
+    so ids are not leaked."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "project_not_found"
@@ -643,6 +643,77 @@ class ProjectArchivedError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "project_archived"
+
+
+class ProjectPermissionError(AppError):
+    """The caller is a member of the project, but their role does not allow
+    this — a viewer writing, or a non-owner managing members. Cleared by an
+    owner giving them a higher role."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "project_permission"
+
+
+class ProjectMemberNotFoundError(AppError):
+    """No member with that user id in the project — the project itself has
+    already been resolved as one the caller is a member of."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "project_member_not_found"
+
+
+class ProjectLastOwnerError(AppError):
+    """The change would leave the project with no owner. Cleared by making
+    someone else an owner first."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_last_owner"
+
+
+class ProjectInvitationNotFoundError(AppError):
+    """An owner named an invitation the project does not have."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "project_invitation_not_found"
+
+
+class ProjectInvitationInvalidError(AppError):
+    """The invitation link cannot be used: unknown, expired, already used
+    or revoked. One answer for all four — the link is a credential, and
+    which of them it is tells its holder nothing they can act on but asking
+    the owner for a new one."""
+
+    status_code = status.HTTP_410_GONE
+    error_type = "project_invitation_invalid"
+
+
+class ProjectWorkItemNotFoundError(AppError):
+    """No to-do with that id in the project."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "project_work_item_not_found"
+
+
+class ProjectWorkItemChangedError(AppError):
+    """The to-do was changed since the caller read it. Cleared by reading
+    it again."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_work_item_changed"
+
+
+class ProjectWorkItemLimitError(AppError):
+    """The project already has the most to-dos it may. Cleared by deleting
+    some."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "project_work_item_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} to-dos per project; delete some to make room.",
+            details={"limit": limit},
+        )
 
 
 class ProjectLimitError(AppError):
@@ -661,7 +732,7 @@ class ProjectLimitError(AppError):
 
 class ProjectFileNotFoundError(AppError):
     """No live file with that id in the project — the project itself has
-    already been resolved as the caller's."""
+    already been resolved as one the caller is a member of."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "project_file_not_found"

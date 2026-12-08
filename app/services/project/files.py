@@ -7,7 +7,8 @@ what makes the version allocation and the per-project cap exact rather
 than race-acceptable: two adds to one project queue on it. Reads take no
 lock. Nothing here commits; the caller owns the transaction.
 
-Ownership is checked with the predicates a message attachment uses; the
+Ownership is checked against whoever adds the file, with the predicates a
+message attachment uses (a library file: one they may open); the
 stored size is what OSS reports, never the client's claim, because the
 upload quota sums it; and the object is taken off the orphan-reaping rule
 *before* the commit, failing the add if storage refuses — a project file
@@ -25,8 +26,9 @@ from sqlalchemy.orm import aliased
 from app.errors import ProjectFileLimitError, ProjectFileNotFoundError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
-from app.schemas.file import FileSource
+from app.schemas.project import ProjectFileSource
 from app.services import file_storage
+from app.services.library import files as library_files
 from app.services.session.files import resolve_source
 
 # Per-project cap on live file *names*. A new version of a name the project
@@ -70,29 +72,45 @@ async def get(db: AsyncSession, project_id: uuid.UUID, file_id: int) -> ProjectF
     return file
 
 
-async def add(db: AsyncSession, project: Project, body: FileSource) -> ProjectFile:
-    """Add a file to the project, as a new name or the next version of one.
+async def add(
+    db: AsyncSession, project: Project, body: ProjectFileSource, *, user_id: int
+) -> ProjectFile:
+    """Add a file to the project for ``user_id``, as a new name or the next
+    version of one. The source is checked against them, and the file counts
+    against their upload quota.
 
     Raises the refusals of whichever source it came from —
     :class:`~app.errors.FileNotOwnedError` for an upload someone else
     holds, :class:`~app.errors.SessionNotFoundError` /
-    :class:`~app.errors.FileNotInSessionError` for a session file — then
-    :class:`~app.errors.ProjectFileLimitError`, and the storage errors of
-    :func:`file_storage.confirmed_sizes` and
+    :class:`~app.errors.FileNotInSessionError` for a session file,
+    :class:`~app.errors.LibraryFileNotFoundError` for a library file they
+    may not open — then :class:`~app.errors.ProjectFileLimitError`, and the
+    storage errors of :func:`file_storage.confirmed_sizes` and
     :func:`file_storage.clear_orphan_tags`.
     """
-    source = await resolve_source(db, body, user_id=project.user_id)
-    file = ProjectFile(
-        project_id=project.id,
-        user_id=project.user_id,
-        file_key=source.file_key,
-        filename=source.filename,
-        mime_type=source.mime_type,
-        origin=ProjectFileOrigin.UPLOAD
-        if source.origin_session_id is None
-        else ProjectFileOrigin.SESSION_FILE,
-        origin_session_id=source.origin_session_id,
-    )
+    file = ProjectFile(project_id=project.id, user_id=user_id)
+    if body.library_file is not None:
+        # A reference the project keeps: a public file added here stays
+        # readable to the project's members after its publisher unpublishes
+        # it, as a session that attached it keeps it. Intended — the
+        # project took it in while it was offered to everyone.
+        library_file = await library_files.get_readable(db, user_id, body.library_file.id)
+        file.origin = ProjectFileOrigin.LIBRARY
+        file.origin_library_file_id = library_file.id
+        file.file_key = library_file.file_key
+        file.filename = library_file.filename
+        file.mime_type = library_file.mime_type
+    else:
+        source = await resolve_source(db, body, user_id=user_id)
+        file.origin = (
+            ProjectFileOrigin.UPLOAD
+            if source.origin_session_id is None
+            else ProjectFileOrigin.SESSION_FILE
+        )
+        file.origin_session_id = source.origin_session_id
+        file.file_key = source.file_key
+        file.filename = source.filename
+        file.mime_type = source.mime_type
     await _assert_headroom(db, project.id, file.filename)
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]

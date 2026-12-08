@@ -107,7 +107,7 @@ class TestUpdateSession:
             session_id=session.id,
             body=body,
             db=db,
-            current_user=SimpleNamespace(id=session.user_id),
+            current_user=SimpleNamespace(id=session.user_id, name="Owner"),
         )
         return written
 
