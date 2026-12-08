@@ -35,6 +35,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
+from app.common.icon_name import ICON_NAME_MAX_LENGTH
 from app.database import Base
 
 
@@ -53,11 +54,10 @@ class Project(Base):
     # What every session in the project runs under, verbatim. Empty when the
     # owner has written none. Its length cap is the API's, not the column's.
     instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
-    # The icon the client draws for the project, by the client's name for it;
-    # NULL until the owner picks one, and the client draws its default. Only
-    # the name's shape is checked here: which icons exist is the client's
-    # catalog, so adding one is a frontend change.
-    icon: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The icon the client draws for the project, by name (see
+    # ``app.common.icon_name``); NULL until the owner picks one, and the
+    # client draws its default.
+    icon: Mapped[str | None] = mapped_column(String(ICON_NAME_MAX_LENGTH), nullable=True)
     # Skill *names* every turn in the project carries, on top of the turn's
     # own picks — the shape ``schedule.skills`` stores, and re-resolved the
     # same way at each enqueue (``filter_invokable_skills``), so a skill

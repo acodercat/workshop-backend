@@ -348,6 +348,11 @@ clears `display_name_i18n`, exactly as the public PATCH does — the list
 endpoint resolves the locale map first, so a stale one would silently
 shadow the new name.
 
+**`icon` is editable too, and `null` clears it.** It is a name from the
+client's icon catalog, part of the listing like `display_name`. Like
+`category_id`, an explicit `null` is an instruction — back to the
+client's default — rather than "leave alone".
+
 **A replace carries no policy with it.** Shipping a fixed bundle is a
 content change, so neither the listing's `status` nor any user's
 preference moves — and that is a property of the write rather than a

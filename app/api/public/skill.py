@@ -70,6 +70,7 @@ def _to_response(skill: Skill, *, enabled: bool, display_name: str | None = None
         bundle_size=skill.bundle_size,
         enabled=enabled,
         category_id=skill.category_id,
+        icon=skill.icon,
         created_at=skill.created_at,
         updated_at=skill.updated_at,
     )
