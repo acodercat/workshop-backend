@@ -16,8 +16,8 @@ Reuses :mod:`app.services.localized_text`, so the stored values match what
 an upload would produce. Idempotent: re-running sets the same values and
 reports nothing to change. Dry-run by default; pass ``--apply`` to write.
 
-    uv run python -m scripts.backfill_official_skill_copy           # preview
-    uv run python -m scripts.backfill_official_skill_copy --apply   # commit
+    uv run python -m scripts.archive.backfill_official_skill_copy           # preview
+    uv run python -m scripts.archive.backfill_official_skill_copy --apply   # commit
 """
 
 from __future__ import annotations

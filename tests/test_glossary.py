@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.errors import GlossaryInvalidError, GlossaryNotFoundError
+from app.errors import GlossaryCategoryLastTermError, GlossaryInvalidError, GlossaryNotFoundError
 from app.models.glossary import Glossary, GlossaryTerm
 from app.models.library_file import LibraryFile
 from app.services import file_storage
@@ -99,14 +99,16 @@ class _Db:
         self.params = params
 
 
-class TestReadInto:
+class TestReadAndStore:
     async def test_an_export_saved_becomes_a_glossary(self, monkeypatch) -> None:
         data = _export(_category(("Water Supplies Department", "水務署"), ("dam", "水壩")))
         monkeypatch.setattr(file_storage, "download", lambda policy, key: data)
         db = _Db()
         file = LibraryFile(id=5, filename="e-Glossary.XML", file_key="k", size_bytes=len(data))
 
-        assert await glossaries.read_into(db, file) is True
+        parsed = await glossaries.read(file)
+        assert parsed is not None
+        await glossaries.store(db, file, parsed)
 
         (glossary,) = db.added
         assert isinstance(glossary, Glossary)
@@ -119,17 +121,13 @@ class TestReadInto:
             raise AssertionError("downloaded a file that cannot be a glossary")
 
         monkeypatch.setattr(file_storage, "download", unread)
-        db = _Db()
         file = LibraryFile(id=5, filename="report.pdf", file_key="k", size_bytes=10)
-        assert await glossaries.read_into(db, file) is False
-        assert db.added == []
+        assert await glossaries.read(file) is None
 
     async def test_an_xml_file_of_another_kind_stays_a_file(self, monkeypatch) -> None:
         monkeypatch.setattr(file_storage, "download", lambda policy, key: b"<?xml?><svg/>")
-        db = _Db()
         file = LibraryFile(id=5, filename="logo.xml", file_key="k", size_bytes=10)
-        assert await glossaries.read_into(db, file) is False
-        assert db.added == []
+        assert await glossaries.read(file) is None
 
 
 class TestTerms:
@@ -190,6 +188,47 @@ class TestWriteTerm:
                 eng="a",
                 chi="甲",
             )
+
+
+class _DeleteDb:
+    """Holds ``others`` more terms in the deleted term's category."""
+
+    def __init__(self, others: int) -> None:
+        self.others = others
+        self.statements: list[str] = []
+        self.deleted: list[object] = []
+
+    async def execute(self, statement):
+        self.statements.append(compiled_sql(statement))
+
+    async def scalar(self, statement):
+        self.statements.append(compiled_sql(statement))
+        return self.others
+
+    async def delete(self, row) -> None:
+        self.deleted.append(row)
+
+    async def flush(self) -> None:
+        pass
+
+
+class TestDeleteTerm:
+    async def test_a_term_with_others_in_its_category_is_deleted(self) -> None:
+        db = _DeleteDb(others=1)
+        term = GlossaryTerm(id=7, category_code="Water")
+        await glossaries.delete_term(db, Glossary(library_file_id=5), term)
+        assert db.deleted == [term]
+        lock, count = db.statements
+        assert "FOR UPDATE" in lock
+        assert "glossary_term.category_code = 'Water'" in count
+
+    async def test_the_last_of_its_category_is_kept(self) -> None:
+        db = _DeleteDb(others=0)
+        with pytest.raises(GlossaryCategoryLastTermError):
+            await glossaries.delete_term(
+                db, Glossary(library_file_id=5), GlossaryTerm(id=7, category_code="Water")
+            )
+        assert db.deleted == []
 
 
 class _ChoiceDb:

@@ -112,6 +112,12 @@ class SessionCreate(BaseModel):
             raise ValueError("A session in a project or under an expert runs as FULL")
         return self
 
+    @model_validator(mode="after")
+    def _work_items_are_in_a_project(self) -> "SessionCreate":
+        if self.work_item_id is not None and self.project_id is None:
+            raise ValueError("A to-do belongs to a project")
+        return self
+
 
 class SessionUpdate(BaseModel):
     """Body of ``PATCH /sessions/{id}``.

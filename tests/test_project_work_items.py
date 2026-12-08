@@ -83,7 +83,7 @@ class TestCreate:
 class TestStart:
     def test_a_to_do_still_to_do_is_now_being_done(self) -> None:
         item = _item(status=WorkItemStatus.TODO, version=3)
-        work_items.start(item)
+        assert work_items.start(item)
         assert (item.status, item.version) == (WorkItemStatus.DOING, 4)
 
     @pytest.mark.parametrize(
@@ -91,7 +91,7 @@ class TestStart:
     )
     def test_any_other_status_stays(self, status: WorkItemStatus) -> None:
         item = _item(status=status, version=3)
-        work_items.start(item)
+        assert not work_items.start(item)
         assert (item.status, item.version) == (status, 3)
 
 
@@ -115,33 +115,39 @@ class TestStartingASessionFromOne:
         session = SimpleNamespace(title=None)
         monkeypatch.setattr(session_api, "build_session", AsyncMock(return_value=session))
         monkeypatch.setattr(session_api, "_response", lambda row, _owner, _viewer: row)
+        added: list[object] = []
         await session_api.create_session.__wrapped__(
             request=None,
             body=body,
-            db=MagicMock(commit=AsyncMock(), refresh=AsyncMock(), add=MagicMock()),
+            db=MagicMock(commit=AsyncMock(), refresh=AsyncMock(), add=added.append),
             current_user=SimpleNamespace(id=7, name="Ann"),
         )
-        return session, get
+        return session, get, added
 
     async def test_the_session_points_at_its_to_do(self, monkeypatch) -> None:
         item_id = uuid.uuid4()
         body = SessionCreate(project_id=uuid.uuid4(), work_item_id=item_id)
 
-        session, get = await self._create(monkeypatch, body)
+        session, get, added = await self._create(monkeypatch, body)
 
         assert session.work_item_id == item_id
         assert get.await_args.args[1:] == (body.project_id, item_id)
         assert get.await_args.kwargs == {"for_update": True}
         assert get.return_value.status == WorkItemStatus.DOING
+        # Moved to 进行中, which the activity shows beside the new task.
+        assert [row.action for row in added if isinstance(row, ProjectActivity)] == [
+            ProjectActivityAction.WORK_ITEM_UPDATED,
+            ProjectActivityAction.TASK_CREATED,
+        ]
 
     async def test_a_to_do_from_another_project_is_refused(self, monkeypatch) -> None:
         body = SessionCreate(project_id=uuid.uuid4(), work_item_id=uuid.uuid4())
         with pytest.raises(ProjectWorkItemNotFoundError):
             await self._create(monkeypatch, body, found=False)
 
-    async def test_a_to_do_needs_a_project(self, monkeypatch) -> None:
-        with pytest.raises(ProjectWorkItemNotFoundError):
-            await self._create(monkeypatch, SessionCreate(work_item_id=uuid.uuid4()))
+    def test_a_to_do_needs_a_project(self) -> None:
+        with pytest.raises(ValidationError):
+            SessionCreate(work_item_id=uuid.uuid4())
 
 
 class TestEndpoint:

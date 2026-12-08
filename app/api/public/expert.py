@@ -2,7 +2,7 @@
 
 Read-only here — experts are loaded by ``scripts/upload_expert.py``.
 Starting a conversation under one is ``POST /sessions`` with
-``expert_id``; bringing one into a message is ``expert`` on
+``expert_id``; bringing one into a message is ``expert_id`` on
 ``POST /sessions/{id}/messages``.
 """
 

@@ -14,8 +14,8 @@ Entries are matched by Composio toolkit or by URL. Idempotent: re-running
 sets the same values and reports nothing to change. Dry-run by default;
 pass ``--apply`` to write.
 
-    uv run python -m scripts.backfill_connector_catalog_copy           # preview
-    uv run python -m scripts.backfill_connector_catalog_copy --apply   # commit
+    uv run python -m scripts.archive.backfill_connector_catalog_copy           # preview
+    uv run python -m scripts.archive.backfill_connector_catalog_copy --apply   # commit
 """
 
 from __future__ import annotations

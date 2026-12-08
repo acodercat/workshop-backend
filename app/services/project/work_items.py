@@ -91,11 +91,13 @@ def update(item: ProjectWorkItem, body: WorkItemUpdate) -> bool:
     return bool(changed)
 
 
-def start(item: ProjectWorkItem) -> None:
+def start(item: ProjectWorkItem) -> bool:
     """A task was started from a to-do the caller has locked: one still to
     do is now being done. Any other status is the members' own call and
     stays — a task started from a to-do in review is a follow-up, not a
-    reason to move it back."""
-    if item.status == WorkItemStatus.TODO:
-        item.status = WorkItemStatus.DOING
-        item.version += 1
+    reason to move it back. Returns whether it moved."""
+    if item.status != WorkItemStatus.TODO:
+        return False
+    item.status = WorkItemStatus.DOING
+    item.version += 1
+    return True

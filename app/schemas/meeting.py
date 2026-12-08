@@ -196,7 +196,7 @@ class TermCorrectionApply(_Revisioned):
 
 
 class GenerationRequest(BaseModel):
-    """The language a generation — topics, a live summary — is written in."""
+    """The language a live summary is written in."""
 
     language: MinutesLanguage
 
@@ -344,6 +344,10 @@ class TopicList(BaseModel):
     items: list[Topic]
 
 
+# The most meetings one matter holds.
+MATTER_LIMIT = 20
+
+
 def _hosted_id(meeting_id: str) -> str:
     if not is_hosted_id(meeting_id):
         raise ValueError("not a meeting id")
@@ -358,7 +362,7 @@ def _distinct_refs(meetings: list["MeetingRef"]) -> list["MeetingRef"]:
 class MeetingLabel(BaseModel):
     """What a matter shows for a meeting: its title, and when it was."""
 
-    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     time: datetime | None = None
 
 
@@ -416,7 +420,9 @@ class MatterLink(BaseModel):
     title: Annotated[_Text, StringConstraints(max_length=200)]
     meeting: MeetingLabel
     meetings: Annotated[
-        list[MeetingRef], Field(min_length=1, max_length=19), AfterValidator(_distinct_refs)
+        list[MeetingRef],
+        Field(min_length=1, max_length=MATTER_LIMIT - 1),
+        AfterValidator(_distinct_refs),
     ]
 
 

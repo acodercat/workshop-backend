@@ -312,10 +312,13 @@ async def add_line(
             )
         )
     ).scalar_one()
+    # Read the terms in this transaction too: the commit then hands the
+    # connection back before Meeting is asked.
+    corrector = await terms.corrector(db, ctx.user_id)
     await db.commit()
     if stored.text != line.text or stored.start_ms != line.start_ms:
         raise RecordingConflictError("A different line was already stored here.")
-    text = (await terms.corrector(db, ctx.user_id)).correct(line.text)
+    text = corrector.correct(line.text)
     if stored.translation:
         return StoredLine(text=text, translation=stored.translation)
 

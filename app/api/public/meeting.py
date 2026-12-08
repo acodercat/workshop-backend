@@ -8,6 +8,7 @@ never disagree about who the user is.
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
@@ -283,6 +284,17 @@ async def link_meetings(
 ) -> MatterList:
     """Link meetings to this one as a matter — the user's matter of that
     name when there is one. Answers the meeting's matters as they now are."""
+    # A matter of the meeting alone would link nothing.
+    if any(to_remote_id(ref.id) == remote_id for ref in body.meetings):
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": ("body", "meetings"),
+                    "msg": "Lists the meeting itself",
+                }
+            ]
+        )
     await matters.link(db, principal.user.id, remote_id, body)
     await db.commit()
     return await matters.read_matters(db, principal.user.id, remote_id)

@@ -17,7 +17,7 @@ from app.errors import (
 from app.models.project_activity import ProjectActivity, ProjectActivityAction
 from app.models.project_invitation import ProjectInvitation
 from app.models.project_member import ProjectMember, ProjectRole
-from app.schemas.project import InvitationStatus
+from app.schemas.project import InvitationStatus, ProjectMemberResponse
 from app.services.project import members
 from tests.compiled_sql import compiled_sql
 from tests.project_fakes import project_row
@@ -288,3 +288,38 @@ class TestLeaving:
                 current_user=SimpleNamespace(id=7, name="Ann"),
             )
         assert require.await_args.kwargs["role"] is ProjectRole.OWNER
+
+
+class TestListing:
+    @staticmethod
+    async def _list(monkeypatch, role: ProjectRole) -> list:
+        project = project_row()
+        caller = ProjectMember(project_id=project.id, user_id=1, role=role)
+        monkeypatch.setattr(
+            endpoint.project_access, "require_project", AsyncMock(return_value=(project, caller))
+        )
+        listed = [
+            ProjectMemberResponse(
+                user_id=user_id,
+                name=name,
+                email=f"{name}@example.com",
+                avatar_revision=0,
+                role=ProjectRole.EDITOR,
+                joined_at=datetime.now(UTC),
+            )
+            for user_id, name in ((1, "me"), (2, "bo"))
+        ]
+        monkeypatch.setattr(
+            endpoint.project_members, "list_members", AsyncMock(return_value=listed)
+        )
+        return await endpoint.list_project_members(
+            project_id=project.id, db=MagicMock(), current_user=SimpleNamespace(id=1)
+        )
+
+    async def test_an_owner_sees_every_email(self, monkeypatch) -> None:
+        members = await self._list(monkeypatch, ProjectRole.OWNER)
+        assert [member.email for member in members] == ["me@example.com", "bo@example.com"]
+
+    async def test_anyone_else_sees_only_their_own(self, monkeypatch) -> None:
+        members = await self._list(monkeypatch, ProjectRole.VIEWER)
+        assert [member.email for member in members] == ["me@example.com", None]

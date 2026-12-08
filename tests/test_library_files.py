@@ -254,10 +254,14 @@ class TestAdd:
     async def test_a_glossary_replaced_by_the_next_keeps_its_users(
         self, steps, monkeypatch
     ) -> None:
-        async def is_glossary(_db, _file):
-            return True
+        async def an_export(_file):
+            return object()
 
-        monkeypatch.setattr(glossaries, "read_into", is_glossary)
+        async def stored(_db, _file, _parsed):
+            pass
+
+        monkeypatch.setattr(glossaries, "read", an_export)
+        monkeypatch.setattr(glossaries, "store", stored)
         steps.db.answers = [LibraryFile(id=4, filename="e-Glossary.xml", published_at=None)]
         await library_files.add(steps.db, 7, _upload("e-Glossary.xml", replace=True))
 

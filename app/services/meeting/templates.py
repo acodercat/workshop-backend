@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import MeetingTemplateChangedError, MeetingTemplateNotFoundError
 from app.models.meeting_library import MeetingLibraryPreference, MeetingTemplate
 from app.schemas.meeting_library import (
+    NAME_MAX_CHARS,
     SummaryTemplate,
     TemplateDraft,
     TemplateList,
@@ -203,10 +204,6 @@ async def copy(db: AsyncSession, user_id: int, template_id: str) -> SummaryTempl
     )
 
 
-# The longest title a template may have (``TemplateDraft.title``).
-_MAX_TITLE_CHARS = 120
-
-
 def copy_title(title: str, taken: set[str]) -> str:
     """The title a copy of ``title`` gets: the same one while the user has no
     template by it, else the first of ``title (2)``, ``title (3)``, … they
@@ -216,7 +213,7 @@ def copy_title(title: str, taken: set[str]) -> str:
     number = 2
     while True:
         suffix = f" ({number})"
-        candidate = title[: _MAX_TITLE_CHARS - len(suffix)] + suffix
+        candidate = title[: NAME_MAX_CHARS - len(suffix)] + suffix
         if candidate not in taken:
             return candidate
         number += 1
