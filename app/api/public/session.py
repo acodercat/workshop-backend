@@ -105,6 +105,7 @@ from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
 )
+from app.services.localized_text import DEFAULT_LOCALE, normalize_locale, resolve
 from app.services.mail import accounts as mail_accounts, email_drafts
 from app.services.mail.briefing import render_mail_reminder
 from app.services.meeting.briefing import render_meeting_reminder
@@ -956,8 +957,12 @@ async def create_message(
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ):
     """Create a user message and enqueue LLM generation to the worker.
+
+    ``locale`` is the sender's: an expert the message brings in is named on
+    it in their language, as the composer showed it.
 
     Every refusal ``queue_user_message`` can make is a typed ``AppError``
     that reaches the client as its own ``error_type``. The DB-lease design
@@ -968,15 +973,23 @@ async def create_message(
     # Ids only: titles and subjects are the client's, and stay out of what
     # the model is told.
     reminders: list[str] = []
-    skills = list(body.skills)
+    agent_type = body.agent_type
     expert_reference: ExpertReference | None = None
+    expert_skills: list[str] = []
     if body.expert_id is not None:
         if session.expert_id is not None:
             raise SessionHasExpertError(f"Session {session_id} already runs under an expert.")
         expert = await require_ready_expert(db, body.expert_id)
         reminders.append(render_expert_reminder(expert))
-        skills.extend(expert.skills)
-        expert_reference = ExpertReference(id=expert.id, display_name=expert.display_name)
+        expert_skills = expert.skills
+        expert_reference = ExpertReference(
+            id=expert.id,
+            display_name=resolve(
+                expert.display_name, expert.display_name_i18n, normalize_locale(locale)
+            ),
+        )
+        # Its skills run in the sandbox, as a project's do.
+        agent_type = AgentType.FULL
     if body.meetings:
         reminders.append(render_meeting_reminder([meeting.id for meeting in body.meetings]))
     if body.mail_messages:
@@ -1001,14 +1014,15 @@ async def create_message(
         session,
         content=body.content,
         files=body.files,
-        skills=skills,
-        agent_type=body.agent_type,
+        skills=body.skills,
+        agent_type=agent_type,
         timezone=body.timezone,
         thinking_effort=_turn_effort(body, session),
         answers=body.answers,
         meetings=body.meetings,
         mail_messages=body.mail_messages,
         expert=expert_reference,
+        expert_skills=expert_skills,
         reminders=reminders or None,
     )
     return MessageQueuedResponse()

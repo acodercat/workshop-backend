@@ -158,4 +158,6 @@ class TestTurnSkills:
 
         await run_enqueue(AsyncMock(), skills=["pdf"])
 
-        assert resolved.await_args.args[2] == ["pdf", "deck", "pdf"]
+        picks = resolved.await_args_list[0]
+        assert picks.args[2] == ["pdf", "deck", "pdf"]
+        assert "official_only" not in picks.kwargs

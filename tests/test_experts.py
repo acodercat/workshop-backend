@@ -11,6 +11,7 @@ from app.api.public import expert as expert_api, session as session_api
 from app.errors import ExpertNotFoundError, ExpertUnavailableError, SessionHasExpertError
 from app.models.expert import Expert, ExpertStatus
 from app.models.session import AgentType, Session
+from app.models.session_turn import SessionTurn
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.user import User
 from app.schemas.session import ExpertReference, MessageCreate, SessionCreate
@@ -236,20 +237,33 @@ class TestTurnSkills:
         with pytest.raises(ExpertUnavailableError):
             await enqueue._expert_skills(_db(None, _LIVE), 3)
 
-    async def test_they_follow_the_project_through_the_same_filter(
+    async def test_are_official_and_stand_in_for_a_same_named_pick(
         self, monkeypatch, run_enqueue
     ) -> None:
-        resolved = AsyncMock(return_value=[])
-        monkeypatch.setattr(enqueue, "filter_invokable_skills", resolved)
-        monkeypatch.setattr(enqueue, "_project_skills", AsyncMock(return_value=["deck"]))
-        monkeypatch.setattr(enqueue, "_expert_skills", AsyncMock(return_value=["sheet"]))
+        # The user picked their own "data-analysis"; the expert carries the
+        # official one, which is what the turn loads.
+        async def resolve(_db, _user_id, names, *, official_only=False):
+            origin = "official" if official_only else "custom"
+            return [{"id": 1, "name": name, "bundle_key": f"{origin}/{name}"} for name in names]
 
-        await run_enqueue(AsyncMock(), skills=["pdf"])
+        monkeypatch.setattr(enqueue, "filter_invokable_skills", resolve)
+        monkeypatch.setattr(enqueue, "_project_skills", AsyncMock(return_value=[]))
+        monkeypatch.setattr(enqueue, "_expert_skills", AsyncMock(return_value=["data-analysis"]))
+        db = MagicMock(flush=AsyncMock(), commit=AsyncMock())
 
-        assert resolved.await_args.args[2] == ["pdf", "deck", "sheet"]
+        await run_enqueue(AsyncMock(), db, skills=["data-analysis", "pdf"], expert_skills=["sheet"])
+
+        turn = next(c.args[0] for c in db.add.call_args_list if isinstance(c.args[0], SessionTurn))
+        assert [skill["bundle_key"] for skill in turn.skills] == [
+            "custom/pdf",
+            "official/data-analysis",
+            "official/sheet",
+        ]
 
 
-async def _send(monkeypatch, body: MessageCreate, *, session_expert: int | None) -> AsyncMock:
+async def _send(
+    monkeypatch, body: MessageCreate, *, session_expert: int | None, locale: str = "zh-CN"
+) -> AsyncMock:
     """Run the message endpoint against a session under *session_expert*."""
     session = Session(id=uuid.uuid4(), user_id=7, expert_id=session_expert)
     queue = AsyncMock()
@@ -263,6 +277,7 @@ async def _send(monkeypatch, body: MessageCreate, *, session_expert: int | None)
         db=MagicMock(),
         redis=AsyncMock(),
         current_user=User(id=7),
+        locale=locale,
     )
     return queue
 
@@ -274,9 +289,26 @@ class TestAMessageBringingAnExpertIn:
         queue = await _send(monkeypatch, body, session_expert=None)
 
         sent = queue.await_args.kwargs
-        assert sent["skills"] == ["pdf", "data-analysis", "business-reporting"]
+        assert sent["skills"] == ["pdf"]
+        assert sent["expert_skills"] == ["data-analysis", "business-reporting"]
         assert sent["reminders"] == [render_expert_reminder(_expert())]
-        assert sent["expert"] == ExpertReference(id=3, display_name="数据分析师")
+
+    async def test_runs_in_the_sandbox_its_skills_need(self, monkeypatch):
+        # Even in a LITE session, and from a client that names no mode.
+        body = MessageCreate(content="hi", expert_id=3)
+
+        queue = await _send(monkeypatch, body, session_expert=None)
+
+        assert queue.await_args.kwargs["agent_type"] is AgentType.FULL
+
+    async def test_names_it_in_the_senders_language(self, monkeypatch):
+        body = MessageCreate(content="hi", expert_id=3)
+
+        queue = await _send(monkeypatch, body, session_expert=None, locale="en-US")
+
+        assert queue.await_args.kwargs["expert"] == ExpertReference(
+            id=3, display_name="Data Analyst"
+        )
 
     async def test_is_refused_in_a_conversation_under_an_expert(self, monkeypatch):
         body = MessageCreate(content="hi", expert_id=3)

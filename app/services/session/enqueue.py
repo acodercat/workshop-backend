@@ -130,6 +130,7 @@ async def queue_user_message(
     meetings: list[MeetingReference] | None = None,
     mail_messages: list[MailMessageReference] | None = None,
     expert: ExpertReference | None = None,
+    expert_skills: list[str] | None = None,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
 
@@ -187,9 +188,10 @@ async def queue_user_message(
     they are kept on the user message for the conversation to draw.
     ``meetings`` and ``mail_messages`` are the user's meetings and emails
     the message points at, kept on it the same way; what the agent is told
-    of them is a reminder. ``expert`` is the expert the message brought in,
-    kept the same way; the caller has added its skills to ``skills`` and its
-    instructions to ``reminders``.
+    of them is a reminder. ``expert`` is the expert the message brings in,
+    kept the same way; the caller has put its instructions in ``reminders``
+    and passes its skills as ``expert_skills``, which — like the session's
+    own expert's — are resolved OFFICIAL-only (see the skill step below).
     ``thinking_effort`` is how hard the agent thinks on this turn (``None`` =
     not at all), snapshotted onto the turn. The caller resolves it (a send
     that names none takes the session's); the session itself is not touched.
@@ -226,18 +228,27 @@ async def queue_user_message(
     # own toggle is deliberately not consulted — it governs which skills
     # the composer offers, and an explicit per-turn pick is its own
     # authorization however the request came by the name. The project's
-    # and the expert's skills follow the turn's own picks and pass the same
-    # filter: putting the session in the project, or starting it under the
-    # expert, was the owner's pick too.
-    accepted_skills = await filter_invokable_skills(
+    # skills follow the turn's own picks and pass the same filter: putting
+    # the session in the project was the owner's pick too.
+    picked_skills = await filter_invokable_skills(
         db,
         session.user_id,
-        [
-            *(skills or []),
-            *await _project_skills(db, session.project_id),
-            *await _expert_skills(db, session.expert_id),
-        ],
+        [*(skills or []), *await _project_skills(db, session.project_id)],
     )
+    # An expert's skills are the OFFICIAL ones it was checked ready with —
+    # never a same-named CUSTOM skill of the user's — and stand in for a
+    # pick of the same name: the expert is the role the user chose.
+    expert_snapshots = await filter_invokable_skills(
+        db,
+        session.user_id,
+        [*await _expert_skills(db, session.expert_id), *(expert_skills or [])],
+        official_only=True,
+    )
+    carried = {snapshot["name"] for snapshot in expert_snapshots}
+    accepted_skills = [
+        *(snapshot for snapshot in picked_skills if snapshot["name"] not in carried),
+        *expert_snapshots,
+    ]
 
     # Snapshot what the session's standing configuration resolves to right now
     # — not a per-turn pick any more: the switch says "from now on", and this
@@ -535,6 +546,8 @@ async def filter_invokable_skills(
     db: AsyncSession,
     user_id: int,
     requested: list[str],
+    *,
+    official_only: bool = False,
 ) -> list[dict[str, str | int]]:
     """Return immutable snapshots of the skills the user can invoke this turn
     — at enqueue, or when they steer a running turn with a queued message.
@@ -575,7 +588,9 @@ async def filter_invokable_skills(
     worse UX than gracefully proceeding without that skill.
 
     Slug collisions between CUSTOM + OFFICIAL resolve CUSTOM-wins, matching
-    the worker repo's ``ORDER BY (user_id IS NULL) ASC`` rule. Order is
+    the worker repo's ``ORDER BY (user_id IS NULL) ASC`` rule — unless
+    ``official_only``, which leaves the user's CUSTOM skills out (an
+    expert's skills). Order is
     preserved from the request so the worker's reminder lists skills in
     the order the user picked them.
     """
@@ -588,7 +603,9 @@ async def filter_invokable_skills(
     stmt = select(Skill.id, Skill.name, Skill.bundle_key, Skill.user_id).where(
         Skill.name.in_(requested_unique),
         Skill.status == SkillStatus.PUBLISHED,
-        (Skill.user_id == user_id) | (Skill.origin == SkillOrigin.OFFICIAL),
+        Skill.origin == SkillOrigin.OFFICIAL
+        if official_only
+        else (Skill.user_id == user_id) | (Skill.origin == SkillOrigin.OFFICIAL),
     )
     result = await db.execute(stmt)
     # CUSTOM-wins: keep the row owned by this user when both a CUSTOM

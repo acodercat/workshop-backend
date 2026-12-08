@@ -2,8 +2,9 @@
 
 Follows MeetingOS' skills page (``SkillsPanel.tsx``: its featured skills,
 then ``officeSkillOrder``, then the rest), with each of its skills mapped to
-ours: the featured ones first, in the frontend's ``FEATURED_SKILLS`` order,
-then MeetingOS' sequence, then the skills only we have, grouped by kind.
+ours: the ones the frontend features first — its featured row lists them in
+this order — then MeetingOS' sequence, then the skills only we have, grouped
+by kind.
 MeetingOS' PPT / Word / Excel skills drive its own editor and have no
 listed counterpart here — ours are SYSTEM skills, always on, never listed.
 
@@ -30,7 +31,9 @@ from app.database import AsyncSessionLocal
 from app.models.skill import Skill, SkillOrigin
 
 _ORDER: tuple[str, ...] = (
-    # Featured — MeetingOS: translation, PPT, Word, deep research, Excel.
+    # Featured — the frontend's ``FEATURED_REASONS``. MeetingOS features
+    # translation, PPT, Word, deep research and Excel; its PPT / Word / Excel
+    # have no listed counterpart here, so analysis takes their places.
     "hk-translation",
     "deep-research",
     "data-analysis",
