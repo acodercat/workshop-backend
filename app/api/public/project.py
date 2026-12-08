@@ -402,6 +402,20 @@ async def add_project_file(
     return ProjectFileResponse.model_validate(file)
 
 
+@router.get("/projects/{project_id}/files/{file_id}")
+async def get_project_file(
+    project_id: uuid.UUID,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> ProjectFileResponse:
+    """One of the project's files, for its page."""
+    project, _ = await project_access.require_project(
+        db, user_id=current_user.id, project_id=project_id
+    )
+    return ProjectFileResponse.model_validate(await project_files.get(db, project.id, file_id))
+
+
 @router.get(
     "/projects/{project_id}/files/{file_id}/download-url",
     response_model=DownloadUrlResponse,
