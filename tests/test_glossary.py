@@ -60,6 +60,13 @@ class TestParse:
             # Fewer categories than declared.
             _export(_category(("a", "甲")), count=2),
             _export(_category(("", "甲"))),
+            # Text wider than the columns it is kept in.
+            _export(_category(("a", "甲"))).replace(
+                b'CatCode="Water"', b'CatCode="' + b"W" * 101 + b'"'
+            ),
+            _export(_category(("a", "甲"))).replace(
+                b'Output="PARTIAL"', b'Output="' + b"P" * 21 + b'"'
+            ),
             _export(),
             b'<?xml version="1.0"?><GlossaryInterface NumOfCategory="1"><Category',
         ],
@@ -99,7 +106,7 @@ class TestReadInto:
         db = _Db()
         file = LibraryFile(id=5, filename="e-Glossary.XML", file_key="k", size_bytes=len(data))
 
-        await glossaries.read_into(db, file)
+        assert await glossaries.read_into(db, file) is True
 
         (glossary,) = db.added
         assert isinstance(glossary, Glossary)
@@ -113,17 +120,15 @@ class TestReadInto:
 
         monkeypatch.setattr(file_storage, "download", unread)
         db = _Db()
-        await glossaries.read_into(
-            db, LibraryFile(id=5, filename="report.pdf", file_key="k", size_bytes=10)
-        )
+        file = LibraryFile(id=5, filename="report.pdf", file_key="k", size_bytes=10)
+        assert await glossaries.read_into(db, file) is False
         assert db.added == []
 
     async def test_an_xml_file_of_another_kind_stays_a_file(self, monkeypatch) -> None:
         monkeypatch.setattr(file_storage, "download", lambda policy, key: b"<?xml?><svg/>")
         db = _Db()
-        await glossaries.read_into(
-            db, LibraryFile(id=5, filename="logo.xml", file_key="k", size_bytes=10)
-        )
+        file = LibraryFile(id=5, filename="logo.xml", file_key="k", size_bytes=10)
+        assert await glossaries.read_into(db, file) is False
         assert db.added == []
 
 
@@ -185,3 +190,65 @@ class TestWriteTerm:
                 eng="a",
                 chi="甲",
             )
+
+
+class _ChoiceDb:
+    """Answers the chosen glossary's lookup with ``chosen`` and the
+    published ones' with ``published``."""
+
+    def __init__(self, chosen: int | None, published: list[int]) -> None:
+        self.chosen = chosen
+        self.published = published
+        self.statements: list[str] = []
+
+    async def scalar(self, statement):
+        self.statements.append(compiled_sql(statement))
+        return self.chosen
+
+    async def scalars(self, statement):
+        self.statements.append(compiled_sql(statement))
+        return SimpleNamespace(all=lambda: self.published)
+
+
+class TestInUse:
+    async def test_the_chosen_glossary_while_it_may_be_opened(self) -> None:
+        db = _ChoiceDb(chosen=5, published=[8])
+        assert await glossaries.in_use(db, 7) == 5
+        (sql,) = db.statements
+        assert "glossary_default.user_id = 7" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+        assert "library_file.user_id = 7 OR library_file.published_at IS NOT NULL" in sql
+
+    async def test_without_a_choice_the_one_published_glossary(self) -> None:
+        assert await glossaries.in_use(_ChoiceDb(chosen=None, published=[8]), 7) == 8
+
+    async def test_none_when_several_are_published_and_none_chosen(self) -> None:
+        assert await glossaries.in_use(_ChoiceDb(chosen=None, published=[8, 9]), 7) is None
+        assert await glossaries.in_use(_ChoiceDb(chosen=None, published=[]), 7) is None
+
+
+class _Statements:
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    async def execute(self, statement) -> None:
+        self.statements.append(compiled_sql(statement))
+
+
+class TestSetDefault:
+    async def test_a_choice_is_one_upsert(self) -> None:
+        # Two choices made at once do not collide on the user's one row.
+        db = _Statements()
+        await glossaries.set_default(db, 7, Glossary(library_file_id=5))
+        (sql,) = db.statements
+        assert sql.startswith(
+            "INSERT INTO glossary_default (user_id, library_file_id) VALUES (7, 5)"
+        )
+        assert (
+            "ON CONFLICT (user_id) DO UPDATE SET library_file_id = excluded.library_file_id" in sql
+        )
+
+    async def test_no_choice_deletes_the_users_row(self) -> None:
+        db = _Statements()
+        await glossaries.set_default(db, 7, None)
+        assert db.statements == ["DELETE FROM glossary_default WHERE glossary_default.user_id = 7"]

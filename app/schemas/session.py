@@ -164,7 +164,8 @@ class FileRef(BaseModel):
 
     file_key: str = Field(..., min_length=1, max_length=512)
     filename: str = Field(..., min_length=1, max_length=255)
-    mime_type: str | None = None
+    # The width of every column a file's type is kept in.
+    mime_type: str | None = Field(default=None, max_length=255)
     size_bytes: int | None = Field(default=None, ge=0, le=settings.max_file_bytes)
 
     @field_validator("filename")

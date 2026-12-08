@@ -12,7 +12,7 @@ the result.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +23,7 @@ from app.models.library_file import LibraryFileOrigin
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.schemas.file import DownloadUrlResponse
+from app.schemas.file import DownloadUrlResponse, PreviewUrlResponse
 from app.schemas.library import (
     LibraryFileCounts,
     LibraryFileCreate,
@@ -138,6 +138,22 @@ async def add_library_file(
     return LibraryFileResponse.model_validate(file)
 
 
+@router.get("/library/files/{file_id}")
+@limiter.limit("60/minute")
+async def get_library_file(
+    request: Request,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> LibraryFileResponse:
+    """One of the caller's library files or a published one — 404 once a
+    published file is taken back, which is how a composer learns that a
+    message can no longer attach it."""
+    return LibraryFileResponse.model_validate(
+        await library_files.get_readable(db, current_user.id, file_id)
+    )
+
+
 @router.patch("/library/files/{file_id}")
 @limiter.limit("30/minute")
 async def rename_library_file(
@@ -205,6 +221,27 @@ async def get_library_file_download_url(
         file_storage.SESSION_FILE_POLICY, file.file_key, file.filename
     )
     return DownloadUrlResponse(download_url=url, file_key=file.file_key, expires_in=expires_in)
+
+
+@router.get("/library/files/{file_id}/preview-url", response_model=PreviewUrlResponse)
+@limiter.limit("60/minute")
+async def get_library_file_preview_url(
+    request: Request,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> PreviewUrlResponse:
+    """Mint an inline presigned URL that renders an HTML library file in
+    the preview's frame, as a session file's ``preview-url`` does; 415 for
+    a type that may not be served inline."""
+    file = await library_files.get_readable(db, current_user.id, file_id)
+    try:
+        url, expires_in = file_storage.generate_inline_url(
+            file_storage.SESSION_FILE_POLICY, file.file_key
+        )
+    except file_storage.InlinePreviewNotAllowedError as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+    return PreviewUrlResponse(preview_url=url, file_key=file.file_key, expires_in=expires_in)
 
 
 @router.delete("/library/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

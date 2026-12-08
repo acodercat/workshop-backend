@@ -23,6 +23,7 @@ from app.integrations.mail.protocol import (
     MailProvider,
     MailServiceError,
     MailUnavailable,
+    ReceivedAttachment,
 )
 
 GMAIL = Mailbox(provider=MailProvider.GMAIL, account_id="ca_1", owner_id="u:7")
@@ -304,6 +305,8 @@ async def test_a_gmail_html_body_is_shown_with_its_embedded_images(monkeypatch) 
     gif = base64.b64encode(_GIF).decode()
     assert message.html.html == f'<p>Friday?</p><img src="data:image/gif;base64,{gif}">'
     assert message.body == "Friday?"
+    # The image the body shows is not listed again as an attachment.
+    assert message.attachments == ()
 
 
 async def test_an_image_that_cannot_be_had_leaves_the_mail_shown(monkeypatch) -> None:
@@ -342,7 +345,12 @@ async def test_an_outlook_html_body_takes_its_images_from_the_attachment_list() 
                             "contentType": "image/gif",
                             "contentBytes": base64.b64encode(_GIF).decode(),
                         },
-                        {"contentType": "application/pdf", "contentBytes": "JVBERi0="},
+                        {
+                            "name": "budget.pdf",
+                            "size": 5,
+                            "contentType": "application/pdf",
+                            "contentBytes": "JVBERi0=",
+                        },
                     ]
                 }
             ),
@@ -358,6 +366,9 @@ async def test_an_outlook_html_body_takes_its_images_from_the_attachment_list() 
     assert message.html is not None
     assert "data:image/gif;base64," in message.html.html
     assert message.body == "Budget"
+    assert message.attachments == (
+        ReceivedAttachment(filename="budget.pdf", mime_type="application/pdf", size_bytes=5),
+    )
 
 
 async def test_a_body_without_embedded_images_asks_for_no_attachments() -> None:
@@ -391,3 +402,81 @@ async def test_an_answer_naming_no_download_leaves_the_mail_shown() -> None:
 
     assert message.html is not None
     assert message.html.html == "<p>Hi</p><img>"
+
+
+async def test_a_gmail_messages_files_are_listed_by_name() -> None:
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "application/pdf",
+            "filename": "minutes.pdf",
+            "body": {"attachmentId": "ANGj-2", "size": 2048},
+        }
+    )
+    inbox, tools = _inbox_by_slug({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record)})
+
+    message = await inbox.read_message(GMAIL, "19b1")
+
+    # Listing them costs no call; an image the body does not show is a file.
+    assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+    assert message.attachments == (
+        ReceivedAttachment(filename="logo.gif", mime_type="image/gif", size_bytes=len(_GIF)),
+        ReceivedAttachment(filename="minutes.pdf", mime_type="application/pdf", size_bytes=2048),
+    )
+
+
+async def test_an_outlook_messages_files_are_listed_without_their_bytes() -> None:
+    resource = _OUTLOOK_RESOURCE | {"hasAttachments": True}
+    inbox, tools = _inbox_by_slug(
+        {
+            "OUTLOOK_GET_MESSAGE": _ok(resource),
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
+                {"value": [{"name": "plan.xlsx", "size": 900, "contentType": "application/x"}]}
+            ),
+        }
+    )
+
+    message = await inbox.read_message(OUTLOOK, "AAMk-1=")
+
+    assert tools.calls[1] == (
+        "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS",
+        {"message_id": "AAMk-1=", "response_detail": "minimal"},
+    )
+    assert message.attachments == (
+        ReceivedAttachment(filename="plan.xlsx", mime_type="application/x", size_bytes=900),
+    )
+
+
+async def test_a_list_that_cannot_be_had_leaves_the_mail_shown() -> None:
+    resource = _OUTLOOK_RESOURCE | {"hasAttachments": True}
+    inbox, _ = _inbox_by_slug(
+        {
+            "OUTLOOK_GET_MESSAGE": _ok(resource),
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": {"successful": False, "error": "boom"},
+        }
+    )
+
+    message = await inbox.read_message(OUTLOOK, "AAMk-1=")
+
+    assert message.summary.id == "AAMk-1="
+    assert message.attachments == ()
+
+
+async def test_an_embedded_image_that_cannot_be_shown_is_listed(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(composio_inbox, "_download", download)
+    inbox, _ = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(
+                _gmail_html_record('<p>Hi</p><img src="cid:logo@1">')
+            ),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/x"}}),
+        }
+    )
+
+    message = await inbox.read_message(GMAIL, "19b1")
+
+    # Not in the body, so not hidden: the user still learns it is there.
+    assert [file.filename for file in message.attachments] == ["logo.gif"]

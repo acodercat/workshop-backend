@@ -23,6 +23,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
 
+# Column widths an export's text is held to when it is read.
+COVERAGE_CHARS = 20
+CATEGORY_CODE_CHARS = 100
+CATEGORY_NAME_CHARS = 200
+CATEGORY_NAME_ZH_CHARS = 100
+
 
 class Glossary(Base):
     __tablename__ = "glossary"
@@ -33,7 +39,7 @@ class Glossary(Base):
     # The export's ``CreateDate`` and ``Output`` (``FULL`` / ``PARTIAL``):
     # when it was taken and how much of the government's list it holds.
     source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    coverage: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    coverage: Mapped[str | None] = mapped_column(String(COVERAGE_CHARS), nullable=True)
 
 
 class GlossaryTerm(Base):
@@ -48,9 +54,9 @@ class GlossaryTerm(Base):
         ForeignKey("glossary.library_file_id", ondelete="CASCADE"),
         nullable=False,
     )
-    category_code: Mapped[str] = mapped_column(String(100), nullable=False)
-    category_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    category_name_zh: Mapped[str] = mapped_column(String(100), nullable=False)
+    category_code: Mapped[str] = mapped_column(String(CATEGORY_CODE_CHARS), nullable=False)
+    category_name: Mapped[str] = mapped_column(String(CATEGORY_NAME_CHARS), nullable=False)
+    category_name_zh: Mapped[str] = mapped_column(String(CATEGORY_NAME_ZH_CHARS), nullable=False)
     eng: Mapped[str] = mapped_column(Text, nullable=False)
     chi: Mapped[str] = mapped_column(Text, nullable=False)
 

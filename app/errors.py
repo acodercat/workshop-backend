@@ -695,10 +695,20 @@ class LibraryFileNotFoundError(AppError):
 
 class LibraryFileNameConflictError(AppError):
     """The library already holds a file of that name. A rename meets it; so
-    does the later of two saves of one name made at the same moment."""
+    does a save not asked to replace it, and the later of two saves of one
+    name made at the same moment."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "library_file_name_conflict"
+
+
+class LibraryFilePublishedError(AppError):
+    """The file is in the public library: it is taken back before it is
+    deleted or replaced, so others never lose it without its publisher
+    seeing that they will."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "library_file_published"
 
 
 class GlossaryInvalidError(AppError):

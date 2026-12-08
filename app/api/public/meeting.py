@@ -35,6 +35,7 @@ from app.schemas.meeting import (
     MatterSuggestions,
     MediaRegistration,
     MediaUploadUrlRequest,
+    MeetingConversation,
     MeetingDetail,
     MeetingPage,
     MeetingRename,
@@ -60,6 +61,7 @@ from app.schemas.meeting import (
     to_remote_id,
 )
 from app.services.meeting import (
+    conversation,
     hosted,
     live_summary,
     matters,
@@ -232,6 +234,21 @@ async def get_minutes(
     (:mod:`app.api.generation_stream`); ``done`` carries :class:`Minutes`."""
     return await generation_response(
         minutes.stream_minutes(ctx, db, remote_id, preferred=body.language)
+    )
+
+
+@router.get("/meetings/{meeting_id}/conversation")
+async def get_meeting_conversation(
+    meeting_id: str,
+    _: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> MeetingConversation:
+    """The conversation the meeting's Q&A tab continues: the user's latest
+    one that asked about the meeting. Read from this deployment: Meeting
+    is not asked."""
+    return MeetingConversation(
+        session_id=await conversation.latest(db, principal.user.id, meeting_id)
     )
 
 

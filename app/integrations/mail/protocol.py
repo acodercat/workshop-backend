@@ -114,14 +114,25 @@ class MailHtml:
 
 
 @dataclass(frozen=True)
+class ReceivedAttachment:
+    """A file attached to a message read, as the mail page lists it."""
+
+    filename: str
+    mime_type: str
+    size_bytes: int | None
+
+
+@dataclass(frozen=True)
 class MailMessage:
     """A message read in full: its body as plain text, and as HTML safe to
-    show when it has an HTML body."""
+    show when it has an HTML body; and its attachments, less the images
+    that HTML shows."""
 
     summary: MailSummary
     cc: tuple[MailContact, ...]
     body: str
     html: MailHtml | None
+    attachments: tuple[ReceivedAttachment, ...]
 
 
 @dataclass(frozen=True)

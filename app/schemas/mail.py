@@ -129,16 +129,29 @@ class MailMessagePage(BaseModel):
     next_cursor: str | None
 
 
+class ReceivedAttachmentResponse(BaseModel):
+    """A file attached to a message, listed by name: the page does not
+    download it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    filename: str
+    mime_type: str
+    size_bytes: int | None
+
+
 class MailMessageResponse(MailMessageSummary):
     """A message read in full: ``body`` is plain text; ``html``, when the
     mail has an HTML body, is it made safe to show, its embedded images
     written in. A remote image in it is the page's to hold back
-    (``remote_images``)."""
+    (``remote_images``). ``attachments`` are its files, less the images
+    ``html`` shows."""
 
     cc: list[MailContactResponse]
     body: str
     html: str | None
     remote_images: bool
+    attachments: list[ReceivedAttachmentResponse]
 
     @classmethod
     def of(cls, message: MailMessage) -> "MailMessageResponse":
@@ -149,6 +162,9 @@ class MailMessageResponse(MailMessageSummary):
             body=message.body,
             html=message.html.html if message.html else None,
             remote_images=message.html.remote_images if message.html else False,
+            attachments=[
+                ReceivedAttachmentResponse.model_validate(file) for file in message.attachments
+            ],
         )
 
 

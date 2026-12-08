@@ -52,6 +52,7 @@ async def get_glossary(
             for entry in categories
         ],
         is_default=await glossaries.default_of(db, current_user.id) == file.id,
+        in_use=await glossaries.in_use(db, current_user.id) == file.id,
         can_manage=file.user_id == current_user.id,
     )
 

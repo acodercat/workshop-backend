@@ -16,11 +16,12 @@ from app.errors import (
     FileRetentionFailedError,
     LibraryFileNameConflictError,
     LibraryFileNotFoundError,
+    LibraryFilePublishedError,
 )
 from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.schemas.library import LibraryFileCreate
 from app.services import file_storage
-from app.services.library import files as library_files
+from app.services.library import files as library_files, glossary as glossaries
 from app.services.session import files as session_files
 from tests.compiled_sql import compiled_sql
 from tests.db_fakes import refusal
@@ -60,19 +61,13 @@ class _Db:
             raise self.refusal
 
 
-class _Replaced:
-    """The ``RETURNING`` of the replacement: the row it took out, or none."""
-
-    def __init__(self, row: object) -> None:
-        self.row = row
-
-    def one_or_none(self) -> object:
-        return self.row
-
-
-def _upload(filename: str = "report.pdf", *, meeting: bool = False) -> LibraryFileCreate:
+def _upload(
+    filename: str = "report.pdf", *, meeting: bool = False, replace: bool = False
+) -> LibraryFileCreate:
     return LibraryFileCreate(
-        upload={"file_key": "documents/u/report.pdf", "filename": filename}, meeting=meeting
+        upload={"file_key": "documents/u/report.pdf", "filename": filename},
+        meeting=meeting,
+        replace=replace,
     )
 
 
@@ -181,9 +176,8 @@ class TestSetPublished:
 def steps(monkeypatch):
     """Everything ``add`` calls around its own logic, recording the order
     into the database double's ``steps``."""
-    # ``execute`` answers the replacement's ``RETURNING``: no file had the
-    # name here.
-    state = SimpleNamespace(refuse_clear=False, db=_Db(result=_Replaced(None)))
+    # ``scalar`` answers which file has the name: none here.
+    state = SimpleNamespace(refuse_clear=False, db=_Db(None))
 
     async def owned(_db, *, user_id, file_keys):
         state.db.steps.append("owned")
@@ -219,24 +213,60 @@ class TestAdd:
         assert file.origin is LibraryFileOrigin.MEETING
         assert file.origin_session_id is None
 
-    async def test_it_takes_the_place_of_the_file_that_had_its_name(self, steps) -> None:
-        await library_files.add(steps.db, 7, _upload("a.md"))
+    async def test_a_name_the_library_has_is_a_conflict(self, steps) -> None:
+        held = LibraryFile(id=4, filename="a.md", published_at=None)
+        steps.db.answers = [held]
+        with pytest.raises(LibraryFileNameConflictError):
+            await library_files.add(steps.db, 7, _upload("a.md"))
+        assert held.deleted_at is None
+        assert steps.db.added == []
+        # Clearing the tag cannot be taken back, so the refusal comes first.
+        assert "cleared" not in steps.db.steps
         (sql,) = steps.db.statements
-        assert "UPDATE library_file SET deleted_at=now()" in sql
-        assert "RETURNING library_file.id, library_file.published_at" in sql
         assert "library_file.user_id = 7" in sql
         assert "library_file.filename = 'a.md'" in sql
         assert "library_file.deleted_at IS NULL" in sql
 
-    async def test_a_public_files_replacement_stays_public(self, steps) -> None:
-        when = datetime(2026, 12, 1, tzinfo=UTC)
-        steps.db.result = _Replaced(SimpleNamespace(id=4, published_at=when))
-        file = await library_files.add(steps.db, 7, _upload("a.md"))
-        assert file.published_at == when
+    async def test_the_user_may_replace_it(self, steps) -> None:
+        held = LibraryFile(id=4, filename="a.md", published_at=None)
+        steps.db.answers = [held]
+        file = await library_files.add(steps.db, 7, _upload("a.md", replace=True))
+
+        assert held.deleted_at is not None
+        # Gone before the new file is written, for the one-name index.
+        assert steps.db.steps == ["owned", "sized", "flushed", "flushed", "cleared"]
+        assert steps.db.added == [file]
+        assert file.published_at is None
         # The replaced file's glossary, if it was one, goes with it.
         assert (
-            "DELETE FROM glossary WHERE glossary.library_file_id IN (4)" in steps.db.statements[1]
+            steps.db.statements[-1] == "DELETE FROM glossary WHERE glossary.library_file_id IN (4)"
         )
+
+    async def test_a_published_file_is_never_replaced(self, steps) -> None:
+        # The user does not see it among their files; others use it.
+        held = LibraryFile(id=4, filename="a.md", published_at=datetime(2026, 12, 1, tzinfo=UTC))
+        steps.db.answers = [held]
+        with pytest.raises(LibraryFilePublishedError):
+            await library_files.add(steps.db, 7, _upload("a.md", replace=True))
+        assert held.deleted_at is None
+        assert steps.db.added == []
+
+    async def test_a_glossary_replaced_by_the_next_keeps_its_users(
+        self, steps, monkeypatch
+    ) -> None:
+        async def is_glossary(_db, _file):
+            return True
+
+        monkeypatch.setattr(glossaries, "read_into", is_glossary)
+        steps.db.answers = [LibraryFile(id=4, filename="e-Glossary.xml", published_at=None)]
+        await library_files.add(steps.db, 7, _upload("e-Glossary.xml", replace=True))
+
+        # Those who translated with the old one go on with the new one —
+        # moved before the old glossary, and with it their choice, is gone.
+        moved, forgotten = steps.db.statements[1:3]
+        assert moved.startswith("UPDATE glossary_default SET library_file_id=")
+        assert "WHERE glossary_default.library_file_id = 4" in moved
+        assert forgotten == "DELETE FROM glossary WHERE glossary.library_file_id IN (4)"
 
     async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:
         async def bound(_db, *, user_id, session_id, file_key):
@@ -284,6 +314,22 @@ class TestAdd:
         steps.refuse_clear = True
         with pytest.raises(FileRetentionFailedError):
             await library_files.add(steps.db, 7, _upload())
+
+
+class TestRemove:
+    async def test_the_file_and_its_glossary_go(self) -> None:
+        file = LibraryFile(id=5, filename="a.md", published_at=None)
+        db = _Db()
+        await library_files.remove(db, file)
+        assert file.deleted_at is not None
+        assert db.statements == ["DELETE FROM glossary WHERE glossary.library_file_id IN (5)"]
+
+    async def test_a_published_file_is_taken_back_first(self) -> None:
+        # Others would lose it without its publisher seeing that they will.
+        file = LibraryFile(id=5, filename="a.md", published_at=datetime(2026, 12, 1, tzinfo=UTC))
+        with pytest.raises(LibraryFilePublishedError):
+            await library_files.remove(_Db(), file)
+        assert file.deleted_at is None
 
 
 class TestRename:

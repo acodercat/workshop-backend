@@ -14,9 +14,11 @@ from app.schemas.file import FileSource
 class LibraryFileCreate(FileSource):
     """Body of ``POST /api/library/files``: a file to keep, from exactly one
     source. ``meeting`` marks an upload as one of the caller's meetings,
-    written out by the meeting pages, so the library lists it as one."""
+    written out by the meeting pages, so the library lists it as one.
+    ``replace`` is the user's word that a file of the same name may go."""
 
     meeting: bool = False
+    replace: bool = False
 
     @model_validator(mode="after")
     def _meeting_is_an_upload(self) -> "LibraryFileCreate":
@@ -105,6 +107,9 @@ class GlossaryResponse(BaseModel):
     term_count: int
     categories: list[GlossaryCategory]
     is_default: bool
+    # Whether the caller's translations use it: their default, or the one
+    # published glossary when they chose none.
+    in_use: bool
     can_manage: bool
 
 

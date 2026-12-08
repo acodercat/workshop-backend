@@ -9,6 +9,7 @@ Two resources:
   :class:`RecordingDetail` names the meeting they became.
 """
 
+import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -68,6 +69,13 @@ class MeetingSummary(BaseModel):
     status: MeetingStatus
     favorite: bool
     trashed: bool
+
+
+class MeetingConversation(BaseModel):
+    """The conversation a meeting's Q&A tab continues; none before the
+    first question."""
+
+    session_id: uuid.UUID | None
 
 
 class MeetingPage(BaseModel):

@@ -20,12 +20,14 @@ Each provider answers in its own shape, and :func:`gmail_summary` /
   and searched within, paged by the tool's ``next_page_token``. An embedded
   image's ``contentId`` and bytes come only with the message's full
   attachment list (``response_detail: full``), so that is asked for only
-  when the body shows one.
+  when the body shows one; for a mail with attachments and no embedded
+  image, the list without bytes (``minimal``) names its files.
 
 A body's embedded images are written into its HTML
 (:mod:`~app.integrations.mail.html_body`): at most :data:`_MAX_IMAGES`, each
 at most :data:`_MAX_IMAGE_BYTES`. One that cannot be had is left out, and
-the mail is shown without it.
+the mail is shown without it. A message's other files — and an embedded
+image that could not be shown — are listed by name.
 
 The worker reads the same records for the agent
 (``agent_worker/infra/mail/``); the two are separate because the page and
@@ -66,6 +68,7 @@ from app.integrations.mail.protocol import (
     MailServiceError,
     MailSummary,
     MailUnavailable,
+    ReceivedAttachment,
 )
 
 logger = logging.getLogger(__name__)
@@ -164,18 +167,26 @@ class ComposioMailInbox:
                     {"message_id": message_id, "format": "full"},
                     reading=True,
                 )
-                html, parts = gmail_html(record.get("payload"))
-                images = await self._gmail_images(
-                    mailbox, message_id, parts, referenced_images(html)
-                )
-                return gmail_message(record, html, images)
+                content = gmail_content(record.get("payload"))
+                embedded = referenced_images(content.html)
+                images = await self._gmail_images(mailbox, message_id, content.images, embedded)
+                return gmail_message(record, content.html, images, _listed(content.files, images))
             case MailProvider.OUTLOOK:
                 resource = await self._run(
                     mailbox, _OUTLOOK_READ, {"message_id": message_id}, reading=True
                 )
                 html = outlook_html(resource)
-                images = await self._outlook_images(mailbox, message_id, referenced_images(html))
-                return outlook_message(resource, html, images)
+                embedded = referenced_images(html)
+                # Graph counts only attachments that are not inline.
+                records = (
+                    await self._outlook_attachments(mailbox, message_id, full=bool(embedded))
+                    if embedded or resource.get("hasAttachments") is True
+                    else []
+                )
+                images = outlook_images(records, embedded)
+                return outlook_message(
+                    resource, html, images, _listed(outlook_files(records), images)
+                )
 
     async def _gmail_images(
         self,
@@ -216,34 +227,22 @@ class ComposioMailInbox:
             logger.warning("mail image skipped: %s", error)
             return None
 
-    async def _outlook_images(
-        self, mailbox: Mailbox, message_id: str, wanted: set[str]
-    ) -> dict[str, str]:
-        """The embedded images ``wanted`` (content ids) as ``data:`` URLs."""
-        if not wanted:
-            return {}
+    async def _outlook_attachments(
+        self, mailbox: Mailbox, message_id: str, *, full: bool
+    ) -> list[dict[str, Any]]:
+        """The message's attachment records — with their bytes when
+        ``full``, which embedded images need — or none when they cannot be
+        had: the mail is shown without them."""
         try:
             data = await self._run(
                 mailbox,
                 _OUTLOOK_ATTACHMENTS,
-                {"message_id": message_id, "response_detail": "full"},
+                {"message_id": message_id, "response_detail": "full" if full else "minimal"},
             )
         except MailServiceError as error:
-            logger.warning("mail images skipped: %s", error)
-            return {}
-        images: dict[str, str] = {}
-        for attachment in _list(data.get("value")):
-            if len(images) == _MAX_IMAGES:
-                break
-            if not isinstance(attachment, dict):
-                continue
-            cid = _text(attachment.get("contentId")).strip("<>")
-            content = _text(attachment.get("contentBytes"))
-            if cid in wanted and content:
-                url = _image_url(_text(attachment.get("contentType")), _base64(content))
-                if url:
-                    images[cid] = url
-        return images
+            logger.warning("mail attachments skipped: %s", error)
+            return []
+        return [record for record in _list(data.get("value")) if isinstance(record, dict)]
 
     async def _run(
         self,
@@ -289,9 +288,14 @@ def gmail_summary(record: dict[str, Any]) -> MailSummary:
     )
 
 
-def gmail_message(record: dict[str, Any], html: str, images: Mapping[str, str]) -> MailMessage:
-    """One Gmail record read in full, with its HTML body and the embedded
-    images it shows (content id → ``data:`` URL)."""
+def gmail_message(
+    record: dict[str, Any],
+    html: str,
+    images: Mapping[str, str],
+    attachments: tuple[ReceivedAttachment, ...],
+) -> MailMessage:
+    """One Gmail record read in full, with its HTML body, the embedded
+    images it shows (content id → ``data:`` URL) and its attachments."""
     payload = record.get("payload")
     headers = payload.get("headers") if isinstance(payload, dict) else None
     cc = next(
@@ -307,14 +311,26 @@ def gmail_message(record: dict[str, Any], html: str, images: Mapping[str, str]) 
         cc=_contacts(cc),
         body=readable(_text(record.get("messageText"))),
         html=safe_html(html, images) if html else None,
+        attachments=attachments,
     )
 
 
-def gmail_html(payload: Any) -> tuple[str, dict[str, _GmailImage]]:
-    """A Gmail payload's HTML body (empty without one), and its embedded
-    image parts by content id."""
+@dataclass(frozen=True)
+class _GmailContent:
+    """What a Gmail payload's parts hold: its HTML body (empty without
+    one), the image parts a body may embed, by content id, and its files
+    with their content ids (empty for none)."""
+
+    html: str
+    images: dict[str, _GmailImage]
+    files: tuple[tuple[str, ReceivedAttachment], ...]
+
+
+def gmail_content(payload: Any) -> _GmailContent:
+    """A Gmail payload's HTML body, embeddable images and files."""
     html = ""
     images: dict[str, _GmailImage] = {}
+    files: list[tuple[str, ReceivedAttachment]] = []
     for part in _gmail_parts(payload):
         headers = _gmail_headers(part)
         mime_type = _text(part.get("mimeType")).lower()
@@ -322,18 +338,31 @@ def gmail_html(payload: Any) -> tuple[str, dict[str, _GmailImage]]:
         body = body if isinstance(body, dict) else {}
         data = _text(body.get("data")) or None
         cid = headers.get("content-id", "").strip().strip("<>")
-        if mime_type == "text/html" and not html and data:
+        attachment_id = _text(body.get("attachmentId")) or None
+        filename = _text(part.get("filename"))
+        if mime_type == "text/html" and not html and data and not filename:
             html = _decoded(_base64(data, urlsafe=True), headers.get("content-type", ""))
-        elif mime_type.startswith("image/") and cid:
-            attachment_id = _text(body.get("attachmentId")) or None
-            if attachment_id or data:
-                images[cid] = _GmailImage(
-                    mime_type=mime_type,
-                    filename=_text(part.get("filename")) or "image",
-                    attachment_id=attachment_id,
-                    data=data,
+            continue
+        if mime_type.startswith("image/") and cid and (attachment_id or data):
+            images[cid] = _GmailImage(
+                mime_type=mime_type,
+                filename=filename or "image",
+                attachment_id=attachment_id,
+                data=data,
+            )
+        if filename:
+            size = body.get("size")
+            files.append(
+                (
+                    cid,
+                    ReceivedAttachment(
+                        filename=filename,
+                        mime_type=mime_type,
+                        size_bytes=size if isinstance(size, int) else None,
+                    ),
                 )
-    return html, images
+            )
+    return _GmailContent(html=html, images=images, files=tuple(files))
 
 
 def _gmail_parts(part: Any) -> Iterator[dict[str, Any]]:
@@ -378,16 +407,62 @@ def outlook_summary(resource: dict[str, Any]) -> MailSummary:
     )
 
 
-def outlook_message(resource: dict[str, Any], html: str, images: Mapping[str, str]) -> MailMessage:
-    """One Graph ``message`` read in full, with its HTML body and the
-    embedded images it shows (content id → ``data:`` URL)."""
+def outlook_message(
+    resource: dict[str, Any],
+    html: str,
+    images: Mapping[str, str],
+    attachments: tuple[ReceivedAttachment, ...],
+) -> MailMessage:
+    """One Graph ``message`` read in full, with its HTML body, the embedded
+    images it shows (content id → ``data:`` URL) and its attachments."""
     body = resource.get("body")
     return MailMessage(
         summary=outlook_summary(resource),
         cc=_recipients(resource.get("ccRecipients")),
         body=readable(_text(body.get("content") if isinstance(body, dict) else None)),
         html=safe_html(html, images) if html else None,
+        attachments=attachments,
     )
+
+
+def outlook_images(records: list[dict[str, Any]], wanted: set[str]) -> dict[str, str]:
+    """The embedded images ``wanted`` (content ids) among a full attachment
+    list, as ``data:`` URLs."""
+    images: dict[str, str] = {}
+    for record in records:
+        if len(images) == _MAX_IMAGES:
+            break
+        cid = _text(record.get("contentId")).strip("<>")
+        content = _text(record.get("contentBytes"))
+        if cid in wanted and content:
+            url = _image_url(_text(record.get("contentType")), _base64(content))
+            if url:
+                images[cid] = url
+    return images
+
+
+def outlook_files(records: list[dict[str, Any]]) -> tuple[tuple[str, ReceivedAttachment], ...]:
+    """An attachment list's files with their content ids (empty for none)."""
+    return tuple(
+        (
+            _text(record.get("contentId")).strip("<>"),
+            ReceivedAttachment(
+                filename=_text(record.get("name")),
+                mime_type=_text(record.get("contentType")),
+                size_bytes=size if isinstance(size := record.get("size"), int) else None,
+            ),
+        )
+        for record in records
+        if _text(record.get("name"))
+    )
+
+
+def _listed(
+    files: tuple[tuple[str, ReceivedAttachment], ...], shown: Mapping[str, str]
+) -> tuple[ReceivedAttachment, ...]:
+    """The files to list: all but the images the body shows (``shown``, by
+    content id) — one it refers to but could not have is listed."""
+    return tuple(file for cid, file in files if not cid or cid not in shown)
 
 
 def outlook_html(resource: dict[str, Any]) -> str:

@@ -17,18 +17,28 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import Select, delete, func, insert, select
+from sqlalchemy import Select, delete, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.search import ilike_contains
 from app.errors import GlossaryInvalidError, GlossaryNotFoundError
-from app.models.glossary import Glossary, GlossaryDefault, GlossaryTerm
+from app.models.glossary import (
+    CATEGORY_CODE_CHARS,
+    CATEGORY_NAME_CHARS,
+    CATEGORY_NAME_ZH_CHARS,
+    COVERAGE_CHARS,
+    Glossary,
+    GlossaryDefault,
+    GlossaryTerm,
+)
 from app.models.library_file import LibraryFile
 from app.services import file_storage
 
-# An export of the whole government list is about 120,000 terms in 8 MB.
+# An export of the whole government list is about 120,000 terms in 8 MB;
+# these leave it room to grow while bounding what one save holds in memory.
 _MAX_TERMS = 500_000
-_MAX_BYTES = 64 * 1024 * 1024
+_MAX_BYTES = 24 * 1024 * 1024
 # What precedes the root element: an export is read only if this much of
 # it names ``GlossaryInterface``, so an ordinary XML file is not parsed.
 _HEAD_BYTES = 1024
@@ -70,9 +80,9 @@ def parse(data: bytes) -> ParsedGlossary | None:
     categories = root.findall("Category")
     for element in categories:
         category = Category(
-            code=_field(element, "CatCode"),
-            name=_field(element, "CatName"),
-            name_zh=_field(element, "ChiName"),
+            code=_field(element, "CatCode", CATEGORY_CODE_CHARS),
+            name=_field(element, "CatName", CATEGORY_NAME_CHARS),
+            name_zh=_field(element, "ChiName", CATEGORY_NAME_ZH_CHARS),
         )
         entries = element.findall("Glossary")
         if len(entries) != _count(element, "NumOfGlossary"):
@@ -82,17 +92,23 @@ def parse(data: bytes) -> ParsedGlossary | None:
             raise GlossaryInvalidError(f"A glossary holds at most {_MAX_TERMS} terms.")
     if not terms or len(categories) != _count(root, "NumOfCategory"):
         raise GlossaryInvalidError("The glossary is empty or incomplete.")
+    coverage = root.get("Output") or None
+    if coverage is not None and len(coverage) > COVERAGE_CHARS:
+        raise GlossaryInvalidError("The glossary's Output is not a coverage.")
     return ParsedGlossary(
         source_date=_date(root.get("CreateDate")),
-        coverage=root.get("Output") or None,
+        coverage=coverage,
         terms=terms,
     )
 
 
-def _field(element: ET.Element, name: str) -> str:
+def _field(element: ET.Element, name: str, max_chars: int | None = None) -> str:
+    """An attribute an export must give, at most ``max_chars`` long."""
     value = (element.get(name) or "").strip()
     if not value:
         raise GlossaryInvalidError(f"A {element.tag} has no {name}.")
+    if max_chars is not None and len(value) > max_chars:
+        raise GlossaryInvalidError(f"A {element.tag}'s {name} is over {max_chars} characters.")
     return value
 
 
@@ -110,17 +126,19 @@ def _date(value: str | None) -> date | None:
         return None
 
 
-async def read_into(db: AsyncSession, file: LibraryFile) -> None:
-    """Make ``file`` a glossary if it is an e-Glossary export. Only an XML
-    file's bytes are read; the file's row must have been flushed."""
+async def read_into(db: AsyncSession, file: LibraryFile) -> bool:
+    """Make ``file`` a glossary if it is an e-Glossary export, and say
+    whether it is one. Only an XML file's bytes are read; the file's row
+    must have been flushed."""
     if not file.filename.lower().endswith(".xml") or file.size_bytes > _MAX_BYTES:
-        return
+        return False
     data = await asyncio.to_thread(
         file_storage.download, file_storage.SESSION_FILE_POLICY, file.file_key
     )
-    parsed = parse(data)
+    # Off the event loop: a whole list takes a while to parse.
+    parsed = await asyncio.to_thread(parse, data)
     if parsed is None:
-        return
+        return False
     db.add(
         Glossary(
             library_file_id=file.id,
@@ -142,6 +160,17 @@ async def read_into(db: AsyncSession, file: LibraryFile) -> None:
             }
             for category, eng, chi in parsed.terms
         ],
+    )
+    return True
+
+
+async def move_defaults(db: AsyncSession, replaced_id: int, file: LibraryFile) -> None:
+    """Who translated with the glossary a file replaces goes on with
+    ``file``, the glossary saved under its name in its place."""
+    await db.execute(
+        update(GlossaryDefault)
+        .where(GlossaryDefault.library_file_id == replaced_id)
+        .values(library_file_id=file.id)
     )
 
 
@@ -260,8 +289,46 @@ async def default_of(db: AsyncSession, user_id: int) -> int | None:
     )
 
 
+async def in_use(db: AsyncSession, user_id: int) -> int | None:
+    """The library file id of the glossary the user translates with: the
+    one they chose while they may still open it, else the one published
+    glossary; none when several are and they chose none. The worker's
+    ``GlossaryRepository.choice`` decides the same way."""
+    live = (LibraryFile.id == Glossary.library_file_id) & LibraryFile.deleted_at.is_(None)
+    chosen = await db.scalar(
+        select(Glossary.library_file_id)
+        .join(GlossaryDefault, GlossaryDefault.library_file_id == Glossary.library_file_id)
+        .join(LibraryFile, live)
+        .where(
+            GlossaryDefault.user_id == user_id,
+            or_(LibraryFile.user_id == user_id, LibraryFile.published_at.is_not(None)),
+        )
+    )
+    if chosen is not None:
+        return chosen
+    published = (
+        await db.scalars(
+            select(Glossary.library_file_id)
+            .join(LibraryFile, live)
+            .where(LibraryFile.published_at.is_not(None))
+            .limit(2)
+        )
+    ).all()
+    return published[0] if len(published) == 1 else None
+
+
 async def set_default(db: AsyncSession, user_id: int, glossary: Glossary | None) -> None:
-    """Translate with ``glossary`` from now on, or with no chosen one."""
-    await db.execute(delete(GlossaryDefault).where(GlossaryDefault.user_id == user_id))
-    if glossary is not None:
-        db.add(GlossaryDefault(user_id=user_id, library_file_id=glossary.library_file_id))
+    """Translate with ``glossary`` from now on, or with no chosen one. One
+    statement either way, so two choices made at once do not collide."""
+    if glossary is None:
+        await db.execute(delete(GlossaryDefault).where(GlossaryDefault.user_id == user_id))
+        return
+    chosen = pg_insert(GlossaryDefault).values(
+        user_id=user_id, library_file_id=glossary.library_file_id
+    )
+    await db.execute(
+        chosen.on_conflict_do_update(
+            index_elements=[GlossaryDefault.user_id],
+            set_={"library_file_id": chosen.excluded.library_file_id},
+        )
+    )
