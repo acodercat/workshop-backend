@@ -55,7 +55,9 @@ class _FakeDb:
     def add(self, obj) -> None:
         self.added.append(obj)
         if isinstance(obj, Skill):
+            # What the database fills in on INSERT.
             obj.id = 5
+            obj.sort_order = 0
             obj.created_at = obj.updated_at = _NOW
 
     async def execute(self, stmt):
@@ -82,6 +84,7 @@ def _existing_skill() -> Skill:
         status=SkillStatus.PUBLISHED,
         bundle_key="official/smoke-skill/OLD/smoke-skill.zip",
         bundle_size=10,
+        sort_order=0,
     )
     skill.created_at = skill.updated_at = _NOW
     return skill

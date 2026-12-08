@@ -152,7 +152,7 @@ async def list_skills(
             Skill.status == SkillStatus.PUBLISHED,
             (Skill.user_id == current_user.id) | (Skill.origin == SkillOrigin.OFFICIAL),
         )
-        .order_by(Skill.created_at.desc())
+        .order_by(Skill.sort_order, Skill.created_at.desc(), Skill.id.desc())
     )
     result = await db.execute(stmt)
     return [

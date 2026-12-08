@@ -66,6 +66,7 @@ def _skill(**over) -> Skill:
             "bundle_key": "official/pdf/x/pdf.zip",
             "bundle_size": 10,
             "display_name_i18n": {"zh": "PDF 工具"},
+            "sort_order": 0,
             **over,
         }
     )

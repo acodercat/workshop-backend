@@ -8,8 +8,8 @@ Idempotent by ``name``: loading a name that exists replaces its text,
 skills and starters in place, keeping its id (conversations point at it)
 and its status. A new expert lands ``STAGED`` — reaching nobody. ``--status``
 sets every loaded expert's status; it is the only thing that changes one, so
-reloading a retired expert's text never brings it back by accident. Experts list in the order they were first loaded,
-so load a set in the order it should read.
+reloading a retired expert's text never brings it back by accident. The
+experts page lists by each file's ``metadata.sort_order``.
 
 Every file is parsed and every skill it names checked before anything is
 written, and all of them go in one transaction: a typo in a skill name
@@ -55,6 +55,7 @@ def _apply(expert: Expert, parsed: ParsedExpert) -> None:
     expert.instructions = parsed.instructions
     expert.skills = parsed.skills
     expert.starters_i18n = parsed.starters_i18n
+    expert.sort_order = parsed.sort_order
 
 
 async def main(args: argparse.Namespace) -> int:
@@ -96,7 +97,6 @@ async def main(args: argparse.Namespace) -> int:
             _apply(expert, definition)
             if args.status is not None:
                 expert.status = args.status
-            # Flushed one by one, so ids follow the files' order.
             await db.flush()
             print(f"  {verb} {definition.name} (id={expert.id}, {expert.status.value})")
         await db.commit()
@@ -106,7 +106,7 @@ async def main(args: argparse.Namespace) -> int:
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("paths", nargs="+", help="EXPERT.md files, in listing order")
+    parser.add_argument("paths", nargs="+", help="EXPERT.md files")
     parser.add_argument(
         "--status",
         type=ExpertStatus,

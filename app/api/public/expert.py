@@ -31,7 +31,9 @@ async def list_experts(
     resolved_locale = normalize_locale(locale)
     experts = (
         await db.scalars(
-            select(Expert).where(Expert.status == ExpertStatus.PUBLISHED).order_by(Expert.id)
+            select(Expert)
+            .where(Expert.status == ExpertStatus.PUBLISHED)
+            .order_by(Expert.sort_order, Expert.id)
         )
     ).all()
     skills = await _listed_skills(db, {name for expert in experts for name in expert.skills})

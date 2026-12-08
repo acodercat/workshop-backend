@@ -12,6 +12,7 @@ under ``metadata`` as they do for a skill::
       description: {zh-CN: …, zh-HK: …, en-US: …}
       skills: [data-analysis, xlsx]
       icon: chart-column
+      sort_order: 2
       starters: {zh-CN: [ …, … ], zh-HK: [ … ], en-US: [ … ]}
     ---
     你是数据分析师：…
@@ -61,6 +62,7 @@ class ParsedExpert:
     instructions: str
     skills: list[str]
     starters_i18n: dict[str, list[str]] | None
+    sort_order: int
 
 
 def parse_expert_md(text: str) -> ParsedExpert:
@@ -114,6 +116,7 @@ def parse_expert_md(text: str) -> ParsedExpert:
         instructions=instructions,
         skills=_skills(metadata.get("skills")),
         starters_i18n=_starters(metadata.get("starters")),
+        sort_order=_sort_order(metadata.get("sort_order")),
     )
 
 
@@ -170,6 +173,16 @@ def _starters(raw: Any) -> dict[str, list[str]] | None:
         _refuse_duplicates(field, cleaned)
         starters[locale] = cleaned
     return starters
+
+
+def _sort_order(raw: Any) -> int:
+    """Where the experts page lists it; 0 when the file does not say."""
+    if raw is None:
+        return 0
+    # ``bool`` is an ``int``: ``sort_order: yes`` is a typo, not position 1.
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        raise ExpertDefinitionError("metadata.sort_order must be an integer")
+    return raw
 
 
 def _refuse_duplicates(field: str, items: list[str]) -> None:

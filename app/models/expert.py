@@ -91,6 +91,9 @@ class Expert(Base):
     starters_i18n: Mapped[dict[str, list[str]] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+    # Where the experts page lists it, ascending; ties by id. The file's
+    # ``metadata.sort_order``.
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

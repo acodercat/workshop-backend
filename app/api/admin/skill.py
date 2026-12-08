@@ -82,6 +82,7 @@ def _to_skill_response(
         bundle_size=skill.bundle_size,
         category_id=skill.category_id,
         icon=skill.icon,
+        sort_order=skill.sort_order,
         user_id=skill.user_id,
         owner_username=owner_username,
         owner_name=owner_name,

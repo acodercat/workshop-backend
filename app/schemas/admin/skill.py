@@ -51,6 +51,8 @@ class SkillResponse(BaseModel):
     category_id: int | None
     # A name from the client's icon catalog; ``None`` draws its default.
     icon: str | None
+    # Where the skills page lists it, ascending.
+    sort_order: int
     user_id: int | None
     owner_username: str | None
     owner_name: str | None
@@ -92,6 +94,7 @@ class SkillUpdate(BaseModel):
     # ``model_fields_set`` to tell the two apart.
     category_id: int | None = None
     icon: IconName | None = None
+    sort_order: int | None = None
 
     @model_validator(mode="after")
     def _at_least_one_change(self) -> "SkillUpdate":

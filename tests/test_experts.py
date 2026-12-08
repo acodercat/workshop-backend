@@ -26,6 +26,7 @@ metadata:
   description: {zh-CN: 读懂你的表格, en-US: Reads your spreadsheets}
   skills: [data-analysis, xlsx]
   icon: chart-column
+  sort_order: 2
   starters:
     zh-CN: [" 分析这份数据 "]
     en-US: [Analyse this data]
@@ -49,6 +50,7 @@ class TestTheFile:
         assert parsed.title == "数据分析与报表"
         assert parsed.icon == "chart-column"
         assert parsed.instructions == "你是数据分析师。"
+        assert parsed.sort_order == 2
 
     def test_skills_keep_their_order(self):
         assert parse_expert_md(_FILE).skills == ["data-analysis", "xlsx"]
@@ -76,6 +78,7 @@ class TestTheFile:
             f"---\nname: ok\nmetadata:\n  starters: {{zh-CN: [{'长' * 501}]}}\n---\nbody",
             "---\nname: ok\nmetadata:\n  display_name: {de-DE: Experte}\n---\nbody",
             f"---\nname: ok\nmetadata:\n  title: {'长' * 129}\n---\nbody",
+            "---\nname: ok\nmetadata:\n  sort_order: yes\n---\nbody",
         ],
         ids=[
             "no-frontmatter",
@@ -92,6 +95,7 @@ class TestTheFile:
             "long-starter",
             "unknown-name-locale",
             "long-title",
+            "sort-order",
         ],
     )
     def test_a_malformed_file_is_refused_not_half_loaded(self, text):

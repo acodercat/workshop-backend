@@ -173,6 +173,10 @@ class Skill(Base):
     # read from the bundle's ``SKILL.md`` ``metadata.icon`` and editable on
     # the console. NULL draws the client's default.
     icon: Mapped[str | None] = mapped_column(String(ICON_NAME_MAX_LENGTH), nullable=True)
+    # Where the skills page lists it, ascending; ties newest first. Set on
+    # the console for the official catalogue; 0 — every upload's — puts a
+    # skill nobody has placed yet at the top, where it gets noticed.
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,
