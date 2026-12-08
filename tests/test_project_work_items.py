@@ -80,6 +80,21 @@ class TestCreate:
             await work_items.create(db, uuid.uuid4(), WorkItemCreate(title="t"))
 
 
+class TestStart:
+    def test_a_to_do_still_to_do_is_now_being_done(self) -> None:
+        item = _item(status=WorkItemStatus.TODO, version=3)
+        work_items.start(item)
+        assert (item.status, item.version) == (WorkItemStatus.DOING, 4)
+
+    @pytest.mark.parametrize(
+        "status", [WorkItemStatus.DOING, WorkItemStatus.REVIEW, WorkItemStatus.DONE]
+    )
+    def test_any_other_status_stays(self, status: WorkItemStatus) -> None:
+        item = _item(status=status, version=3)
+        work_items.start(item)
+        assert (item.status, item.version) == (status, 3)
+
+
 class TestStartingASessionFromOne:
     async def _create(self, monkeypatch, body: SessionCreate, *, found: bool = True):
         project = SimpleNamespace(id=body.project_id)
@@ -116,6 +131,8 @@ class TestStartingASessionFromOne:
 
         assert session.work_item_id == item_id
         assert get.await_args.args[1:] == (body.project_id, item_id)
+        assert get.await_args.kwargs == {"for_update": True}
+        assert get.return_value.status == WorkItemStatus.DOING
 
     async def test_a_to_do_from_another_project_is_refused(self, monkeypatch) -> None:
         body = SessionCreate(project_id=uuid.uuid4(), work_item_id=uuid.uuid4())

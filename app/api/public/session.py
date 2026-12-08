@@ -418,8 +418,11 @@ async def create_session(
         if project is None:
             raise ProjectWorkItemNotFoundError("A to-do belongs to a project.")
         # Safe to point at once read: deleting a to-do locks the project
-        # first, and this request holds that lock to its commit.
-        await project_work_items.get(db, project.id, body.work_item_id)
+        # first, and this request holds that lock to its commit. The to-do
+        # itself is locked as an edit locks it, since starting may move it
+        # from 待办 to 进行中.
+        work_item = await project_work_items.get(db, project.id, body.work_item_id, for_update=True)
+        project_work_items.start(work_item)
     if body.expert_id is not None:
         await require_ready_expert(db, body.expert_id)
     session = await build_session(

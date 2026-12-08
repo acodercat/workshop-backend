@@ -13,7 +13,7 @@ from app.errors import (
     ProjectWorkItemLimitError,
     ProjectWorkItemNotFoundError,
 )
-from app.models.project_work_item import ProjectWorkItem
+from app.models.project_work_item import ProjectWorkItem, WorkItemStatus
 from app.schemas.project import WorkItemCreate, WorkItemUpdate
 
 # Per-project cap. Bounds the rows, and lets the client read a project's
@@ -89,3 +89,13 @@ def update(item: ProjectWorkItem, body: WorkItemUpdate) -> bool:
     if changed:
         item.version += 1
     return bool(changed)
+
+
+def start(item: ProjectWorkItem) -> None:
+    """A task was started from a to-do the caller has locked: one still to
+    do is now being done. Any other status is the members' own call and
+    stays — a task started from a to-do in review is a follow-up, not a
+    reason to move it back."""
+    if item.status == WorkItemStatus.TODO:
+        item.status = WorkItemStatus.DOING
+        item.version += 1
