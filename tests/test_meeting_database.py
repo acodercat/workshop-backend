@@ -23,6 +23,7 @@ from app.errors import MeetingGenerationBusyError, RecordingConflictError
 from app.integrations.meeting.transport import MeetingSession
 from app.models.meeting_recording import (
     ArchiveState,
+    CaptionTarget,
     MeetingLiveSummary,
     MeetingRecording,
     MeetingRecordingLine,
@@ -31,11 +32,12 @@ from app.models.meeting_recording import (
     RecordingStatus,
 )
 from app.models.meeting_settings import MinutesSource
-from app.schemas.meeting import LiveSummary
+from app.schemas.meeting import CaptionLine, LiveSummary
+from app.schemas.meeting_library import TermDraft
 from app.services.generation import Finished
 from app.services.identity import signin
 from app.services.identity.provider import ExternalIdentity, ProviderGrant
-from app.services.meeting import live_summary, recordings, topics
+from app.services.meeting import live_summary, recordings, terms, topics
 from app.services.meeting.delegation import meeting_actor
 from app.services.meeting.settings import CurrentSettings
 from app.workers import meeting_archiver
@@ -245,6 +247,40 @@ async def _stored_lines(recording_id: uuid.UUID, *seqs: int) -> None:
                 )
             )
         await db.commit()
+
+
+async def test_a_caption_line_is_stored_as_heard_and_shown_as_the_terms_spell_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = (await _sign_in(_provider(f"terms-{uuid.uuid4()}"))).user.id
+    async with AsyncSessionLocal() as db:
+        recording = MeetingRecording(
+            user_id=user_id,
+            kind=RecordingKind.LIVE,
+            status=RecordingStatus.RECORDING,
+            title="live",
+            meeting_time=datetime.now(UTC),
+            target=CaptionTarget.EN_US,
+        )
+        db.add(recording)
+        await terms.create(db, user_id, TermDraft(text="HKGAI", variants=["HK GI"]))
+        await db.commit()
+
+    async with meeting_context_for(FakeMeeting(), user_id=user_id) as ctx:
+        translate = AsyncMock(return_value="HKGAI's model")
+        monkeypatch.setattr(ctx.meetings, "translate_line", translate)
+        async with AsyncSessionLocal() as db:
+            line = CaptionLine(start_ms=0, text="HK GI 的模型")
+            answered = await recordings.add_line(ctx, db, str(recording.id), seq=0, line=line)
+            await db.commit()
+            shown = await recordings.detail(db, user_id, str(recording.id))
+            stored = await db.get(MeetingRecordingLine, (recording.id, 0))
+
+    assert (answered.text, answered.translation) == ("HKGAI 的模型", "HKGAI's model")
+    assert translate.await_args.kwargs["text"] == "HKGAI 的模型"
+    assert [line.text for line in shown.transcript] == ["HKGAI 的模型"]
+    # As heard, so the same line sent again is the same line.
+    assert stored is not None and stored.text == "HK GI 的模型"
 
 
 def _model_writes(monkeypatch: pytest.MonkeyPatch, write: Any) -> None:

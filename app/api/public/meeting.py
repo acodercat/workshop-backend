@@ -22,24 +22,27 @@ from app.errors import (
 )
 from app.schemas.file import UploadUrlResponse
 from app.schemas.meeting import (
-    HOSTED_PREFIX,
     AudioLink,
     CaptionLine,
     FlagUpdate,
     GeneratedText,
     GenerationRequest,
-    LineTranslation,
     LiveSession,
     LiveStart,
     LiveStream,
+    MatterLink,
+    MatterList,
+    MatterSuggestions,
     MediaRegistration,
     MediaUploadUrlRequest,
     MeetingDetail,
     MeetingPage,
     MeetingRename,
     MeetingView,
+    MinutesBackup,
     MinutesDraftRequest,
     MinutesRequest,
+    MinutesRestore,
     MinutesUpdate,
     RecordingCreated,
     RecordingDetail,
@@ -47,12 +50,25 @@ from app.schemas.meeting import (
     RecordingList,
     RecycleBinDeletion,
     RecycleBinDeletionResult,
+    StoredLine,
+    TermCorrectionApply,
+    TermCorrections,
     TopicList,
     TranscriptLineUpdate,
     TranslationRequest,
+    is_hosted_id,
     to_remote_id,
 )
-from app.services.meeting import hosted, live_summary, minutes, recordings, topics
+from app.services.meeting import (
+    hosted,
+    live_summary,
+    matters,
+    minutes,
+    minutes_backup,
+    recordings,
+    terms,
+    topics,
+)
 from app.services.meeting.clients import MeetingClients
 from app.services.meeting.context import MeetingContext
 from app.services.meeting.delegation import DelegationUnavailable, meeting_actor
@@ -83,7 +99,7 @@ async def meeting_context(
 
 def remote_meeting_id(meeting_id: str = Path(min_length=1, max_length=520)) -> str:
     """Meeting's own id for ``meeting-<id>``."""
-    if not meeting_id.startswith(HOSTED_PREFIX) or meeting_id == HOSTED_PREFIX:
+    if not is_hosted_id(meeting_id):
         raise MeetingNotFoundError("No such meeting.")
     return to_remote_id(meeting_id)
 
@@ -113,6 +129,8 @@ async def delete_from_recycle_bin(
     finally:
         if deleted:
             await topics.forget(db, ctx.user_id, deleted)
+            await matters.forget(db, ctx.user_id, deleted)
+            await minutes_backup.forget(db, ctx.user_id, deleted)
             await db.commit()
     return RecycleBinDeletionResult(deleted=len(deleted))
 
@@ -130,8 +148,11 @@ async def rename_meeting(
     body: MeetingRename,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     await hosted.rename(ctx, remote_id, title=body.title, revision=body.revision)
+    await matters.rename(db, ctx.user_id, remote_id, body.title)
+    await db.commit()
 
 
 @router.put("/meetings/{meeting_id}/favorite", status_code=status.HTTP_204_NO_CONTENT)
@@ -165,8 +186,38 @@ async def save_minutes(
     body: MinutesUpdate,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
-    await hosted.save_minutes(ctx, remote_id, content=body.content, revision=body.revision)
+    """Save the minutes, keeping those replaced to restore
+    (:mod:`app.services.meeting.minutes_backup`)."""
+    await minutes_backup.save_minutes(
+        ctx, db, remote_id, content=body.content, revision=body.revision
+    )
+    await db.commit()
+
+
+@router.get("/meetings/{meeting_id}/minutes/backup")
+async def get_minutes_backup(
+    remote_id: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> MinutesBackup | None:
+    """The minutes the user's last save replaced, or ``null`` when there
+    are none to restore."""
+    return await minutes_backup.read_backup(db, principal.user.id, remote_id)
+
+
+@router.post("/meetings/{meeting_id}/minutes/restorations", status_code=status.HTTP_204_NO_CONTENT)
+async def restore_minutes(
+    body: MinutesRestore,
+    remote_id: str = Depends(remote_meeting_id),
+    ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Put back the minutes the user's last save replaced; those replaced
+    now are kept in turn."""
+    await minutes_backup.restore(ctx, db, remote_id, revision=body.revision)
+    await db.commit()
 
 
 @router.post("/meetings/{meeting_id}/minutes")
@@ -210,6 +261,56 @@ async def analyze_topics(
     )
 
 
+@router.get("/meetings/{meeting_id}/matters")
+async def get_matters(
+    remote_id: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> MatterList:
+    """The user's matters the meeting is linked into. Read from this
+    deployment: Meeting is not asked."""
+    return await matters.read_matters(db, principal.user.id, remote_id)
+
+
+@router.get("/meetings/{meeting_id}/matter-suggestions")
+async def get_matter_suggestions(
+    page: int = Query(1, ge=1, le=matters.SCAN_PAGES),
+    remote_id: str = Depends(remote_meeting_id),
+    ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
+) -> MatterSuggestions:
+    """Meetings to link to this one, found by its topics in one page of the
+    user's recent meetings; the answer names the page to read next."""
+    return await matters.find_suggestions(ctx, db, remote_id, page)
+
+
+@router.post("/meetings/{meeting_id}/matters")
+async def link_meetings(
+    body: MatterLink,
+    remote_id: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> MatterList:
+    """Link meetings to this one as a matter — the user's matter of that
+    name when there is one. Answers the meeting's matters as they now are."""
+    await matters.link(db, principal.user.id, remote_id, body)
+    await db.commit()
+    return await matters.read_matters(db, principal.user.id, remote_id)
+
+
+@router.delete("/meetings/{meeting_id}/matters/{matter_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unlink_meeting(
+    matter_id: int,
+    remote_id: str = Depends(remote_meeting_id),
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Take this meeting out of a matter; a matter left with one meeting
+    goes."""
+    await matters.unlink(db, principal.user.id, remote_id, matter_id)
+    await db.commit()
+
+
 @router.put("/meetings/{meeting_id}/transcript/{index}", status_code=status.HTTP_204_NO_CONTENT)
 async def save_transcript_line(
     body: TranscriptLineUpdate,
@@ -225,6 +326,27 @@ async def save_transcript_line(
         speaker_name=body.speaker_name,
         revision=body.revision,
     )
+
+
+@router.get("/meetings/{meeting_id}/term-corrections")
+async def get_term_corrections(
+    remote_id: str = Depends(remote_meeting_id),
+    ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
+) -> TermCorrections:
+    """The transcript lines the user's terms would correct."""
+    return await terms.preview_corrections(ctx, db, remote_id)
+
+
+@router.post("/meetings/{meeting_id}/term-corrections", status_code=status.HTTP_204_NO_CONTENT)
+async def apply_term_corrections(
+    body: TermCorrectionApply,
+    remote_id: str = Depends(remote_meeting_id),
+    ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Correct the chosen transcript lines by the user's terms."""
+    await terms.apply_corrections(ctx, db, remote_id, lines=body.lines, revision=body.revision)
 
 
 @router.post("/meetings/{meeting_id}/translations")
@@ -359,10 +481,10 @@ async def add_recording_line(
     seq: int = Path(ge=0, lt=100_000),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db),
-) -> LineTranslation:
-    translation = await recordings.add_line(ctx, db, recording_id, seq=seq, line=body)
+) -> StoredLine:
+    line = await recordings.add_line(ctx, db, recording_id, seq=seq, line=body)
     await db.commit()
-    return LineTranslation(translation=translation)
+    return line
 
 
 @router.post("/meeting-recordings/{recording_id}/summaries")

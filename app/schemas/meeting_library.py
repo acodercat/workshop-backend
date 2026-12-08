@@ -1,4 +1,4 @@
-"""Wire shapes for the meeting library: summary templates."""
+"""Wire shapes for the meeting library: summary templates and terms."""
 
 from typing import Annotated, Literal
 
@@ -94,3 +94,56 @@ class TemplatePreview(BaseModel):
 
     draft: TemplateDraft
     notes: list[TemplateImportNote]
+
+
+# Term limits: how many a user keeps, and how long a spelling or variant is.
+MAX_TERMS = 300
+MAX_TERM_LENGTH = 64
+MAX_VARIANTS = 20
+
+TermText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TERM_LENGTH)
+]
+
+
+class TermDraft(BaseModel):
+    """A spelling and the variants recognition hears instead. Variants are
+    kept once each, without the spelling itself."""
+
+    text: TermText
+    variants: Annotated[list[TermText], Field(max_length=MAX_VARIANTS)] = []
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _distinct_variants(self) -> "TermDraft":
+        self.variants = [
+            variant
+            for position, variant in enumerate(self.variants)
+            if variant != self.text and variant not in self.variants[:position]
+        ]
+        return self
+
+
+class Term(TermDraft):
+    id: int
+
+
+class TermList(BaseModel):
+    # Most recently edited first.
+    items: list[Term]
+    # How many a user may keep.
+    limit: int
+
+
+class TermImport(BaseModel):
+    """Terms pasted as lines: a spelling alone, or ``variant => spelling``
+    with ``|`` between variants."""
+
+    text: Annotated[str, StringConstraints(min_length=1, max_length=50_000)]
+
+
+class TermImportResult(BaseModel):
+    added: int
+    updated: int
+    # Lines that say no term, or one too long to keep.
+    skipped: int

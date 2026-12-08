@@ -57,10 +57,12 @@ from app.schemas.meeting import (
     RecordingDetail,
     RecordingList,
     RecordingSummary,
+    StoredLine,
     TranscriptLine,
     to_hosted_id,
 )
 from app.services import file_storage
+from app.services.meeting import terms
 from app.services.meeting.context import MeetingContext, meeting_errors
 from config import settings
 
@@ -153,6 +155,7 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
             .order_by(MeetingRecordingLine.seq)
         )
     ).scalars()
+    by_terms = await terms.corrector(db, user_id)
     return RecordingDetail(
         **_summary(row).model_dump(),
         notes=row.notes,
@@ -161,7 +164,7 @@ async def detail(db: AsyncSession, user_id: int, recording_id: str) -> Recording
         transcript=[
             TranscriptLine(
                 speaker="",
-                text=line.text,
+                text=by_terms.correct(line.text),
                 translation=line.translation or "",
                 start_ms=line.start_ms,
             )
@@ -281,9 +284,10 @@ async def append_audio(
 
 async def add_line(
     ctx: MeetingContext, db: AsyncSession, recording_id: str, *, seq: int, line: CaptionLine
-) -> str | None:
-    """Store a finalized caption line and return its translation, or
-    ``None`` if Meeting could not translate it now.
+) -> StoredLine:
+    """Store a finalized caption line, as heard, and answer it as the
+    user's terms spell it with its translation — ``None`` if Meeting could
+    not translate it now.
 
     Idempotent by ``seq``; the same position with different content is a
     conflict. Translation failures do not fail the request — the caption
@@ -311,22 +315,23 @@ async def add_line(
     await db.commit()
     if stored.text != line.text or stored.start_ms != line.start_ms:
         raise RecordingConflictError("A different line was already stored here.")
+    text = (await terms.corrector(db, ctx.user_id)).correct(line.text)
     if stored.translation:
-        return stored.translation
+        return StoredLine(text=text, translation=stored.translation)
 
     async with meeting_errors(ctx):
         try:
             translation = await ctx.meetings.translate_line(
-                ctx.actor, text=line.text, target=target.value
+                ctx.actor, text=text, target=target.value
             )
         except _TRANSLATION_CAN_WAIT:
-            return None
+            return StoredLine(text=text, translation=None)
     await db.execute(
         update(MeetingRecordingLine)
         .where(MeetingRecordingLine.recording_id == row.id, MeetingRecordingLine.seq == seq)
         .values(translation=translation)
     )
-    return translation
+    return StoredLine(text=text, translation=translation)
 
 
 async def finish(db: AsyncSession, user_id: int, recording_id: str, *, units: int) -> None:

@@ -25,14 +25,21 @@ from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import LibraryFileNameConflictError, LibraryFileNotFoundError
 from app.models.library_file import ONE_LIVE_FILE_PER_NAME, LibraryFile, LibraryFileOrigin
-from app.schemas.file import FileSource
+from app.schemas.library import LibraryFileCreate
 from app.services import file_storage
 from app.services.session.files import resolve_source
 
 
-def live(user_id: int, *, search: str | None = None) -> Select[tuple[LibraryFile]]:
-    """The user's live files — those whose name contains ``search``, when it
-    is given — newest first.
+def live(
+    user_id: int,
+    *,
+    search: str | None = None,
+    origin: LibraryFileOrigin | None = None,
+    kind: str | None = None,
+) -> Select[tuple[LibraryFile]]:
+    """The user's live files, newest first — narrowed, when they are given,
+    to the names that contain ``search``, to one ``origin`` and to one
+    ``kind`` (``app/common/file_kind.py``).
 
     A query rather than rows, so the endpoint can page it and count it with
     one definition of "the library's files".
@@ -42,7 +49,22 @@ def live(user_id: int, *, search: str | None = None) -> Select[tuple[LibraryFile
     )
     if search:
         files = files.where(ilike_contains(LibraryFile.filename, search))
+    if origin is not None:
+        files = files.where(LibraryFile.origin == origin)
+    if kind is not None:
+        files = files.where(LibraryFile.kind == kind)
     return files.order_by(LibraryFile.created_at.desc(), LibraryFile.id.desc())
+
+
+async def counts(db: AsyncSession, user_id: int) -> dict[LibraryFileOrigin, int]:
+    """How many live files the user has from each origin; an origin they
+    have none from is absent."""
+    rows = await db.execute(
+        select(LibraryFile.origin, func.count())
+        .where(LibraryFile.user_id == user_id, LibraryFile.deleted_at.is_(None))
+        .group_by(LibraryFile.origin)
+    )
+    return {origin: count for origin, count in rows.tuples()}
 
 
 async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
@@ -60,7 +82,7 @@ async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
     return file
 
 
-async def add(db: AsyncSession, user_id: int, body: FileSource) -> LibraryFile:
+async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> LibraryFile:
     """Save a file to the user's library, in place of any it has by that
     name.
 
@@ -79,9 +101,7 @@ async def add(db: AsyncSession, user_id: int, body: FileSource) -> LibraryFile:
         file_key=source.file_key,
         filename=source.filename,
         mime_type=source.mime_type,
-        origin=LibraryFileOrigin.UPLOAD
-        if source.origin_session_id is None
-        else LibraryFileOrigin.SESSION_FILE,
+        origin=_origin(body),
         origin_session_id=source.origin_session_id,
     )
     (file.size_bytes,) = await file_storage.confirmed_sizes(
@@ -100,6 +120,13 @@ async def add(db: AsyncSession, user_id: int, body: FileSource) -> LibraryFile:
     await _flush_name(db, file.filename)
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
+
+
+def _origin(body: LibraryFileCreate) -> LibraryFileOrigin:
+    """Where the file ``body`` saves came from."""
+    if body.session_file is not None:
+        return LibraryFileOrigin.SESSION_FILE
+    return LibraryFileOrigin.MEETING if body.meeting else LibraryFileOrigin.UPLOAD
 
 
 async def rename(db: AsyncSession, file: LibraryFile, filename: str) -> None:

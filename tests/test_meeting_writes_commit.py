@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.api.public import meeting, meeting_library
-from app.services.meeting import recordings, templates
+from app.services.meeting import recordings, templates, terms
 
 _PRINCIPAL = SimpleNamespace(user=SimpleNamespace(id=1), session_id="s")
 _USER = SimpleNamespace(id=1)
@@ -55,6 +55,10 @@ _WRITES: list[tuple[Any, str, Callable[[Any], Awaitable[Any]]]] = [
     ),
     (templates, "copy", lambda db: meeting_library.copy_template("t", db, _USER)),
     (templates, "remove", lambda db: meeting_library.delete_template("t", db, _USER)),
+    (terms, "create", lambda db: meeting_library.create_term(MagicMock(), db, _USER)),
+    (terms, "import_lines", lambda db: meeting_library.import_terms(MagicMock(), db, _USER)),
+    (terms, "update", lambda db: meeting_library.update_term(MagicMock(), 1, db, _USER)),
+    (terms, "remove", lambda db: meeting_library.delete_term(1, db, _USER)),
 ]
 
 

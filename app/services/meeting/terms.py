@@ -1,0 +1,223 @@
+"""A user's terms, and correcting meetings by them.
+
+Terms correct what recognition misheard
+(:mod:`app.services.meeting.term_correction`) in two places: a live
+meeting's captions, as they are shown and summarized — the lines are stored
+as heard, so a term added mid-meeting corrects what was already said — and
+a finished meeting's transcript, where the user reviews what would change
+and saves the lines they choose. The caller commits.
+"""
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.errors import (
+    MeetingChangedError,
+    MeetingTermExistsError,
+    MeetingTermNotFoundError,
+    MeetingTermsFullError,
+)
+from app.models.meeting_library import MeetingTerm
+from app.schemas.meeting import TermCorrection, TermCorrections
+from app.schemas.meeting_library import (
+    MAX_TERM_LENGTH,
+    MAX_TERMS,
+    MAX_VARIANTS,
+    Term,
+    TermDraft,
+    TermImportResult,
+    TermList,
+)
+from app.services.meeting import hosted
+from app.services.meeting.context import MeetingContext
+from app.services.meeting.term_correction import Corrector
+
+# Between a pasted line's variants and its spelling, and between variants.
+_IMPORT_ARROW = "=>"
+_IMPORT_VARIANTS = "|"
+
+
+def _term(row: MeetingTerm) -> Term:
+    return Term(id=row.id, text=row.text, variants=row.variants, enabled=row.enabled)
+
+
+async def list_terms(db: AsyncSession, user_id: int) -> TermList:
+    rows = (
+        await db.execute(
+            select(MeetingTerm)
+            .where(MeetingTerm.user_id == user_id)
+            .order_by(MeetingTerm.updated_at.desc(), MeetingTerm.id.desc())
+        )
+    ).scalars()
+    return TermList(items=[_term(row) for row in rows], limit=MAX_TERMS)
+
+
+async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
+    if await _count(db, user_id) >= MAX_TERMS:
+        raise MeetingTermsFullError("The user keeps as many terms as one may.")
+    await _require_unused(db, user_id, draft.text)
+    row = MeetingTerm(
+        user_id=user_id, text=draft.text, variants=draft.variants, enabled=draft.enabled
+    )
+    db.add(row)
+    await db.flush()
+    return _term(row)
+
+
+async def update(db: AsyncSession, user_id: int, term_id: int, draft: TermDraft) -> Term:
+    row = await _owned(db, user_id, term_id)
+    if draft.text != row.text:
+        await _require_unused(db, user_id, draft.text)
+    row.text = draft.text
+    row.variants = draft.variants
+    row.enabled = draft.enabled
+    row.updated_at = datetime.now(UTC)
+    await db.flush()
+    return _term(row)
+
+
+async def remove(db: AsyncSession, user_id: int, term_id: int) -> None:
+    await db.delete(await _owned(db, user_id, term_id))
+    await db.flush()
+
+
+async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportResult:
+    """Add pasted terms: a spelling not yet kept becomes a term, and the
+    variants of one already kept are added to it. All or nothing — more
+    terms than a user may keep refuses the whole paste."""
+    rows = {
+        row.text: row
+        for row in (
+            await db.execute(select(MeetingTerm).where(MeetingTerm.user_id == user_id))
+        ).scalars()
+    }
+    added = updated = skipped = 0
+    for parsed in _parse_lines(text):
+        if parsed is None:
+            skipped += 1
+            continue
+        spelling, variants = parsed
+        row = rows.get(spelling)
+        if row is None:
+            if len(rows) >= MAX_TERMS:
+                raise MeetingTermsFullError("The user keeps as many terms as one may.")
+            row = MeetingTerm(user_id=user_id, text=spelling, variants=variants, enabled=True)
+            db.add(row)
+            rows[spelling] = row
+            added += 1
+            continue
+        merged = TermDraft(text=spelling, variants=[*row.variants, *variants]).variants
+        if len(merged) > MAX_VARIANTS:
+            skipped += 1
+        elif merged != row.variants:
+            row.variants = merged
+            row.updated_at = datetime.now(UTC)
+            updated += 1
+    await db.flush()
+    return TermImportResult(added=added, updated=updated, skipped=skipped)
+
+
+def _parse_lines(text: str) -> Iterator[tuple[str, list[str]] | None]:
+    """Each non-blank line as a spelling and its variants, or ``None`` for
+    a line that says no term or one too long to keep."""
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        heard, arrow, spelling = line.rpartition(_IMPORT_ARROW)
+        spelling = spelling.strip()
+        variants = [variant.strip() for variant in heard.split(_IMPORT_VARIANTS)]
+        variants = [variant for variant in variants if variant]
+        if (
+            not spelling
+            or (arrow and not variants)
+            or len(variants) > MAX_VARIANTS
+            or any(len(word) > MAX_TERM_LENGTH for word in [spelling, *variants])
+        ):
+            yield None
+        else:
+            yield spelling, TermDraft(text=spelling, variants=variants).variants
+
+
+async def corrector(db: AsyncSession, user_id: int) -> Corrector:
+    """A corrector by the user's enabled terms."""
+    rows = (
+        await db.execute(
+            select(MeetingTerm.text, MeetingTerm.variants).where(
+                MeetingTerm.user_id == user_id, MeetingTerm.enabled
+            )
+        )
+    ).all()
+    return Corrector((text, variants) for text, variants in rows)
+
+
+async def preview_corrections(
+    ctx: MeetingContext, db: AsyncSession, remote_id: str
+) -> TermCorrections:
+    """The transcript lines the user's terms would correct, with what
+    would change in each."""
+    record = await hosted.read(ctx, remote_id)
+    by_terms = await corrector(db, ctx.user_id)
+    lines: list[TermCorrection] = []
+    for index, segment in enumerate(record.transcript):
+        parts = by_terms.parts(segment.text)
+        if any(part.original is not None for part in parts):
+            lines.append(
+                TermCorrection(
+                    index=index,
+                    speaker=segment.speaker,
+                    parts=parts,
+                )
+            )
+    return TermCorrections(revision=record.revision, lines=lines)
+
+
+async def apply_corrections(
+    ctx: MeetingContext, db: AsyncSession, remote_id: str, *, lines: list[int], revision: str
+) -> None:
+    """Correct the chosen transcript lines by the user's terms, as the
+    preview at ``revision`` showed them."""
+    record = await hosted.read(ctx, remote_id)
+    if record.revision != revision:
+        raise MeetingChangedError("The meeting changed since it was read.")
+    by_terms = await corrector(db, ctx.user_id)
+    contents = {
+        index: corrected
+        for index in sorted(set(lines))
+        if index < len(record.transcript)
+        and (corrected := by_terms.correct(record.transcript[index].text))
+        != record.transcript[index].text
+    }
+    if contents:
+        await hosted.save_transcript_text(ctx, remote_id, contents, revision=revision)
+
+
+async def _count(db: AsyncSession, user_id: int) -> int:
+    return (
+        await db.execute(
+            select(func.count()).select_from(MeetingTerm).where(MeetingTerm.user_id == user_id)
+        )
+    ).scalar_one()
+
+
+async def _require_unused(db: AsyncSession, user_id: int, text: str) -> None:
+    taken = (
+        await db.execute(
+            select(MeetingTerm.id).where(MeetingTerm.user_id == user_id, MeetingTerm.text == text)
+        )
+    ).first()
+    if taken is not None:
+        raise MeetingTermExistsError("The user already has a term of that spelling.")
+
+
+async def _owned(db: AsyncSession, user_id: int, term_id: int) -> MeetingTerm:
+    row = (
+        await db.execute(
+            select(MeetingTerm).where(MeetingTerm.id == term_id, MeetingTerm.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise MeetingTermNotFoundError("No such term.")
+    return row

@@ -17,7 +17,7 @@ from app.errors import (
     LibraryFileNotFoundError,
 )
 from app.models.library_file import LibraryFile, LibraryFileOrigin
-from app.schemas.file import FileSource
+from app.schemas.library import LibraryFileCreate
 from app.services import file_storage
 from app.services.library import files as library_files
 from app.services.session import files as session_files
@@ -28,11 +28,15 @@ SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
 
 class _Db:
-    """Answers ``scalar`` from a queue, records every statement, and fails
-    the flush with ``refusal`` when one is given."""
+    """Answers ``scalar`` from a queue and ``execute`` with ``result``,
+    records every statement, and fails the flush with ``refusal`` when one
+    is given."""
 
-    def __init__(self, *answers, refusal: IntegrityError | None = None) -> None:
+    def __init__(
+        self, *answers, result: object = None, refusal: IntegrityError | None = None
+    ) -> None:
         self.answers = list(answers)
+        self.result = result
         self.refusal = refusal
         self.statements: list[str] = []
         self.added: list[LibraryFile] = []
@@ -44,6 +48,7 @@ class _Db:
 
     async def execute(self, statement):
         self.statements.append(compiled_sql(statement))
+        return self.result
 
     def add(self, row: LibraryFile) -> None:
         self.added.append(row)
@@ -54,8 +59,10 @@ class _Db:
             raise self.refusal
 
 
-def _upload(filename: str = "report.pdf") -> FileSource:
-    return FileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+def _upload(filename: str = "report.pdf", *, meeting: bool = False) -> LibraryFileCreate:
+    return LibraryFileCreate(
+        upload={"file_key": "documents/u/report.pdf", "filename": filename}, meeting=meeting
+    )
 
 
 class TestLive:
@@ -73,6 +80,31 @@ class TestLive:
         assert "library_file.filename ILIKE" in sql
         assert "q3\\\\_report" in sql
         assert "ESCAPE" in sql
+
+    def test_an_origin_and_a_kind_narrow_it(self) -> None:
+        sql = compiled_sql(library_files.live(7, origin=LibraryFileOrigin.MEETING, kind="document"))
+        assert "library_file.origin = 'MEETING'" in sql
+        # The kind is the classifier's CASE, compared as a whole.
+        assert "END = 'document'" in sql
+
+    def test_without_them_every_origin_and_kind(self) -> None:
+        sql = compiled_sql(library_files.live(7))
+        assert "library_file.origin =" not in sql
+        assert "END =" not in sql
+
+
+class TestCounts:
+    async def test_live_files_by_origin(self) -> None:
+        rows = [(LibraryFileOrigin.UPLOAD, 3), (LibraryFileOrigin.MEETING, 1)]
+        db = _Db(result=SimpleNamespace(tuples=lambda: rows))
+        assert await library_files.counts(db, 7) == {
+            LibraryFileOrigin.UPLOAD: 3,
+            LibraryFileOrigin.MEETING: 1,
+        }
+        (sql,) = db.statements
+        assert "library_file.user_id = 7" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+        assert "GROUP BY library_file.origin" in sql
 
 
 class TestGet:
@@ -124,6 +156,11 @@ class TestAdd:
         # OSS's size, never the client's.
         assert (file.user_id, file.size_bytes) == (7, 123)
 
+    async def test_a_meeting_is_an_upload_listed_as_a_meeting(self, steps) -> None:
+        file = await library_files.add(steps.db, 7, _upload("周会.md", meeting=True))
+        assert file.origin is LibraryFileOrigin.MEETING
+        assert file.origin_session_id is None
+
     async def test_it_takes_the_place_of_the_file_that_had_its_name(self, steps) -> None:
         await library_files.add(steps.db, 7, _upload("a.md"))
         (sql,) = steps.db.statements
@@ -142,7 +179,7 @@ class TestAdd:
             )
 
         monkeypatch.setattr(session_files, "owned_session_file", bound)
-        body = FileSource(
+        body = LibraryFileCreate(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )
         file = await library_files.add(steps.db, 7, body)
@@ -160,7 +197,9 @@ class TestAdd:
             )
 
         monkeypatch.setattr(session_files, "owned_session_file", bound)
-        body = FileSource(session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_a.md"})
+        body = LibraryFileCreate(
+            session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_a.md"}
+        )
         file = await library_files.add(steps.db, 7, body)
 
         assert file.filename == "a" * 252 + ".md"
@@ -193,3 +232,12 @@ class TestRename:
         db = _Db(refusal=refusal("ck_library_file_origin_session_consistent"))
         with pytest.raises(IntegrityError):
             await library_files.rename(db, LibraryFile(id=5, filename="a.md"), "b.md")
+
+
+class TestCreateBody:
+    def test_only_an_upload_is_a_meeting(self) -> None:
+        with pytest.raises(ValueError, match="meeting is saved as an upload"):
+            LibraryFileCreate(
+                session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_a.md"},
+                meeting=True,
+            )

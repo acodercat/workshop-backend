@@ -8,18 +8,27 @@ message attachment's and a project file's do; this surface only records
 the result.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db
+from app.api.dependencies import file_kind_filter, get_db
 from app.auth import authenticate_and_get_user
 from app.common.pagination import paginate
+from app.models.library_file import LibraryFileOrigin
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.schemas.file import DownloadUrlResponse, FileSource
-from app.schemas.library import LibraryFileRename, LibraryFileResponse
+from app.schemas.file import DownloadUrlResponse
+from app.schemas.library import (
+    LibraryFileCounts,
+    LibraryFileCreate,
+    LibraryFileRename,
+    LibraryFileResponse,
+    LibraryOriginFilter,
+)
 from app.services import file_storage
 from app.services.library import files as library_files
 from config import settings
@@ -27,22 +36,52 @@ from config import settings
 router = APIRouter(tags=["library"])
 
 
+# The list's ``origin`` filter, as the wire spells it.
+_ORIGINS: dict[LibraryOriginFilter, LibraryFileOrigin] = {
+    "upload": LibraryFileOrigin.UPLOAD,
+    "session_file": LibraryFileOrigin.SESSION_FILE,
+    "meeting": LibraryFileOrigin.MEETING,
+}
+
+
 @router.get("/library/files")
 async def list_library_files(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: str | None = Query(None),
+    origin: LibraryOriginFilter | Literal["all"] = Query("all"),
+    kind: str | None = Depends(file_kind_filter),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[LibraryFileResponse]:
     """The caller's library files, newest first; ``search`` narrows them to
-    the names that contain it."""
-    files = library_files.live(current_user.id, search=search)
+    the names that contain it, ``origin`` to where they came from and
+    ``kind`` to a type bucket (``app/common/file_kind.py``)."""
+    files = library_files.live(
+        current_user.id,
+        search=search,
+        origin=None if origin == "all" else _ORIGINS[origin],
+        kind=kind,
+    )
     total = await db.scalar(select(func.count()).select_from(files.subquery())) or 0
     rows = (await db.execute(paginate(files, page, page_size))).scalars().all()
     return PaginatedResponse(
         items=[LibraryFileResponse.model_validate(file) for file in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
+    )
+
+
+@router.get("/library/files/counts")
+async def count_library_files(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> LibraryFileCounts:
+    """How many files the caller's library holds, in all and from each
+    origin."""
+    by_origin = await library_files.counts(db, current_user.id)
+    return LibraryFileCounts(
+        all=sum(by_origin.values()),
+        **{key: by_origin.get(origin, 0) for key, origin in _ORIGINS.items()},
     )
 
 
@@ -53,7 +92,7 @@ async def list_library_files(
 @limiter.limit(settings.rate_limit_upload_url)
 async def add_library_file(
     request: Request,
-    body: FileSource,
+    body: LibraryFileCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> LibraryFileResponse:

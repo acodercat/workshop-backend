@@ -1442,6 +1442,28 @@ class MeetingSaveUnconfirmedError(AppError):
     error_type = "meeting_save_unconfirmed"
 
 
+class MeetingMinutesBackupNotFoundError(AppError):
+    """No minutes were replaced by the user's saves to restore."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "meeting_minutes_backup_not_found"
+
+
+class MeetingMatterFullError(AppError):
+    """A matter already holds as many meetings as one may
+    (:data:`app.services.meeting.matters.MATTER_LIMIT`)."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_matter_full"
+
+
+class MeetingMatterNotFoundError(AppError):
+    """No matter of the user's by that id holds the meeting."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "meeting_matter_not_found"
+
+
 class MeetingNoTranscriptError(AppError):
     """Nothing to write minutes from, or no minutes to translate, yet."""
 
@@ -1484,6 +1506,26 @@ class MeetingSettingsChangedError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "meeting_settings_changed"
+
+
+class MeetingTermNotFoundError(AppError):
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "meeting_term_not_found"
+
+
+class MeetingTermExistsError(AppError):
+    """The user already has a term of that spelling."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_term_exists"
+
+
+class MeetingTermsFullError(AppError):
+    """The user keeps as many terms as one may
+    (:data:`app.schemas.meeting_library.MAX_TERMS`)."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_terms_full"
 
 
 class MeetingTemplateNotFoundError(AppError):

@@ -35,9 +35,10 @@ from app.models.meeting_recording import (
 )
 from app.schemas.meeting import LiveSummary, MinutesLanguage
 from app.services.generation import Finished, GenerationEvent, Started, TextChunk
-from app.services.meeting import recordings, settings
+from app.services.meeting import recordings, settings, terms
 from app.services.meeting.context import MeetingContext
 from app.services.meeting.model import language_name, stream_completion
+from app.services.meeting.term_correction import Corrector
 from app.services.redis import LockHeld, short_lock
 from config import settings as app_settings
 
@@ -72,13 +73,16 @@ def summary_instructions(language: MinutesLanguage) -> str:
     )
 
 
-def summary_material(previous: str | None, lines: Sequence[MeetingRecordingLine]) -> dict[str, Any]:
+def summary_material(
+    previous: str | None, lines: Sequence[MeetingRecordingLine], by_terms: Corrector
+) -> dict[str, Any]:
     """The previous version, and the new captions in the order spoken, each
-    with when it was said (mm:ss from the start)."""
+    with when it was said (mm:ss from the start) and as the user's terms
+    spell it."""
     return {
         "previous_summary": previous or "",
         "new_captions": [
-            {"time": _clock(line.start_ms), "text": line.text}
+            {"time": _clock(line.start_ms), "text": by_terms.correct(line.text)}
             for line in sorted(lines, key=lambda line: (line.start_ms, line.seq))
         ],
     }
@@ -114,6 +118,7 @@ async def stream_summary(
             async with AsyncSessionLocal() as reading:
                 previous = await recordings.latest_live_summary(reading, row.id)
                 lines = await _new_lines(reading, row.id)
+                by_terms = await terms.corrector(reading, ctx.user_id)
             if not lines:
                 if previous is None:
                     raise MeetingNoTranscriptError("Nothing has been said yet.")
@@ -125,7 +130,9 @@ async def stream_summary(
                 stream_completion(
                     model,
                     instructions=summary_instructions(language),
-                    material=summary_material(previous.content if previous else None, lines),
+                    material=summary_material(
+                        previous.content if previous else None, lines, by_terms
+                    ),
                 )
             ) as pieces:
                 async for piece in pieces:

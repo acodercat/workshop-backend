@@ -1,7 +1,7 @@
 """The files a user keeps in their library.
 
 A library file is one the user chose to keep — uploaded on the library's
-page, or saved from a session — as against the files that pile up in
+page, or saved from a session or a meeting — as against the files that pile up in
 sessions on their own. Rows reference an OSS object by ``file_key`` rather
 than copying it, as ``session_files`` and ``project_file`` do: the object
 is stored once and may be bound many times, and nothing deletes it, so a
@@ -35,9 +35,10 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 from sqlalchemy.sql import func
 
+from app.common.file_kind import file_kind_case
 from app.database import Base
 
 
@@ -46,10 +47,13 @@ class LibraryFileOrigin(StrEnum):
 
     - ``UPLOAD`` — uploaded on the library's page.
     - ``SESSION_FILE`` — saved from one of the owner's session files.
+    - ``MEETING`` — one of the owner's meetings, its minutes and transcript
+      written out by the meeting pages and uploaded like ``UPLOAD``.
     """
 
     UPLOAD = "UPLOAD"
     SESSION_FILE = "SESSION_FILE"
+    MEETING = "MEETING"
 
 
 # The index that holds a library to one live file per name; a save that
@@ -85,6 +89,10 @@ class LibraryFile(Base):
     # session, and ``SET NULL`` would break
     # ``ck_library_file_origin_session_consistent``.
     origin_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # The file's type bucket, classified from its mime type and name in
+    # SQL (``file_kind_case``), as the session files' list does: loaded
+    # with every row, and what the list's ``kind`` filter compares.
+    kind: Mapped[str] = column_property(file_kind_case(mime_type, filename))
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
@@ -100,7 +108,7 @@ class LibraryFile(Base):
             postgresql_where=text("deleted_at IS NULL"),
         ),
         CheckConstraint(
-            "(origin = 'UPLOAD') = (origin_session_id IS NULL)",
+            "(origin = 'SESSION_FILE') = (origin_session_id IS NOT NULL)",
             name="ck_library_file_origin_session_consistent",
         ),
         # The list, newest first; leading with ``user_id``, it also serves

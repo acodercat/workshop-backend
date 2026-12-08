@@ -14,7 +14,15 @@ extensions)`` — and :func:`file_kind_case` compiles them into one SQL
 ``CASE``. Add a type or an extension by editing :data:`_KIND_RULES`.
 """
 
+from typing import TypeAlias
+
 from sqlalchemy import ColumnElement, case, func, or_
+from sqlalchemy.orm import Mapped
+
+# A text column as a query names it (``ColumnElement``) or as a model's body
+# declares it (``Mapped``): the two are the same at runtime, apart in the
+# stubs.
+_TextColumn: TypeAlias = ColumnElement[str | None] | Mapped[str | None] | Mapped[str]
 
 # Ordered most-specific → most-general; the first matching row wins. A row
 # matches when the (lower-cased) mime type *contains* any of its keywords,
@@ -75,14 +83,12 @@ _KIND_RULES: list[tuple[str, list[str], list[str]]] = [
 FILE_KINDS: frozenset[str] = frozenset(kind for kind, _, _ in _KIND_RULES) | {"other"}
 
 
-def file_kind_case(
-    mime_type: ColumnElement[str | None],
-    filename: ColumnElement[str | None],
-) -> ColumnElement[str]:
+def file_kind_case(mime_type: _TextColumn, filename: _TextColumn) -> ColumnElement[str]:
     """Compile :data:`_KIND_RULES` into a SQL ``CASE`` → a kind bucket.
 
     Reused in ``SELECT`` (labelled ``kind``) and in ``WHERE`` (``== :kind``)
-    so the listed and the filtered kind can never disagree.
+    so the listed and the filtered kind can never disagree; the library
+    loads it with each row (``LibraryFile.kind``).
     """
     mime = func.lower(func.coalesce(mime_type, ""))
     name = func.lower(func.coalesce(filename, ""))

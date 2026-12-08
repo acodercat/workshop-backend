@@ -1,10 +1,14 @@
-"""A user's meeting library: summary templates.
+"""A user's meeting library: summary templates and terms.
 
 **Templates** shape the minutes the model drafts: a title, ordered
 sections, per-section guidance and options. The built-in templates are not
 rows — they ship with the code (``app/services/meeting/data``) — and a
 user's default may be either kind, so it is stored by id in
 :class:`MeetingLibraryPreference` rather than as a flag on a row.
+
+**Terms** are words recognition gets wrong — names, products, jargon — each
+a correct spelling and the variants recognition hears instead
+(:mod:`app.services.meeting.term_correction`).
 """
 
 import uuid
@@ -13,10 +17,12 @@ from typing import Any
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     ForeignKey,
     Index,
     Integer,
     String,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -64,3 +70,24 @@ class MeetingLibraryPreference(Base):
     # A personal template's UUID or a built-in's id. Not a foreign key for
     # that reason; a default that no longer resolves reads as unset.
     default_template_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class MeetingTerm(Base):
+    """A term of the user's: a spelling once per user, and its variants."""
+
+    __tablename__ = "meeting_term"
+    __table_args__ = (UniqueConstraint("user_id", "text", name="uq_meeting_term_user_text"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    text: Mapped[str] = mapped_column(String(64), nullable=False)
+    variants: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )

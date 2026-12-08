@@ -6,7 +6,7 @@ generation endpoints the assembled text. Meeting replaces records whole, so
 the writes take the record as read and send back what they do not change.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from typing import Any, Literal
 
@@ -185,6 +185,21 @@ class MeetingMeetings:
         edited = edit_transcript(
             record.raw_transcript, index=index, content=content, speaker_name=speaker_name
         )
+        await self.update_recognition(actor, record, transcript=edited)
+
+    async def update_transcript_text(
+        self, actor: MeetingActor, record: MeetingRecord, contents: Mapping[int, str]
+    ) -> None:
+        """Replace the text of transcript lines, by index, keeping their
+        speakers and the transcript's own shape."""
+        edited = record.raw_transcript
+        for index, content in contents.items():
+            edited = edit_transcript(
+                edited,
+                index=index,
+                content=content,
+                speaker_name=record.transcript[index].speaker,
+            )
         await self.update_recognition(actor, record, transcript=edited)
 
     async def stream_overview(

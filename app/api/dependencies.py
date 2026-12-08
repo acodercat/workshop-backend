@@ -1,8 +1,9 @@
 from typing import TYPE_CHECKING
 
 import redis.asyncio as aioredis
-from fastapi import Request
+from fastapi import HTTPException, Query, Request, status
 
+from app.common.file_kind import FILE_KINDS
 from app.database import AsyncSessionLocal
 
 # Annotations only. This module is imported by :mod:`app.auth`, so importing
@@ -62,3 +63,13 @@ async def get_meeting_clients(request: Request) -> "MeetingClients":
     """Process-wide :class:`~app.services.meeting.clients.MeetingClients`,
     built in the app lifespan."""
     return request.app.state.meeting_clients
+
+
+def file_kind_filter(kind: str = Query("all")) -> str | None:
+    """A file list's ``kind`` filter: one of :data:`FILE_KINDS`, or ``None``
+    for ``all``."""
+    if kind == "all":
+        return None
+    if kind not in FILE_KINDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unknown kind: {kind!r}")
+    return kind

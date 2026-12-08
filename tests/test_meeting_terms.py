@@ -1,0 +1,171 @@
+"""A user's terms: keeping them, pasting them in, and correcting a finished
+meeting's transcript by them."""
+
+import uuid
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.database import AsyncSessionLocal
+from app.errors import MeetingChangedError, MeetingTermExistsError, MeetingTermsFullError
+from app.models.meeting_library import MeetingTerm
+from app.models.user import User
+from app.schemas.meeting_library import MAX_TERMS, TermDraft
+from app.services.meeting import hosted, terms
+from app.services.meeting.term_correction import Corrector
+from tests.conftest import requires_database
+from tests.meeting_fakes import FakeMeeting, meeting_context_for
+
+
+def _transcript(*lines: tuple[str, str]) -> FakeMeeting:
+    fake = FakeMeeting()
+    fake.record["list"][0]["recognition_message"] = [
+        {"content": text, "speaker": {"name": speaker}} for speaker, text in lines
+    ]
+    return fake
+
+
+def _by_terms(monkeypatch: pytest.MonkeyPatch, *pairs: tuple[str, list[str]]) -> None:
+    monkeypatch.setattr(terms, "corrector", AsyncMock(return_value=Corrector(pairs)))
+
+
+async def test_the_preview_lists_only_the_lines_that_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _by_terms(monkeypatch, ("HKGAI", ["HK GI"]))
+    fake = _transcript(("甲", "大家好"), ("乙", "HK GI 的模型"))
+    async with meeting_context_for(fake) as ctx:
+        preview = await terms.preview_corrections(ctx, AsyncMock(), "m1")
+        revision = (await hosted.read(ctx, "m1")).revision
+
+    assert preview.revision == revision
+    [line] = preview.lines
+    assert (line.index, line.speaker) == (1, "乙")
+    assert [(part.text, part.original) for part in line.parts] == [
+        ("HKGAI", "HK GI"),
+        (" 的模型", None),
+    ]
+
+
+async def test_applying_corrects_the_chosen_lines_keeping_speakers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _by_terms(monkeypatch, ("HKGAI", ["HK GI"]))
+    fake = _transcript(("甲", "HK GI 一"), ("乙", "HK GI 二"), ("丙", "沒有"))
+    async with meeting_context_for(fake) as ctx:
+        revision = (await hosted.read(ctx, "m1")).revision
+        await terms.apply_corrections(ctx, AsyncMock(), "m1", lines=[1, 2], revision=revision)
+        saved = await hosted.read(ctx, "m1")
+
+    assert [(s.speaker, s.text) for s in saved.transcript] == [
+        ("甲", "HK GI 一"),
+        ("乙", "HKGAI 二"),
+        ("丙", "沒有"),
+    ]
+
+
+async def test_applying_to_a_changed_meeting_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _by_terms(monkeypatch, ("HKGAI", ["HK GI"]))
+    fake = _transcript(("甲", "HK GI"))
+    async with meeting_context_for(fake) as ctx:
+        with pytest.raises(MeetingChangedError):
+            await terms.apply_corrections(ctx, AsyncMock(), "m1", lines=[0], revision="stale")
+
+    assert fake.writes == []
+
+
+async def test_nothing_to_correct_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _by_terms(monkeypatch)
+    fake = _transcript(("甲", "HK GI"))
+    async with meeting_context_for(fake) as ctx:
+        revision = (await hosted.read(ctx, "m1")).revision
+        await terms.apply_corrections(ctx, AsyncMock(), "m1", lines=[0], revision=revision)
+
+    assert fake.writes == []
+
+
+def test_a_drafts_variants_are_kept_once_without_the_spelling() -> None:
+    draft = TermDraft(text="HKGAI", variants=["HK GI", "HKGAI", " HK GI ", "HKG AI"])
+    assert draft.variants == ["HK GI", "HKG AI"]
+
+
+# -- in the database ------------------------------------------------------
+
+
+async def _user() -> int:
+    async with AsyncSessionLocal() as db:
+        name = f"terms-{uuid.uuid4().hex[:20]}"
+        user = User(name=name, username=name)
+        db.add(user)
+        await db.commit()
+        return user.id
+
+
+@requires_database
+async def test_a_spelling_is_kept_once() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        first = await terms.create(db, user_id, TermDraft(text="HKGAI"))
+        other = await terms.create(db, user_id, TermDraft(text="港科大"))
+        with pytest.raises(MeetingTermExistsError):
+            await terms.create(db, user_id, TermDraft(text="HKGAI"))
+        with pytest.raises(MeetingTermExistsError):
+            await terms.update(db, user_id, other.id, TermDraft(text="HKGAI"))
+        # Keeping its own spelling is no clash.
+        updated = await terms.update(
+            db, user_id, first.id, TermDraft(text="HKGAI", variants=["HK GI"], enabled=False)
+        )
+
+    assert (updated.variants, updated.enabled) == (["HK GI"], False)
+
+
+@requires_database
+async def test_a_user_keeps_no_more_than_the_limit() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        db.add_all(MeetingTerm(user_id=user_id, text=f"t{i}") for i in range(MAX_TERMS))
+        await db.flush()
+        with pytest.raises(MeetingTermsFullError):
+            await terms.create(db, user_id, TermDraft(text="one more"))
+        with pytest.raises(MeetingTermsFullError):
+            await terms.import_lines(db, user_id, "one more")
+
+
+@requires_database
+async def test_pasting_adds_terms_and_variants_to_those_kept() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        await terms.create(db, user_id, TermDraft(text="HKGAI", variants=["HK GI"]))
+        result = await terms.import_lines(
+            db,
+            user_id,
+            "\n".join(
+                [
+                    "港科大",
+                    "HKG AI | HK GI => HKGAI",
+                    "  ",
+                    "=> 沒有變體",
+                    "鋼科大 =>",
+                    "x" * 65,
+                ]
+            ),
+        )
+        kept = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
+
+    assert (result.added, result.updated, result.skipped) == (1, 1, 3)
+    assert kept == {"港科大": [], "HKGAI": ["HK GI", "HKG AI"]}
+
+
+@requires_database
+async def test_only_enabled_terms_correct() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        await terms.create(db, user_id, TermDraft(text="HKGAI", variants=["HK GI"]))
+        await terms.create(
+            db, user_id, TermDraft(text="港科大", variants=["鋼科大"], enabled=False)
+        )
+        corrector = await terms.corrector(db, user_id)
+
+    assert corrector.correct("HK GI 在鋼科大") == "HKGAI 在鋼科大"

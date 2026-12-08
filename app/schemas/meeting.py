@@ -34,6 +34,11 @@ def to_hosted_id(remote_id: str) -> str:
     return HOSTED_PREFIX + remote_id
 
 
+def is_hosted_id(meeting_id: str) -> bool:
+    """Whether ``meeting_id`` is this deployment's id for a meeting."""
+    return meeting_id.startswith(HOSTED_PREFIX) and meeting_id != HOSTED_PREFIX
+
+
 def to_remote_id(meeting_id: str) -> str:
     """Meeting's own id for ``meeting_id``."""
     return meeting_id.removeprefix(HOSTED_PREFIX)
@@ -137,9 +142,49 @@ class MinutesUpdate(_Revisioned):
     content: Annotated[_Text, StringConstraints(max_length=200_000)]
 
 
+class MinutesRestore(_Revisioned):
+    """Put back the minutes the user's last save replaced."""
+
+
+class MinutesBackup(BaseModel):
+    """Minutes a save replaced, there to restore."""
+
+    replaced_at: datetime
+
+
 class TranscriptLineUpdate(_Revisioned):
     content: Annotated[_Text, StringConstraints(max_length=100_000)]
     speaker_name: Annotated[_Text, StringConstraints(max_length=200)]
+
+
+class CorrectedPart(BaseModel):
+    """A run of a corrected line; ``original`` is what was heard, where a
+    term's variant was replaced."""
+
+    text: str
+    original: str | None = None
+
+
+class TermCorrection(BaseModel):
+    """A transcript line the user's terms would correct."""
+
+    index: int
+    speaker: str
+    parts: list[CorrectedPart]
+
+
+class TermCorrections(BaseModel):
+    """What the user's terms would correct in a meeting's transcript, as of
+    ``revision``."""
+
+    revision: str
+    lines: list[TermCorrection]
+
+
+class TermCorrectionApply(_Revisioned):
+    """The transcript lines, by index, to correct by the user's terms."""
+
+    lines: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=10_000)]
 
 
 class GenerationRequest(BaseModel):
@@ -291,7 +336,87 @@ class TopicList(BaseModel):
     items: list[Topic]
 
 
-class LineTranslation(BaseModel):
+def _hosted_id(meeting_id: str) -> str:
+    if not is_hosted_id(meeting_id):
+        raise ValueError("not a meeting id")
+    return meeting_id
+
+
+def _distinct_refs(meetings: list["MeetingRef"]) -> list["MeetingRef"]:
+    _distinct([meeting.id for meeting in meetings])
+    return meetings
+
+
+class MeetingLabel(BaseModel):
+    """What a matter shows for a meeting: its title, and when it was."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+    time: datetime | None = None
+
+
+class MeetingRef(MeetingLabel):
+    """A meeting as a matter lists it: enough to show and open it."""
+
+    id: Annotated[str, StringConstraints(max_length=520), AfterValidator(_hosted_id)]
+
+
+class Matter(BaseModel):
+    """Meetings the user linked as being about the same matter, earliest
+    first."""
+
+    id: int
+    title: str
+    meetings: list[MeetingRef]
+
+
+class MatterList(BaseModel):
+    """The matters a meeting is in."""
+
+    items: list[Matter]
+
+
+class TopicMatch(BaseModel):
+    """One of a meeting's topics, found in another meeting: ``note`` is the
+    line of that meeting's minutes saying so."""
+
+    topic: str
+    note: str
+
+
+class MatterSuggestion(BaseModel):
+    """A meeting that looks to be about some of a meeting's topics."""
+
+    meeting: MeetingRef
+    matches: Annotated[list[TopicMatch], Field(min_length=1)]
+
+
+class MatterSuggestions(BaseModel):
+    """Meetings to link to a meeting, from one page of the user's recent
+    meetings: ``scanned`` is how many were looked at, and ``next_page`` the
+    page to read next — ``null`` once the recent ones are all read."""
+
+    items: list[MatterSuggestion]
+    scanned: int
+    next_page: int | None
+
+
+class MatterLink(BaseModel):
+    """Link ``meetings`` to the meeting the path names, as the matter
+    ``title`` — joining the user's matter of that name when there is one.
+    ``meeting`` is how that meeting is shown, as its page has it."""
+
+    title: Annotated[_Text, StringConstraints(max_length=200)]
+    meeting: MeetingLabel
+    meetings: Annotated[
+        list[MeetingRef], Field(min_length=1, max_length=19), AfterValidator(_distinct_refs)
+    ]
+
+
+class StoredLine(BaseModel):
+    """A caption line as stored: its text as the user's terms spell it,
+    and its translation."""
+
+    text: str
     # ``None`` while Meeting has not translated it; the line is kept.
     translation: str | None
 

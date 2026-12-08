@@ -85,7 +85,8 @@ class FakeMeeting:
         if path == "/meeting/api/v1/info" and request.method == "PUT":
             self.writes.append((path, body))
             if not self.drop_writes:
-                self.record["list"][0]["overview_tc"] = body["overview_tc"]
+                for language in ("tc", "sc", "en"):
+                    self.record["list"][0][f"overview_{language}"] = body[f"overview_{language}"]
                 self.record["list"][0]["recognition_message"] = body["recognition_message"]
             return httpx.Response(200, json={"code": 0})
         if path == "/meeting/api/v1/meeting" and request.method == "PUT":
@@ -108,7 +109,9 @@ class FakeMeeting:
 
 
 @asynccontextmanager
-async def meeting_context_for(fake: FakeMeeting) -> AsyncIterator[MeetingContext]:
+async def meeting_context_for(
+    fake: FakeMeeting, *, user_id: int = 1
+) -> AsyncIterator[MeetingContext]:
     async with open_meeting_http(
         "https://meeting.test", transport=httpx.MockTransport(fake)
     ) as http:
@@ -125,6 +128,6 @@ async def meeting_context_for(fake: FakeMeeting) -> AsyncIterator[MeetingContext
             actor=MeetingActor(MeetingSession("p", "d")),
             account_id="42",
             session_id=uuid.uuid4(),
-            user_id=1,
+            user_id=user_id,
             redis=FakeRedis(),  # type: ignore[arg-type]
         )

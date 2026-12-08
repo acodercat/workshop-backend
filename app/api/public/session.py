@@ -33,13 +33,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from app.api.dependencies import get_db, get_redis, get_redis_streaming
+from app.api.dependencies import file_kind_filter, get_db, get_redis, get_redis_streaming
 from app.auth import (
     authenticate_and_get_user,
     authenticate_for_streaming,
     get_password_hash,
 )
-from app.common.file_kind import FILE_KINDS, file_kind_case
+from app.common.file_kind import file_kind_case
 from app.common.filenames import InvalidFilenameError, filename_from_key
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
@@ -456,7 +456,7 @@ async def list_files(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     origin: Literal["all", "upload", "deliverable"] = Query("all"),
-    kind: str = Query("all"),
+    kind: str | None = Depends(file_kind_filter),
     search: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
@@ -477,9 +477,6 @@ async def list_files(
     falls back to a key-derived name for any row not yet backfilled. Each row
     says whether the caller has saved that file to their library.
     """
-    if kind != "all" and kind not in FILE_KINDS:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unknown kind: {kind!r}")
-
     if origin == "upload":
         origin_clause = SessionFile.origin == SessionFileOrigin.UPLOAD
     elif origin == "deliverable":
@@ -489,19 +486,14 @@ async def list_files(
             (SessionFileOrigin.UPLOAD, SessionFileOrigin.DELIVERABLE)
         )
 
-    # ``InstrumentedAttribute`` is a ``ColumnElement`` at runtime; SQLAlchemy's
-    # stubs model the two separately.
-    kind_expr = file_kind_case(
-        SessionFile.mime_type,  # type: ignore[arg-type]
-        SessionFile.filename,  # type: ignore[arg-type]
-    )
+    kind_expr = file_kind_case(SessionFile.mime_type, SessionFile.filename)
 
     conditions = [
         Session.user_id == current_user.id,
         Session.deleted_at.is_(None),
         origin_clause,
     ]
-    if kind != "all":
+    if kind is not None:
         conditions.append(kind_expr == kind)
     if search:
         conditions.append(

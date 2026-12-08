@@ -11,7 +11,7 @@ is what the read-back is for).
 """
 
 import math
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from app.errors import (
@@ -183,19 +183,31 @@ async def rename(ctx: MeetingContext, remote_id: str, *, title: str, revision: s
         raise MeetingSaveUnconfirmedError("Meeting did not confirm the new title.")
 
 
-async def save_minutes(ctx: MeetingContext, remote_id: str, *, content: str, revision: str) -> None:
-    """Replace the minutes. Saved as the Traditional overview; the other
-    languages are cleared, because they were translations of the minutes
-    being replaced and would now say something else."""
+async def save_minutes(
+    ctx: MeetingContext, remote_id: str, *, content: str, revision: str
+) -> Overviews:
+    """Replace the minutes, answering those replaced. Saved as the
+    Traditional overview; the other languages are cleared, because they were
+    translations of the minutes being replaced and would now say something
+    else."""
+    return await replace_minutes(
+        ctx, remote_id, Overviews(tc=content, sc="", en=""), revision=revision
+    )
+
+
+async def replace_minutes(
+    ctx: MeetingContext, remote_id: str, minutes: Overviews, *, revision: str
+) -> Overviews:
+    """Replace the minutes in all three languages, answering those
+    replaced."""
     async with _editing(ctx, remote_id, revision) as current:
         _require_editable(current)
         async with meeting_errors(ctx):
-            await ctx.meetings.update_recognition(
-                ctx.actor, current, overviews=Overviews(tc=content, sc="", en="")
-            )
+            await ctx.meetings.update_recognition(ctx.actor, current, overviews=minutes)
         saved = await read(ctx, remote_id)
-    if saved.overviews.tc != content:
+    if saved.overviews != minutes:
         raise MeetingSaveUnconfirmedError("Meeting did not confirm the new minutes.")
+    return current.overviews
 
 
 async def save_transcript_line(
@@ -218,5 +230,21 @@ async def save_transcript_line(
         index >= len(saved.transcript)
         or saved.transcript[index].text != content
         or saved.transcript[index].speaker != speaker_name
+    ):
+        raise MeetingSaveUnconfirmedError("Meeting did not confirm the transcript change.")
+
+
+async def save_transcript_text(
+    ctx: MeetingContext, remote_id: str, contents: Mapping[int, str], *, revision: str
+) -> None:
+    """Replace the text of transcript lines, by index — each a line of the
+    transcript at ``revision`` — keeping their speakers."""
+    async with _editing(ctx, remote_id, revision) as current:
+        _require_editable(current)
+        async with meeting_errors(ctx):
+            await ctx.meetings.update_transcript_text(ctx.actor, current, contents)
+        saved = await read(ctx, remote_id)
+    if len(saved.transcript) != len(current.transcript) or any(
+        saved.transcript[index].text != content for index, content in contents.items()
     ):
         raise MeetingSaveUnconfirmedError("Meeting did not confirm the transcript change.")

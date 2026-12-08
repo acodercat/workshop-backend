@@ -1,4 +1,4 @@
-"""The meeting library: summary templates.
+"""The meeting library: summary templates and terms.
 
 Under their own prefixes rather than ``/meetings/...``: those paths are
 meeting ids, and ``/meetings/templates`` would be read as one.
@@ -6,7 +6,7 @@ meeting ids, and ``/meetings/templates`` would be read as one.
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
@@ -20,8 +20,13 @@ from app.schemas.meeting_library import (
     TemplateList,
     TemplatePreview,
     TemplateUpdate,
+    Term,
+    TermDraft,
+    TermImport,
+    TermImportResult,
+    TermList,
 )
-from app.services.meeting import templates
+from app.services.meeting import templates, terms
 from app.services.meeting.template_import import MAX_UPLOAD_BYTES, import_template, too_large
 
 router = APIRouter()
@@ -101,4 +106,56 @@ async def delete_template(
     user: User = Depends(authenticate_and_get_user),
 ) -> None:
     await templates.remove(db, user.id, template_id)
+    await db.commit()
+
+
+@router.get("/meeting-library/terms")
+async def list_terms(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> TermList:
+    return await terms.list_terms(db, user.id)
+
+
+@router.post("/meeting-library/terms", status_code=status.HTTP_201_CREATED)
+async def create_term(
+    body: TermDraft,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> Term:
+    term = await terms.create(db, user.id, body)
+    await db.commit()
+    return term
+
+
+@router.post("/meeting-library/terms/imports")
+async def import_terms(
+    body: TermImport,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> TermImportResult:
+    result = await terms.import_lines(db, user.id, body.text)
+    await db.commit()
+    return result
+
+
+@router.put("/meeting-library/terms/{term_id}")
+async def update_term(
+    body: TermDraft,
+    term_id: int = Path(ge=1),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> Term:
+    term = await terms.update(db, user.id, term_id, body)
+    await db.commit()
+    return term
+
+
+@router.delete("/meeting-library/terms/{term_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_term(
+    term_id: int = Path(ge=1),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> None:
+    await terms.remove(db, user.id, term_id)
     await db.commit()
