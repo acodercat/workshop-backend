@@ -37,7 +37,7 @@ from app.integrations.mail.protocol import (
     OutgoingMail,
 )
 from app.models.mail_account import MailAccount
-from app.schemas.mail import MAIL_PAGE_SIZE, MailReplyCreate
+from app.schemas.mail import MAIL_PAGE_SIZE
 from app.services.mail import accounts
 from app.services.mail.deployment import mail_inbox, mail_outbox
 
@@ -92,10 +92,10 @@ async def read_message(
 
 
 async def reply(
-    db: AsyncSession, user_id: int, account_id: int, message_id: str, body: MailReplyCreate
+    db: AsyncSession, user_id: int, account_id: int, message_id: str, text: str
 ) -> None:
-    """Send the user's reply to message ``message_id``, to its sender in its
-    conversation.
+    """Send ``text``, the user's reply to message ``message_id``, to its
+    sender in its conversation.
 
     Raises:
         MailAccountNotFoundError: no such mailbox of theirs.
@@ -107,7 +107,7 @@ async def reply(
     if outbox is None:
         raise MailProviderUnavailableError("Mail cannot be sent here")
     account, mailbox = await _open(db, user_id, account_id)
-    mail = OutgoingMail(to=(), cc=(), subject="", body=body.body, in_reply_to=message_id)
+    mail = OutgoingMail(to=(), cc=(), subject="", body=text, in_reply_to=message_id)
     try:
         await outbox.send(mailbox, mail)
     except MailServiceError as error:

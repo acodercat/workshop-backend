@@ -92,7 +92,7 @@ async def test_a_reply_answers_the_message_in_its_conversation(monkeypatch, db) 
     outbox = SimpleNamespace(send=AsyncMock())
     monkeypatch.setattr(service, "mail_outbox", lambda: outbox)
 
-    await service.reply(db, 7, 3, "19b1", MailReplyCreate(body="Yes"))
+    await service.reply(db, 7, 3, "19b1", "Yes")
 
     (_, mail), _ = outbox.send.await_args
     assert (mail.to, mail.cc, mail.subject) == ((), (), "")
@@ -104,7 +104,7 @@ async def test_a_reply_that_may_have_gone_is_never_sent_again(monkeypatch, db) -
     monkeypatch.setattr(service, "mail_outbox", lambda: outbox)
 
     with pytest.raises(EmailSendUnconfirmedError):
-        await service.reply(db, 7, 3, "19b1", MailReplyCreate(body="Yes"))
+        await service.reply(db, 7, 3, "19b1", "Yes")
 
 
 @pytest.mark.parametrize("body", ["", "  \n "])

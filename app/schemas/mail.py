@@ -95,6 +95,8 @@ class MailAccountCreate(BaseModel):
 
 
 class MailContactResponse(BaseModel):
+    """A sender or recipient; either part may be empty, never both."""
+
     model_config = ConfigDict(from_attributes=True)
 
     name: str

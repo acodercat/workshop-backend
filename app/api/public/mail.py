@@ -157,7 +157,7 @@ async def reply_to_mail_message(
     """Send the caller's own reply to a message, to its sender in its
     conversation. Never retried: an answer that does not come back is
     ``email_send_unconfirmed``."""
-    await inbox.reply(db, current_user.id, mailbox_id, message_id, body)
+    await inbox.reply(db, current_user.id, mailbox_id, message_id, body.body)
 
 
 @router.get("/email-draft-outcomes")
