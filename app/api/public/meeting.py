@@ -54,7 +54,6 @@ from app.schemas.meeting import (
     StoredLine,
     TermCorrectionApply,
     TermCorrections,
-    TopicList,
     TranscriptLineUpdate,
     TranslationRequest,
     is_hosted_id,
@@ -249,32 +248,6 @@ async def get_meeting_conversation(
     is not asked."""
     return MeetingConversation(
         session_id=await conversation.latest(db, principal.user.id, meeting_id)
-    )
-
-
-@router.get("/meetings/{meeting_id}/topics")
-async def get_topics(
-    remote_id: str = Depends(remote_meeting_id),
-    principal: Principal = Depends(authenticate_session),
-    db: AsyncSession = Depends(get_db),
-) -> TopicList | None:
-    """The user's analysis of the meeting's topics, or ``null`` before
-    there is one. Read from this deployment: Meeting is not asked."""
-    return await topics.read_topics(db, principal.user.id, remote_id)
-
-
-@router.post("/meetings/{meeting_id}/topics")
-async def analyze_topics(
-    body: GenerationRequest,
-    remote_id: str = Depends(remote_meeting_id),
-    ctx: MeetingContext = Depends(meeting_context),
-    db: AsyncSession = Depends(get_db, scope="function"),
-) -> EventSourceResponse:
-    """Analyse the meeting's topics, replacing any earlier analysis.
-    Streamed (:mod:`app.api.generation_stream`) so the connection holds while
-    the model works; ``done`` carries :class:`TopicList`."""
-    return await generation_response(
-        topics.stream_topics(ctx, db, remote_id, language=body.language)
     )
 
 
