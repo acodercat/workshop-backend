@@ -105,12 +105,23 @@ class MailSummary:
 
 
 @dataclass(frozen=True)
+class MailHtml:
+    """An HTML body made safe to show, its embedded images written in."""
+
+    html: str
+    # Whether it shows an image from elsewhere, which the page holds back.
+    remote_images: bool
+
+
+@dataclass(frozen=True)
 class MailMessage:
-    """A message read in full, its body as plain text."""
+    """A message read in full: its body as plain text, and as HTML safe to
+    show when it has an HTML body."""
 
     summary: MailSummary
     cc: tuple[MailContact, ...]
     body: str
+    html: MailHtml | None
 
 
 @dataclass(frozen=True)

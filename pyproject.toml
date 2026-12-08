@@ -21,6 +21,7 @@ dependencies = [
     "httpx2>=2.10.0",
     "loguru>=0.7.3",
     "mcp>=2,<3",
+    "nh3>=0.3.8",
     "openai>=2.32.0",
     "opencc-python-reimplemented>=0.1.7",
     "orjson>=3.11.9",

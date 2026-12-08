@@ -3,6 +3,7 @@ how it reads each provider's records, and how it reads a failure. The
 client is faked; the slugs and arguments are the pinned toolkit versions'
 (``TOOLKIT_VERSIONS``), and the records the tools' published shapes."""
 
+import base64
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ import composio_client
 import httpx
 import pytest
 
+from app.integrations.mail import composio_inbox
 from app.integrations.mail.composio_inbox import ComposioMailInbox
 from app.integrations.mail.protocol import (
     MailAccessLost,
@@ -217,3 +219,175 @@ async def test_a_failure_says_whose_it_is(
             await inbox.list_messages(GMAIL, MailFolder.INBOX, query="", cursor=None, limit=10)
 
     assert type(raised.value) is failure
+
+
+class ToolsBySlug:
+    """Answers each slug with its own result."""
+
+    def __init__(self, answers: dict[str, Any]) -> None:
+        self.answers = answers
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def execute(self, slug: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
+        self.calls.append((slug, arguments))
+        return self.answers[slug]
+
+
+def _inbox_by_slug(answers: dict[str, Any]) -> tuple[ComposioMailInbox, ToolsBySlug]:
+    tools = ToolsBySlug(answers)
+    client: Any = SimpleNamespace(tools=tools)
+    return ComposioMailInbox(client), tools
+
+
+def _b64url(text: str | bytes) -> str:
+    data = text.encode() if isinstance(text, str) else text
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+_GIF = b"GIF89a\x01\x00\x01\x00"
+
+
+def _gmail_html_record(html: str) -> dict[str, Any]:
+    return _GMAIL_RECORD | {
+        "messageText": "Friday?",
+        "payload": {
+            "mimeType": "multipart/related",
+            "parts": [
+                {
+                    "mimeType": "multipart/alternative",
+                    "parts": [
+                        {"mimeType": "text/plain", "body": {"data": _b64url("Friday?")}},
+                        {
+                            "mimeType": "text/html",
+                            "headers": [
+                                {"name": "Content-Type", "value": 'text/html; charset="UTF-8"'}
+                            ],
+                            "body": {"data": _b64url(html)},
+                        },
+                    ],
+                },
+                {
+                    "mimeType": "image/gif",
+                    "filename": "logo.gif",
+                    "headers": [{"name": "Content-ID", "value": "<logo@1>"}],
+                    "body": {"attachmentId": "ANGj-1", "size": len(_GIF)},
+                },
+            ],
+        },
+    }
+
+
+async def test_a_gmail_html_body_is_shown_with_its_embedded_images(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        assert url == "https://composio.example/logo"
+        return _GIF
+
+    monkeypatch.setattr(composio_inbox, "_download", download)
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(
+                _gmail_html_record('<p>Friday?</p><img src="cid:logo@1">')
+            ),
+            "GMAIL_GET_ATTACHMENT": _ok(
+                {"file": {"s3url": "https://composio.example/logo", "mimetype": "image/gif"}}
+            ),
+        }
+    )
+
+    message = await inbox.read_message(GMAIL, "19b1")
+
+    assert tools.calls[1] == (
+        "GMAIL_GET_ATTACHMENT",
+        {"message_id": "19b1", "attachment_id": "ANGj-1", "file_name": "logo.gif"},
+    )
+    assert message.html is not None
+    gif = base64.b64encode(_GIF).decode()
+    assert message.html.html == f'<p>Friday?</p><img src="data:image/gif;base64,{gif}">'
+    assert message.body == "Friday?"
+
+
+async def test_an_image_that_cannot_be_had_leaves_the_mail_shown(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(composio_inbox, "_download", download)
+    inbox, _ = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(
+                _gmail_html_record('<p>Hi</p><img src="cid:logo@1">')
+            ),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/x"}}),
+        }
+    )
+
+    message = await inbox.read_message(GMAIL, "19b1")
+
+    assert message.html is not None
+    assert message.html.html == "<p>Hi</p><img>"
+
+
+async def test_an_outlook_html_body_takes_its_images_from_the_attachment_list() -> None:
+    resource = _OUTLOOK_RESOURCE | {
+        "body": {"contentType": "html", "content": '<p>Budget</p><img src="cid:chart@2">'},
+    }
+    inbox, tools = _inbox_by_slug(
+        {
+            "OUTLOOK_GET_MESSAGE": _ok(resource),
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
+                {
+                    "value": [
+                        {
+                            "isInline": True,
+                            "contentId": "chart@2",
+                            "contentType": "image/gif",
+                            "contentBytes": base64.b64encode(_GIF).decode(),
+                        },
+                        {"contentType": "application/pdf", "contentBytes": "JVBERi0="},
+                    ]
+                }
+            ),
+        }
+    )
+
+    message = await inbox.read_message(OUTLOOK, "AAMk-1=")
+
+    assert tools.calls[1] == (
+        "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS",
+        {"message_id": "AAMk-1=", "response_detail": "full"},
+    )
+    assert message.html is not None
+    assert "data:image/gif;base64," in message.html.html
+    assert message.body == "Budget"
+
+
+async def test_a_body_without_embedded_images_asks_for_no_attachments() -> None:
+    resource = _OUTLOOK_RESOURCE | {
+        "body": {
+            "contentType": "html",
+            "content": '<p>See <img src="https://t.example/a.png"></p>',
+        },
+    }
+    inbox, tools = _inbox_by_slug({"OUTLOOK_GET_MESSAGE": _ok(resource)})
+
+    message = await inbox.read_message(OUTLOOK, "AAMk-1=")
+
+    assert [slug for slug, _ in tools.calls] == ["OUTLOOK_GET_MESSAGE"]
+    assert message.html is not None
+    assert message.html.remote_images
+
+
+async def test_an_answer_naming_no_download_leaves_the_mail_shown() -> None:
+    # No URL to fetch is a missing image, not a failed read.
+    inbox, _ = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(
+                _gmail_html_record('<p>Hi</p><img src="cid:logo@1">')
+            ),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {}}),
+        }
+    )
+
+    message = await inbox.read_message(GMAIL, "19b1")
+
+    assert message.html is not None
+    assert message.html.html == "<p>Hi</p><img>"

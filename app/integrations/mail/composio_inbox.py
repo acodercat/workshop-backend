@@ -10,11 +10,22 @@ Each provider answers in its own shape, and :func:`gmail_summary` /
   ``attachmentList``. A read also carries Gmail's ``payload``, whose
   ``headers`` are the only place the Cc line is. A folder is a search
   (``in:inbox``), paged by Gmail's ``nextPageToken``.
+  The ``payload`` is Gmail's MIME tree: the ``text/html`` part is the body
+  shown, and an embedded image is a part with a ``Content-ID`` whose bytes
+  ``GMAIL_GET_ATTACHMENT`` hands over as a download URL.
 - Outlook's tools pass Microsoft Graph's ``message`` resource through:
   ``id``, ``subject``, ``from`` / ``toRecipients`` / ``ccRecipients``
   (``emailAddress`` each), ``receivedDateTime``, ``isRead``, ``bodyPreview``,
   ``hasAttachments`` and ``body``. A folder is listed by its well-known name
-  and searched within, paged by the tool's ``next_page_token``.
+  and searched within, paged by the tool's ``next_page_token``. An embedded
+  image's ``contentId`` and bytes come only with the message's full
+  attachment list (``response_detail: full``), so that is asked for only
+  when the body shows one.
+
+A body's embedded images are written into its HTML
+(:mod:`~app.integrations.mail.html_body`): at most :data:`_MAX_IMAGES`, each
+at most :data:`_MAX_IMAGE_BYTES`. One that cannot be had is left out, and
+the mail is shown without it.
 
 The worker reads the same records for the agent
 (``agent_worker/infra/mail/``); the two are separate because the page and
@@ -24,16 +35,24 @@ Nothing is retried, and nothing is written: listing and reading leave a
 message unread.
 """
 
-from collections.abc import Mapping
+import asyncio
+import base64
+import binascii
+import logging
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import datetime
+from email.message import Message
 from email.utils import getaddresses, parseaddr
 from typing import Any
 
 import composio_client
+import httpx
 from composio import Composio
 
 from app.integrations.composio.client import LOST_CONNECTION_SLUGS, call_composio, refusal_slug
 from app.integrations.mail.composio import grant_refused, provider_status
+from app.integrations.mail.html_body import referenced_images, safe_html
 from app.integrations.mail.html_text import readable
 from app.integrations.mail.protocol import (
     MailAccessLost,
@@ -49,17 +68,37 @@ from app.integrations.mail.protocol import (
     MailUnavailable,
 )
 
+logger = logging.getLogger(__name__)
+
 _GMAIL_LIST = "GMAIL_FETCH_EMAILS"
 _GMAIL_READ = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"
+_GMAIL_ATTACHMENT = "GMAIL_GET_ATTACHMENT"
 _GMAIL_FOLDERS = {MailFolder.INBOX: "in:inbox", MailFolder.SENT: "in:sent"}
 
 _OUTLOOK_LIST = "OUTLOOK_LIST_MESSAGES"
 _OUTLOOK_READ = "OUTLOOK_GET_MESSAGE"
+_OUTLOOK_ATTACHMENTS = "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS"
 _OUTLOOK_FOLDERS = {MailFolder.INBOX: "inbox", MailFolder.SENT: "sentitems"}
 _OUTLOOK_LISTED = [
     *("id", "subject", "from", "toRecipients", "receivedDateTime"),
     *("isRead", "bodyPreview", "hasAttachments"),
 ]
+
+
+_MAX_IMAGES = 20
+_MAX_IMAGE_BYTES = 2 * 1024 * 1024
+_DOWNLOAD_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+
+
+@dataclass(frozen=True)
+class _GmailImage:
+    """An embedded image part: its bytes inline (``data``, base64url), or
+    held by Gmail as an attachment."""
+
+    mime_type: str
+    filename: str
+    attachment_id: str | None
+    data: str | None
 
 
 class ComposioMailInbox:
@@ -125,12 +164,86 @@ class ComposioMailInbox:
                     {"message_id": message_id, "format": "full"},
                     reading=True,
                 )
-                return gmail_message(record)
+                html, parts = gmail_html(record.get("payload"))
+                images = await self._gmail_images(
+                    mailbox, message_id, parts, referenced_images(html)
+                )
+                return gmail_message(record, html, images)
             case MailProvider.OUTLOOK:
                 resource = await self._run(
                     mailbox, _OUTLOOK_READ, {"message_id": message_id}, reading=True
                 )
-                return outlook_message(resource)
+                html = outlook_html(resource)
+                images = await self._outlook_images(mailbox, message_id, referenced_images(html))
+                return outlook_message(resource, html, images)
+
+    async def _gmail_images(
+        self,
+        mailbox: Mailbox,
+        message_id: str,
+        parts: Mapping[str, _GmailImage],
+        wanted: set[str],
+    ) -> dict[str, str]:
+        """The embedded images ``wanted`` (content ids) as ``data:`` URLs."""
+        found = [(cid, parts[cid]) for cid in sorted(wanted) if cid in parts][:_MAX_IMAGES]
+        if not found:
+            return {}
+        async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT) as http:
+            urls = await asyncio.gather(
+                *(self._gmail_image(http, mailbox, message_id, part) for _, part in found)
+            )
+        return {cid: url for (cid, _), url in zip(found, urls, strict=True) if url}
+
+    async def _gmail_image(
+        self, http: httpx.AsyncClient, mailbox: Mailbox, message_id: str, part: _GmailImage
+    ) -> str | None:
+        if part.data is not None:
+            return _image_url(part.mime_type, _base64(part.data, urlsafe=True))
+        try:
+            answer = await self._run(
+                mailbox,
+                _GMAIL_ATTACHMENT,
+                {
+                    "message_id": message_id,
+                    "attachment_id": part.attachment_id,
+                    "file_name": part.filename,
+                },
+            )
+            file = answer.get("file")
+            url = _text(file.get("s3url") if isinstance(file, dict) else None)
+            return _image_url(part.mime_type, await _download(http, url))
+        except (MailServiceError, httpx.HTTPError) as error:
+            logger.warning("mail image skipped: %s", error)
+            return None
+
+    async def _outlook_images(
+        self, mailbox: Mailbox, message_id: str, wanted: set[str]
+    ) -> dict[str, str]:
+        """The embedded images ``wanted`` (content ids) as ``data:`` URLs."""
+        if not wanted:
+            return {}
+        try:
+            data = await self._run(
+                mailbox,
+                _OUTLOOK_ATTACHMENTS,
+                {"message_id": message_id, "response_detail": "full"},
+            )
+        except MailServiceError as error:
+            logger.warning("mail images skipped: %s", error)
+            return {}
+        images: dict[str, str] = {}
+        for attachment in _list(data.get("value")):
+            if len(images) == _MAX_IMAGES:
+                break
+            if not isinstance(attachment, dict):
+                continue
+            cid = _text(attachment.get("contentId")).strip("<>")
+            content = _text(attachment.get("contentBytes"))
+            if cid in wanted and content:
+                url = _image_url(_text(attachment.get("contentType")), _base64(content))
+                if url:
+                    images[cid] = url
+        return images
 
     async def _run(
         self,
@@ -176,8 +289,9 @@ def gmail_summary(record: dict[str, Any]) -> MailSummary:
     )
 
 
-def gmail_message(record: dict[str, Any]) -> MailMessage:
-    """One Gmail record read in full."""
+def gmail_message(record: dict[str, Any], html: str, images: Mapping[str, str]) -> MailMessage:
+    """One Gmail record read in full, with its HTML body and the embedded
+    images it shows (content id → ``data:`` URL)."""
     payload = record.get("payload")
     headers = payload.get("headers") if isinstance(payload, dict) else None
     cc = next(
@@ -192,7 +306,62 @@ def gmail_message(record: dict[str, Any]) -> MailMessage:
         summary=gmail_summary(record),
         cc=_contacts(cc),
         body=readable(_text(record.get("messageText"))),
+        html=safe_html(html, images) if html else None,
     )
+
+
+def gmail_html(payload: Any) -> tuple[str, dict[str, _GmailImage]]:
+    """A Gmail payload's HTML body (empty without one), and its embedded
+    image parts by content id."""
+    html = ""
+    images: dict[str, _GmailImage] = {}
+    for part in _gmail_parts(payload):
+        headers = _gmail_headers(part)
+        mime_type = _text(part.get("mimeType")).lower()
+        body = part.get("body")
+        body = body if isinstance(body, dict) else {}
+        data = _text(body.get("data")) or None
+        cid = headers.get("content-id", "").strip().strip("<>")
+        if mime_type == "text/html" and not html and data:
+            html = _decoded(_base64(data, urlsafe=True), headers.get("content-type", ""))
+        elif mime_type.startswith("image/") and cid:
+            attachment_id = _text(body.get("attachmentId")) or None
+            if attachment_id or data:
+                images[cid] = _GmailImage(
+                    mime_type=mime_type,
+                    filename=_text(part.get("filename")) or "image",
+                    attachment_id=attachment_id,
+                    data=data,
+                )
+    return html, images
+
+
+def _gmail_parts(part: Any) -> Iterator[dict[str, Any]]:
+    """A MIME tree's parts, depth first."""
+    if not isinstance(part, dict):
+        return
+    yield part
+    for child in _list(part.get("parts")):
+        yield from _gmail_parts(child)
+
+
+def _gmail_headers(part: dict[str, Any]) -> dict[str, str]:
+    return {
+        _text(header.get("name")).lower(): _text(header.get("value"))
+        for header in _list(part.get("headers"))
+        if isinstance(header, dict)
+    }
+
+
+def _decoded(data: bytes, content_type: str) -> str:
+    """``data`` as text in the charset its ``Content-Type`` names — UTF-8
+    when it names none, or one Python does not know."""
+    header = Message()
+    header["Content-Type"] = content_type or "text/html"
+    try:
+        return data.decode(header.get_content_charset() or "utf-8", errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
 
 
 def outlook_summary(resource: dict[str, Any]) -> MailSummary:
@@ -209,14 +378,59 @@ def outlook_summary(resource: dict[str, Any]) -> MailSummary:
     )
 
 
-def outlook_message(resource: dict[str, Any]) -> MailMessage:
-    """One Graph ``message`` read in full."""
+def outlook_message(resource: dict[str, Any], html: str, images: Mapping[str, str]) -> MailMessage:
+    """One Graph ``message`` read in full, with its HTML body and the
+    embedded images it shows (content id → ``data:`` URL)."""
     body = resource.get("body")
     return MailMessage(
         summary=outlook_summary(resource),
         cc=_recipients(resource.get("ccRecipients")),
         body=readable(_text(body.get("content") if isinstance(body, dict) else None)),
+        html=safe_html(html, images) if html else None,
     )
+
+
+def outlook_html(resource: dict[str, Any]) -> str:
+    """A Graph ``message``'s body when it is HTML; empty when it is not."""
+    body = resource.get("body")
+    if not isinstance(body, dict) or _text(body.get("contentType")).lower() != "html":
+        return ""
+    return _text(body.get("content"))
+
+
+async def _download(http: httpx.AsyncClient, url: str) -> bytes:
+    """The file at ``url`` — Composio's storage — read no further than
+    :data:`_MAX_IMAGE_BYTES` and one byte more; nothing for an answer
+    that names no https URL."""
+    if not url.startswith("https://"):
+        return b""
+    async with http.stream("GET", url) as response:
+        response.raise_for_status()
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            data += chunk
+            if len(data) > _MAX_IMAGE_BYTES:
+                break
+        return bytes(data)
+
+
+def _base64(value: str, *, urlsafe: bool = False) -> bytes:
+    """``value`` decoded — Gmail's base64url drops its padding — or nothing
+    for what is not base64."""
+    padded = value + "=" * (-len(value) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded) if urlsafe else base64.b64decode(padded)
+    except binascii.Error:
+        return b""
+
+
+def _image_url(mime_type: str, data: bytes) -> str | None:
+    """``data`` as a ``data:`` URL, if it is an image no larger than
+    :data:`_MAX_IMAGE_BYTES`."""
+    mime_type = mime_type.lower()
+    if not mime_type.startswith("image/") or not data or len(data) > _MAX_IMAGE_BYTES:
+        return None
+    return f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 def _call_failure(slug: str, error: Exception) -> MailServiceError:

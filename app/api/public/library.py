@@ -1,8 +1,10 @@
-"""The caller's library: the files they chose to keep.
+"""The caller's library: the files they chose to keep, and the public
+library — the files everyone has shared.
 
 A library file is uploaded here or saved from one of the caller's sessions,
-and is theirs alone. The rules — one live file per name, what a save
-checks and in what order — live in :mod:`app.services.library.files`. An
+and is theirs alone until they publish it; then every signed-in user may
+open it and reference it, and still only its owner changes it. The rules —
+one live file per name, what a save checks and in what order — live in :mod:`app.services.library.files`. An
 upload's bytes go to OSS through ``POST /sessions/upload-url``, as a
 message attachment's and a project file's do; this surface only records
 the result.
@@ -28,6 +30,7 @@ from app.schemas.library import (
     LibraryFileRename,
     LibraryFileResponse,
     LibraryOriginFilter,
+    PublicLibraryFileResponse,
 )
 from app.services import file_storage
 from app.services.library import files as library_files
@@ -54,10 +57,11 @@ async def list_library_files(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[LibraryFileResponse]:
-    """The caller's library files, newest first; ``search`` narrows them to
-    the names that contain it, ``origin`` to where they came from and
-    ``kind`` to a type bucket (``app/common/file_kind.py``)."""
-    files = library_files.live(
+    """The caller's library files they have not published, newest first;
+    ``search`` narrows them to the names that contain it, ``origin`` to
+    where they came from and ``kind`` to a type bucket
+    (``app/common/file_kind.py``)."""
+    files = library_files.private(
         current_user.id,
         search=search,
         origin=None if origin == "all" else _ORIGINS[origin],
@@ -67,6 +71,33 @@ async def list_library_files(
     rows = (await db.execute(paginate(files, page, page_size))).scalars().all()
     return PaginatedResponse(
         items=[LibraryFileResponse.model_validate(file) for file in rows],
+        meta=PaginationMeta(total=total, page_size=page_size, page=page),
+    )
+
+
+@router.get("/library/public-files")
+async def list_public_library_files(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: str | None = Query(None),
+    kind: str | None = Depends(file_kind_filter),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> PaginatedResponse[PublicLibraryFileResponse]:
+    """Everyone's published files, most recently published first, narrowed
+    as the caller's own list is."""
+    files = library_files.public(search=search, kind=kind)
+    total = await db.scalar(select(func.count()).select_from(files.subquery())) or 0
+    rows = (await db.execute(paginate(files, page, page_size))).tuples().all()
+    return PaginatedResponse(
+        items=[
+            PublicLibraryFileResponse(
+                **LibraryFileResponse.model_validate(file).model_dump(),
+                publisher=publisher,
+                mine=file.user_id == current_user.id,
+            )
+            for file, publisher in rows
+        ],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -124,6 +155,41 @@ async def rename_library_file(
     return LibraryFileResponse.model_validate(file)
 
 
+@router.put("/library/files/{file_id}/public")
+@limiter.limit("30/minute")
+async def publish_library_file(
+    request: Request,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> LibraryFileResponse:
+    """Share one of the caller's files with every signed-in user."""
+    return await _set_published(db, current_user.id, file_id, published=True)
+
+
+@router.delete("/library/files/{file_id}/public")
+@limiter.limit("30/minute")
+async def unpublish_library_file(
+    request: Request,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> LibraryFileResponse:
+    """Take one of the caller's files back from the public library. Messages
+    that already reference it keep the file they were sent with."""
+    return await _set_published(db, current_user.id, file_id, published=False)
+
+
+async def _set_published(
+    db: AsyncSession, user_id: int, file_id: int, *, published: bool
+) -> LibraryFileResponse:
+    file = await library_files.get(db, user_id, file_id)
+    library_files.set_published(file, published)
+    await db.commit()
+    await db.refresh(file)
+    return LibraryFileResponse.model_validate(file)
+
+
 @router.get("/library/files/{file_id}/download-url", response_model=DownloadUrlResponse)
 @limiter.limit("60/minute")
 async def get_library_file_download_url(
@@ -132,9 +198,9 @@ async def get_library_file_download_url(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> DownloadUrlResponse:
-    """Mint a presigned GET URL for a library file, the same shape a session
-    file's download URL has."""
-    file = await library_files.get(db, current_user.id, file_id)
+    """Mint a presigned GET URL for one of the caller's library files or a
+    published one, the same shape a session file's download URL has."""
+    file = await library_files.get_readable(db, current_user.id, file_id)
     url, expires_in = file_storage.generate_download_url(
         file_storage.SESSION_FILE_POLICY, file.file_key, file.filename
     )
@@ -149,11 +215,7 @@ async def delete_library_file(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Remove a file from the library.
-
-    The OSS object stays, as a deleted session's uploads do: a session or
-    a project may bind the same key.
-    """
+    """Remove a file from the library, and the glossary it is."""
     file = await library_files.get(db, current_user.id, file_id)
-    file.deleted_at = func.now()
+    await library_files.remove(db, file)
     await db.commit()

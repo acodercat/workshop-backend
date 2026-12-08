@@ -21,6 +21,7 @@ from app.api.public import (
     credits,
     expert,
     feedback,
+    glossary,
     im,
     library,
     mail,
@@ -43,6 +44,7 @@ public_router.include_router(check_in.router)
 public_router.include_router(credits.router)
 public_router.include_router(expert.router)
 public_router.include_router(feedback.router)
+public_router.include_router(glossary.router)
 public_router.include_router(im.router)
 public_router.include_router(library.router)
 public_router.include_router(mail.router)

@@ -135,8 +135,8 @@ async def read_mail_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> MailMessageResponse:
-    """One message in the caller's mailbox, its body as plain text. Reading
-    it does not mark it read."""
+    """One message in the caller's mailbox, its body as plain text and, for
+    an HTML mail, as HTML safe to show. Reading it does not mark it read."""
     message = await inbox.read_message(db, current_user.id, mailbox_id, message_id)
     return MailMessageResponse.of(message)
 

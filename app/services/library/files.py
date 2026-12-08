@@ -1,4 +1,5 @@
-"""A user's library files: listing them, saving one, and renaming one.
+"""A user's library files: listing them, saving one, renaming one, and
+sharing one with everyone (the public library).
 
 The library holds one live file per name
 (``uq_library_file_user_id_filename_live``), and that index is the only
@@ -17,7 +18,7 @@ after every refusal, because a refusal after it could not take the tag
 back.
 """
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import ColumnElement, Select, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,56 +26,100 @@ from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import LibraryFileNameConflictError, LibraryFileNotFoundError
 from app.models.library_file import ONE_LIVE_FILE_PER_NAME, LibraryFile, LibraryFileOrigin
+from app.models.user import User
 from app.schemas.library import LibraryFileCreate
 from app.services import file_storage
+from app.services.library import glossary
 from app.services.session.files import resolve_source
 
 
-def live(
+def private(
     user_id: int,
     *,
     search: str | None = None,
     origin: LibraryFileOrigin | None = None,
     kind: str | None = None,
 ) -> Select[tuple[LibraryFile]]:
-    """The user's live files, newest first — narrowed, when they are given,
-    to the names that contain ``search``, to one ``origin`` and to one
-    ``kind`` (``app/common/file_kind.py``).
+    """The user's live files they have not published, newest first —
+    narrowed, when they are given, to the names that contain ``search``,
+    to one ``origin`` and to one ``kind`` (``app/common/file_kind.py``).
 
     A query rather than rows, so the endpoint can page it and count it with
     one definition of "the library's files".
     """
-    files = select(LibraryFile).where(
-        LibraryFile.user_id == user_id, LibraryFile.deleted_at.is_(None)
-    )
-    if search:
-        files = files.where(ilike_contains(LibraryFile.filename, search))
+    files = select(LibraryFile).where(*_unpublished(user_id), *_matching(search, kind))
     if origin is not None:
         files = files.where(LibraryFile.origin == origin)
-    if kind is not None:
-        files = files.where(LibraryFile.kind == kind)
     return files.order_by(LibraryFile.created_at.desc(), LibraryFile.id.desc())
 
 
+def public(
+    *, search: str | None = None, kind: str | None = None
+) -> Select[tuple[LibraryFile, str]]:
+    """Everyone's published files with the name of who published each,
+    most recently published first, narrowed as :func:`private` narrows."""
+    return (
+        select(LibraryFile, User.name)
+        .join(User, User.id == LibraryFile.user_id)
+        .where(
+            LibraryFile.published_at.is_not(None),
+            LibraryFile.deleted_at.is_(None),
+            *_matching(search, kind),
+        )
+        .order_by(LibraryFile.published_at.desc(), LibraryFile.id.desc())
+    )
+
+
+def _unpublished(user_id: int) -> list[ColumnElement[bool]]:
+    """The user's live files they have not published."""
+    return [
+        LibraryFile.user_id == user_id,
+        LibraryFile.deleted_at.is_(None),
+        LibraryFile.published_at.is_(None),
+    ]
+
+
+def _matching(search: str | None, kind: str | None) -> list[ColumnElement[bool]]:
+    """The files whose name contains ``search``, of one ``kind``; neither
+    narrows anything when it is not given."""
+    conditions = []
+    if search:
+        conditions.append(ilike_contains(LibraryFile.filename, search))
+    if kind is not None:
+        conditions.append(LibraryFile.kind == kind)
+    return conditions
+
+
 async def counts(db: AsyncSession, user_id: int) -> dict[LibraryFileOrigin, int]:
-    """How many live files the user has from each origin; an origin they
-    have none from is absent."""
+    """How many of :func:`private`'s files the user has from each origin;
+    an origin they have none from is absent."""
     rows = await db.execute(
         select(LibraryFile.origin, func.count())
-        .where(LibraryFile.user_id == user_id, LibraryFile.deleted_at.is_(None))
+        .where(*_unpublished(user_id))
         .group_by(LibraryFile.origin)
     )
     return {origin: count for origin, count in rows.tuples()}
 
 
 async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
-    """A live file in the user's library, or
-    :class:`~app.errors.LibraryFileNotFoundError`."""
+    """A live file in the user's library, public or not — one they may
+    change — or :class:`~app.errors.LibraryFileNotFoundError`."""
+    return await _one(db, file_id, LibraryFile.user_id == user_id)
+
+
+async def get_readable(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
+    """A live file the user may open: their own, or a published one."""
+    return await _one(
+        db,
+        file_id,
+        (LibraryFile.user_id == user_id) | LibraryFile.published_at.is_not(None),
+    )
+
+
+async def _one(db: AsyncSession, file_id: int, visible: ColumnElement[bool]) -> LibraryFile:
     file = await db.scalar(
         select(LibraryFile).where(
-            LibraryFile.id == file_id,
-            LibraryFile.user_id == user_id,
-            LibraryFile.deleted_at.is_(None),
+            LibraryFile.id == file_id, LibraryFile.deleted_at.is_(None), visible
         )
     )
     if file is None:
@@ -82,9 +127,21 @@ async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
     return file
 
 
+def set_published(file: LibraryFile, published: bool) -> None:
+    """Share the file with everyone, or take it back. Publishing a file
+    already public keeps when it was first published."""
+    if not published:
+        file.published_at = None
+    elif file.published_at is None:
+        file.published_at = func.now()
+
+
 async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> LibraryFile:
     """Save a file to the user's library, in place of any it has by that
     name.
+
+    An e-Glossary export becomes a glossary as it is saved
+    (:func:`app.services.library.glossary.read_into`).
 
     Raises the refusals of whichever source it came from —
     :class:`~app.errors.FileNotOwnedError` for an upload someone else
@@ -92,7 +149,8 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     :class:`~app.errors.FileNotInSessionError` for a session file — then
     the storage errors of :func:`file_storage.confirmed_sizes`,
     :class:`~app.errors.LibraryFileNameConflictError` when another save of
-    the name landed first, and the storage error of
+    the name landed first, :class:`~app.errors.GlossaryInvalidError` for
+    an export that cannot be read, and the storage error of
     :func:`file_storage.clear_orphan_tags`.
     """
     source = await resolve_source(db, body, user_id=user_id)
@@ -107,19 +165,34 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
-    await db.execute(
-        update(LibraryFile)
-        .where(
-            LibraryFile.user_id == user_id,
-            LibraryFile.filename == file.filename,
-            LibraryFile.deleted_at.is_(None),
+    # The file a name had is replaced, and the new one takes its place —
+    # in the public library, if that is where it was.
+    replaced = (
+        await db.execute(
+            update(LibraryFile)
+            .where(
+                LibraryFile.user_id == user_id,
+                LibraryFile.filename == file.filename,
+                LibraryFile.deleted_at.is_(None),
+            )
+            .values(deleted_at=func.now())
+            .returning(LibraryFile.id, LibraryFile.published_at)
         )
-        .values(deleted_at=func.now())
-    )
+    ).one_or_none()
+    file.published_at = replaced.published_at if replaced else None
     db.add(file)
     await _flush_name(db, file.filename)
+    await glossary.forget(db, [replaced.id] if replaced else [])
+    await glossary.read_into(db, file)
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
+
+
+async def remove(db: AsyncSession, file: LibraryFile) -> None:
+    """Take the file out of the library, and with it the glossary it is.
+    The OSS object stays: a session or a project may bind the same key."""
+    file.deleted_at = func.now()
+    await glossary.forget(db, [file.id])
 
 
 def _origin(body: LibraryFileCreate) -> LibraryFileOrigin:

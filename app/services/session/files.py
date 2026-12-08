@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.filenames import filename_from_key, fit_filename
@@ -143,7 +143,8 @@ async def assert_files_owned_by(
     user_id: int,
     file_keys: Collection[str],
 ) -> None:
-    """Raise :class:`FileNotOwnedError` if any key is held by someone else.
+    """Raise :class:`FileNotOwnedError` if any key is held by someone else
+    and not by the caller, unless it is in the public library.
 
     The one definition of "may this caller reference this upload", read by
     every path that stores a ``file_key`` on the caller's behalf — a message
@@ -163,6 +164,12 @@ async def assert_files_owned_by(
     A key nobody holds passes. It is only knowable by whoever minted the
     presigned upload, and refusing it would refuse every fresh upload.
 
+    A key the caller holds passes even where others hold it too, and a
+    published library file's key passes for anyone: referencing it binds
+    it to the caller's session, and the publisher must still be able to
+    use their own file after that. Once the file is taken back, only those
+    who hold it may bind it again.
+
     ``IS DISTINCT FROM`` rather than ``!=`` for rows whose owner is NULL:
     ``user_id != 7`` is unknown for such a row and drops it, so the caller
     would pass on a key someone else's row holds; ``IS DISTINCT FROM 7``
@@ -170,25 +177,28 @@ async def assert_files_owned_by(
     """
     if not file_keys:
         return
-    held_by_someone_else = (
-        select(SessionFile.file_key)
-        .where(
-            SessionFile.file_key.in_(file_keys),
-            SessionFile.user_id.is_distinct_from(user_id),
+    holders = union_all(
+        *(
+            select(table.file_key, table.user_id).where(table.file_key.in_(file_keys))
+            for table in (SessionFile, ProjectFile, LibraryFile)
         )
-        .union_all(
-            select(ProjectFile.file_key).where(
-                ProjectFile.file_key.in_(file_keys),
-                ProjectFile.user_id.is_distinct_from(user_id),
-            ),
-            select(LibraryFile.file_key).where(
-                LibraryFile.file_key.in_(file_keys),
-                LibraryFile.user_id.is_distinct_from(user_id),
-            ),
+    ).cte("holders")
+    held_by_caller = select(holders.c.file_key).where(holders.c.user_id == user_id)
+    published = select(LibraryFile.file_key).where(
+        LibraryFile.file_key.in_(file_keys),
+        LibraryFile.published_at.is_not(None),
+        LibraryFile.deleted_at.is_(None),
+    )
+    foreign_key = (
+        select(holders.c.file_key)
+        .where(
+            holders.c.user_id.is_distinct_from(user_id),
+            holders.c.file_key.not_in(held_by_caller),
+            holders.c.file_key.not_in(published),
         )
         .limit(1)
     )
-    foreign = (await db.execute(held_by_someone_else)).scalar_one_or_none()
+    foreign = (await db.execute(foreign_key)).scalar_one_or_none()
     if foreign is not None:
         raise FileNotOwnedError(f"file_key {foreign!r} belongs to another user")
 

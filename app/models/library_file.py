@@ -17,6 +17,13 @@ file last saved under it.
 ``user_id`` is the owner. The upload quota and ``assert_files_owned_by``
 both read this table by owner and by key
 (``app/services/session/files.py``).
+
+**Private or public.** A file is its owner's alone until they publish it
+(``published_at``): the public library lists it to every signed-in user,
+who may open it and reference it in a message — the one way a key someone
+else holds may be bound — until the owner takes it back. Only the owner
+changes it. A name's file keeps its place when it is replaced: a public
+file saved again stays public.
 """
 
 import uuid
@@ -33,6 +40,7 @@ from sqlalchemy import (
     Integer,
     String,
     Uuid,
+    exists,
     text,
 )
 from sqlalchemy.orm import Mapped, column_property, mapped_column
@@ -40,6 +48,7 @@ from sqlalchemy.sql import func
 
 from app.common.file_kind import file_kind_case
 from app.database import Base
+from app.models.glossary import Glossary
 
 
 class LibraryFileOrigin(StrEnum):
@@ -93,9 +102,13 @@ class LibraryFile(Base):
     # SQL (``file_kind_case``), as the session files' list does: loaded
     # with every row, and what the list's ``kind`` filter compares.
     kind: Mapped[str] = column_property(file_kind_case(mime_type, filename))
+    # Whether the file is an e-Glossary export read into a glossary.
+    is_glossary: Mapped[bool] = column_property(exists().where(Glossary.library_file_id == id))
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
+    # When the owner shared it with everyone; NULL = theirs alone.
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     # Soft-delete tombstone. NULL = live.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
@@ -117,6 +130,12 @@ class LibraryFile(Base):
         Index("ix_library_file_user_id_created_at", "user_id", text("created_at DESC")),
         # ``assert_files_owned_by`` looks keys up with no owner filter.
         Index("ix_library_file_file_key", "file_key"),
+        # The public library, newest first.
+        Index(
+            "ix_library_file_published_at",
+            text("published_at DESC"),
+            postgresql_where=text("published_at IS NOT NULL AND deleted_at IS NULL"),
+        ),
     )
 
     def __repr__(self) -> str:

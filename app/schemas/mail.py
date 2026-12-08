@@ -130,10 +130,15 @@ class MailMessagePage(BaseModel):
 
 
 class MailMessageResponse(MailMessageSummary):
-    """A message read in full; ``body`` is plain text."""
+    """A message read in full: ``body`` is plain text; ``html``, when the
+    mail has an HTML body, is it made safe to show, its embedded images
+    written in. A remote image in it is the page's to hold back
+    (``remote_images``)."""
 
     cc: list[MailContactResponse]
     body: str
+    html: str | None
+    remote_images: bool
 
     @classmethod
     def of(cls, message: MailMessage) -> "MailMessageResponse":
@@ -142,6 +147,8 @@ class MailMessageResponse(MailMessageSummary):
             **summary.model_dump(),
             cc=[MailContactResponse.model_validate(contact) for contact in message.cc],
             body=message.body,
+            html=message.html.html if message.html else None,
+            remote_images=message.html.remote_images if message.html else False,
         )
 
 

@@ -1,6 +1,6 @@
 """Schemas for the /api/library surface."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -57,6 +57,18 @@ class LibraryFileResponse(BaseModel):
     # (``app/common/file_kind.py``).
     kind: str
     created_at: datetime
+    # When it was shared with everyone; null while it is the owner's alone.
+    published_at: datetime | None
+    # An e-Glossary export, read into a glossary with a page of its own.
+    is_glossary: bool
+
+
+class PublicLibraryFileResponse(LibraryFileResponse):
+    """A file in the public library: who published it, and whether that
+    is the caller — the one who may change it."""
+
+    publisher: str
+    mine: bool
 
 
 # Where a library file came from, as the list's ``origin`` filter and the
@@ -73,3 +85,59 @@ class LibraryFileCounts(BaseModel):
     upload: int
     session_file: int
     meeting: int
+
+
+class GlossaryCategory(BaseModel):
+    code: str
+    name: str
+    name_zh: str
+    term_count: int
+
+
+class GlossaryResponse(BaseModel):
+    """A glossary's page header: where its terms came from, its categories,
+    whether the caller translates with it and whether they may change it."""
+
+    file: LibraryFileResponse
+    source_date: date | None
+    # The export's ``Output``: ``FULL`` or ``PARTIAL``.
+    coverage: str | None
+    term_count: int
+    categories: list[GlossaryCategory]
+    is_default: bool
+    can_manage: bool
+
+
+class GlossaryTermResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    category_code: str
+    category_name: str
+    category_name_zh: str
+    eng: str
+    chi: str
+
+
+class GlossaryTermWrite(BaseModel):
+    """Body of adding or changing a term: its two sides and its category,
+    one the glossary has."""
+
+    category_code: str = Field(..., min_length=1, max_length=100)
+    eng: str = Field(..., min_length=1, max_length=1000)
+    chi: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("eng", "chi")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A term cannot be blank")
+        return value
+
+
+class GlossaryDefaultWrite(BaseModel):
+    """Body of ``PUT /library/default-glossary``: the glossary file to
+    translate with, or null for none chosen."""
+
+    library_file_id: int | None

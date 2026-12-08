@@ -6,6 +6,7 @@ around them are stubbed.
 """
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -59,22 +60,34 @@ class _Db:
             raise self.refusal
 
 
+class _Replaced:
+    """The ``RETURNING`` of the replacement: the row it took out, or none."""
+
+    def __init__(self, row: object) -> None:
+        self.row = row
+
+    def one_or_none(self) -> object:
+        return self.row
+
+
 def _upload(filename: str = "report.pdf", *, meeting: bool = False) -> LibraryFileCreate:
     return LibraryFileCreate(
         upload={"file_key": "documents/u/report.pdf", "filename": filename}, meeting=meeting
     )
 
 
-class TestLive:
-    def test_the_users_live_files_newest_first(self) -> None:
-        sql = compiled_sql(library_files.live(7))
+class TestPrivate:
+    def test_the_users_live_unpublished_files_newest_first(self) -> None:
+        sql = compiled_sql(library_files.private(7))
         assert "library_file.user_id = 7" in sql
         assert "library_file.deleted_at IS NULL" in sql
+        # A published file is in the public library instead.
+        assert "library_file.published_at IS NULL" in sql
         assert "ORDER BY library_file.created_at DESC, library_file.id DESC" in sql
         assert "ILIKE" not in sql
 
     def test_a_search_matches_names_literally(self) -> None:
-        sql = compiled_sql(library_files.live(7, search="q3_report"))
+        sql = compiled_sql(library_files.private(7, search="q3_report"))
         # The underscore is the user's, not a wildcard: it is escaped, and
         # the clause says with what.
         assert "library_file.filename ILIKE" in sql
@@ -82,15 +95,32 @@ class TestLive:
         assert "ESCAPE" in sql
 
     def test_an_origin_and_a_kind_narrow_it(self) -> None:
-        sql = compiled_sql(library_files.live(7, origin=LibraryFileOrigin.MEETING, kind="document"))
+        sql = compiled_sql(
+            library_files.private(7, origin=LibraryFileOrigin.MEETING, kind="document")
+        )
         assert "library_file.origin = 'MEETING'" in sql
         # The kind is the classifier's CASE, compared as a whole.
         assert "END = 'document'" in sql
 
     def test_without_them_every_origin_and_kind(self) -> None:
-        sql = compiled_sql(library_files.live(7))
+        sql = compiled_sql(library_files.private(7))
         assert "library_file.origin =" not in sql
         assert "END =" not in sql
+
+
+class TestPublic:
+    def test_everyones_published_files_with_who_published_them(self) -> None:
+        sql = compiled_sql(library_files.public())
+        assert "library_file.user_id =" not in sql
+        assert "library_file.published_at IS NOT NULL" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+        assert 'JOIN "user" ON "user".id = library_file.user_id' in sql
+        assert "ORDER BY library_file.published_at DESC, library_file.id DESC" in sql
+
+    def test_a_search_and_a_kind_narrow_it(self) -> None:
+        sql = compiled_sql(library_files.public(search="q3", kind="document"))
+        assert "library_file.filename ILIKE" in sql
+        assert "END = 'document'" in sql
 
 
 class TestCounts:
@@ -104,6 +134,7 @@ class TestCounts:
         (sql,) = db.statements
         assert "library_file.user_id = 7" in sql
         assert "library_file.deleted_at IS NULL" in sql
+        assert "library_file.published_at IS NULL" in sql
         assert "GROUP BY library_file.origin" in sql
 
 
@@ -120,12 +151,39 @@ class TestGet:
         with pytest.raises(LibraryFileNotFoundError):
             await library_files.get(_Db(None), 7, 5)
 
+    async def test_a_published_file_of_someone_elses_is_readable(self) -> None:
+        db = _Db(LibraryFile(id=5))
+        await library_files.get_readable(db, 7, 5)
+        (sql,) = db.statements
+        assert "library_file.user_id = 7 OR library_file.published_at IS NOT NULL" in sql
+        assert "library_file.deleted_at IS NULL" in sql
+
+
+class TestSetPublished:
+    def test_publishing_stamps_it(self) -> None:
+        file = LibraryFile(id=5, published_at=None)
+        library_files.set_published(file, True)
+        assert file.published_at is not None
+
+    def test_publishing_again_keeps_when_it_was_first_published(self) -> None:
+        when = datetime(2026, 12, 1, tzinfo=UTC)
+        file = LibraryFile(id=5, published_at=when)
+        library_files.set_published(file, True)
+        assert file.published_at == when
+
+    def test_taking_it_back_clears_it(self) -> None:
+        file = LibraryFile(id=5, published_at=datetime(2026, 12, 1, tzinfo=UTC))
+        library_files.set_published(file, False)
+        assert file.published_at is None
+
 
 @pytest.fixture
 def steps(monkeypatch):
     """Everything ``add`` calls around its own logic, recording the order
     into the database double's ``steps``."""
-    state = SimpleNamespace(refuse_clear=False, db=_Db())
+    # ``execute`` answers the replacement's ``RETURNING``: no file had the
+    # name here.
+    state = SimpleNamespace(refuse_clear=False, db=_Db(result=_Replaced(None)))
 
     async def owned(_db, *, user_id, file_keys):
         state.db.steps.append("owned")
@@ -165,9 +223,20 @@ class TestAdd:
         await library_files.add(steps.db, 7, _upload("a.md"))
         (sql,) = steps.db.statements
         assert "UPDATE library_file SET deleted_at=now()" in sql
+        assert "RETURNING library_file.id, library_file.published_at" in sql
         assert "library_file.user_id = 7" in sql
         assert "library_file.filename = 'a.md'" in sql
         assert "library_file.deleted_at IS NULL" in sql
+
+    async def test_a_public_files_replacement_stays_public(self, steps) -> None:
+        when = datetime(2026, 12, 1, tzinfo=UTC)
+        steps.db.result = _Replaced(SimpleNamespace(id=4, published_at=when))
+        file = await library_files.add(steps.db, 7, _upload("a.md"))
+        assert file.published_at == when
+        # The replaced file's glossary, if it was one, goes with it.
+        assert (
+            "DELETE FROM glossary WHERE glossary.library_file_id IN (4)" in steps.db.statements[1]
+        )
 
     async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:
         async def bound(_db, *, user_id, session_id, file_key):

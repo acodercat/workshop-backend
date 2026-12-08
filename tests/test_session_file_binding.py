@@ -239,24 +239,32 @@ class TestOwnership:
         sql = await self._compiled(7, ["k"])
         assert "FROM session_files" in sql
         assert "FROM project_file" in sql
-        assert "FROM library_file" in sql
         assert sql.count("UNION ALL") == 2
 
     async def test_a_null_owner_fails_closed_for_a_logged_in_caller(self):
         # The one thing ``IS DISTINCT FROM`` buys over ``!=``: a row whose
         # owner is NULL is *unknown* to ``!=`` and silently dropped.
         sql = await self._compiled(7, ["k"])
-        assert sql.count("user_id IS DISTINCT FROM 7") == 3
+        assert "holders.user_id IS DISTINCT FROM 7" in sql
         assert "!= 7" not in sql
 
-    async def test_a_deleted_project_or_library_file_still_holds_its_key(self):
-        # The object is still its owner's after the file, or the project it
-        # was in, is deleted, as a soft-deleted session's uploads are.
-        assert "deleted_at" not in await self._compiled(7, ["k"])
+    async def test_a_key_the_caller_also_holds_is_theirs(self):
+        # A published file someone referenced is bound to their session
+        # too; the publisher must still be able to use it.
+        sql = await self._compiled(7, ["k"])
+        assert "holders.file_key NOT IN (SELECT holders.file_key" in sql
+        assert "holders.user_id = 7" in sql
+
+    async def test_a_published_library_file_may_be_bound_by_anyone(self):
+        sql = await self._compiled(7, ["k"])
+        assert "library_file.published_at IS NOT NULL" in sql
+        # A file taken back or deleted is no longer public.
+        assert sql.count("deleted_at IS NULL") == 1
 
     async def test_only_the_requested_keys_are_consulted(self):
         sql = await self._compiled(7, ["a", "b"])
-        assert sql.count("file_key IN ('a', 'b')") == 3
+        # Three tables, and the public library.
+        assert sql.count("file_key IN ('a', 'b')") == 4
 
     async def test_any_foreign_row_makes_the_key_foreign(self):
         class _Foreign:

@@ -1,0 +1,187 @@
+"""Glossaries (``app/services/library/glossary.py``): what an e-Glossary
+export is read as, and what the page's queries ask for. No DB: the
+statements are compiled and the reads around them stubbed."""
+
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from app.errors import GlossaryInvalidError, GlossaryNotFoundError
+from app.models.glossary import Glossary, GlossaryTerm
+from app.models.library_file import LibraryFile
+from app.services import file_storage
+from app.services.library import glossary as glossaries
+from tests.compiled_sql import compiled_sql
+
+
+def _export(*categories: str, count: int | None = None) -> bytes:
+    body = "".join(categories)
+    declared = len(categories) if count is None else count
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<GlossaryInterface CreateDate="2026-06-11" NumOfCategory="{declared}" Output="PARTIAL">'
+        f"{body}</GlossaryInterface>"
+    ).encode()
+
+
+def _category(*terms: tuple[str, str], declared: int | None = None) -> str:
+    rows = "".join(f'<Glossary Chi="{chi}" Eng="{eng}"/>' for eng, chi in terms)
+    count = len(terms) if declared is None else declared
+    return (
+        '<Category CatCode="Water" CatName="Water Supply" ChiName="水務" '
+        f'NumOfGlossary="{count}">{rows}</Category>'
+    )
+
+
+class TestParse:
+    def test_an_export_is_read_with_its_source(self) -> None:
+        parsed = glossaries.parse(_export(_category(("Water Supplies Department", "水務署"))))
+        assert parsed is not None
+        assert (parsed.source_date, parsed.coverage) == (date(2026, 6, 11), "PARTIAL")
+        ((category, eng, chi),) = parsed.terms
+        assert (category.code, category.name, category.name_zh) == ("Water", "Water Supply", "水務")
+        assert (eng, chi) == ("Water Supplies Department", "水務署")
+
+    def test_entities_are_read_as_text(self) -> None:
+        parsed = glossaries.parse(_export(_category(("Agriculture &amp; Fisheries", "漁農"))))
+        assert parsed is not None
+        assert parsed.terms[0][1] == "Agriculture & Fisheries"
+
+    def test_any_other_file_is_not_a_glossary(self) -> None:
+        assert glossaries.parse(b'<?xml version="1.0"?><svg/>') is None
+        assert glossaries.parse(b"plain text") is None
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            # A category short of what it declares: a truncated export.
+            _export(_category(("a", "甲"), declared=2)),
+            # Fewer categories than declared.
+            _export(_category(("a", "甲")), count=2),
+            _export(_category(("", "甲"))),
+            _export(),
+            b'<?xml version="1.0"?><GlossaryInterface NumOfCategory="1"><Category',
+        ],
+    )
+    def test_an_export_that_cannot_be_read_is_refused(self, data: bytes) -> None:
+        with pytest.raises(GlossaryInvalidError):
+            glossaries.parse(data)
+
+    def test_an_export_declaring_entities_is_refused_unread(self) -> None:
+        data = _export(_category(("a", "甲"))).replace(
+            b"<GlossaryInterface", b'<!DOCTYPE x [<!ENTITY a "b">]><GlossaryInterface'
+        )
+        with pytest.raises(GlossaryInvalidError, match="DOCTYPE"):
+            glossaries.parse(data)
+
+
+class _Db:
+    def __init__(self) -> None:
+        self.added: list[object] = []
+        self.statements: list[str] = []
+
+    def add(self, row: object) -> None:
+        self.added.append(row)
+
+    async def flush(self) -> None:
+        pass
+
+    async def execute(self, statement, params=None):
+        self.statements.append(compiled_sql(statement))
+        self.params = params
+
+
+class TestReadInto:
+    async def test_an_export_saved_becomes_a_glossary(self, monkeypatch) -> None:
+        data = _export(_category(("Water Supplies Department", "水務署"), ("dam", "水壩")))
+        monkeypatch.setattr(file_storage, "download", lambda policy, key: data)
+        db = _Db()
+        file = LibraryFile(id=5, filename="e-Glossary.XML", file_key="k", size_bytes=len(data))
+
+        await glossaries.read_into(db, file)
+
+        (glossary,) = db.added
+        assert isinstance(glossary, Glossary)
+        assert (glossary.library_file_id, glossary.coverage) == (5, "PARTIAL")
+        assert [row["eng"] for row in db.params] == ["Water Supplies Department", "dam"]
+        assert {row["library_file_id"] for row in db.params} == {5}
+
+    async def test_only_an_xml_file_is_read(self, monkeypatch) -> None:
+        def unread(policy, key):
+            raise AssertionError("downloaded a file that cannot be a glossary")
+
+        monkeypatch.setattr(file_storage, "download", unread)
+        db = _Db()
+        await glossaries.read_into(
+            db, LibraryFile(id=5, filename="report.pdf", file_key="k", size_bytes=10)
+        )
+        assert db.added == []
+
+    async def test_an_xml_file_of_another_kind_stays_a_file(self, monkeypatch) -> None:
+        monkeypatch.setattr(file_storage, "download", lambda policy, key: b"<?xml?><svg/>")
+        db = _Db()
+        await glossaries.read_into(
+            db, LibraryFile(id=5, filename="logo.xml", file_key="k", size_bytes=10)
+        )
+        assert db.added == []
+
+
+class TestTerms:
+    def test_in_export_order_narrowed_by_search_and_category(self) -> None:
+        sql = compiled_sql(
+            glossaries.terms(Glossary(library_file_id=5), search="dam", category_code="Water")
+        )
+        assert "glossary_term.library_file_id = 5" in sql
+        assert "glossary_term.eng ILIKE" in sql
+        assert "OR glossary_term.chi ILIKE" in sql
+        assert "glossary_term.category_code = 'Water'" in sql
+        assert sql.endswith("ORDER BY glossary_term.id")
+
+
+class _Found:
+    def __init__(self, row: tuple[str, str] | None) -> None:
+        self.row = row
+
+    def first(self) -> tuple[str, str] | None:
+        return self.row
+
+
+class _CategoryDb(_Db):
+    """Answers the category lookup with ``row``."""
+
+    def __init__(self, row: tuple[str, str] | None) -> None:
+        super().__init__()
+        self.row = row
+
+    async def execute(self, statement, params=None):
+        await super().execute(statement, params)
+        return _Found(self.row)
+
+
+class TestWriteTerm:
+    async def test_a_term_takes_its_categorys_names(self) -> None:
+        db = _CategoryDb(("Water Supply", "水務"))
+        term = await glossaries.write_term(
+            db, Glossary(library_file_id=5), None, category_code="Water", eng="dam", chi="水壩"
+        )
+        assert db.added == [term]
+        assert isinstance(term, GlossaryTerm)
+        assert (term.library_file_id, term.category_name, term.category_name_zh) == (
+            5,
+            "Water Supply",
+            "水務",
+        )
+        (lookup,) = db.statements
+        assert "glossary_term.category_code = 'Water'" in lookup
+
+    async def test_a_category_the_glossary_lacks_is_refused(self) -> None:
+        with pytest.raises(GlossaryNotFoundError):
+            await glossaries.write_term(
+                _CategoryDb(None),
+                Glossary(library_file_id=5),
+                SimpleNamespace(),
+                category_code="Nope",
+                eng="a",
+                chi="甲",
+            )

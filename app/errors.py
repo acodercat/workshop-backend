@@ -685,9 +685,9 @@ class ProjectFileLimitError(AppError):
 
 
 class LibraryFileNotFoundError(AppError):
-    """No live file with that id in the caller's library. One answer for a
-    deleted file, someone else's and one that never existed, so ids are not
-    leaked."""
+    """No live file with that id the caller may use — their own, or, to
+    open, a published one. One answer for a deleted file, someone else's
+    and one that never existed, so ids are not leaked."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "library_file_not_found"
@@ -699,6 +699,23 @@ class LibraryFileNameConflictError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "library_file_name_conflict"
+
+
+class GlossaryInvalidError(AppError):
+    """An e-Glossary export that cannot be read: not UTF-8, a declared
+    count its entries do not match, an empty field, or more terms than a
+    glossary may hold. The file is not saved."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "glossary_invalid"
+
+
+class GlossaryNotFoundError(AppError):
+    """The library file the caller may open is not a glossary, or the term
+    or category asked for is not in it."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "glossary_not_found"
 
 
 # ── IM accounts ─────────────────────────────────────────────────────────────
