@@ -58,6 +58,7 @@ from app.errors import (
 from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
+from app.models.project import Project
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
@@ -214,11 +215,13 @@ async def queue_user_message(
     # hidden SYSTEM row, or a listing an operator has retired. The user's
     # own toggle is deliberately not consulted — it governs which skills
     # the composer offers, and an explicit per-turn pick is its own
-    # authorization however the request came by the name.
+    # authorization however the request came by the name. The project's
+    # skills follow the turn's own picks and pass the same filter: picking
+    # them for the project was the owner's pick too.
     accepted_skills = await filter_invokable_skills(
         db,
         session.user_id,
-        skills or [],
+        [*(skills or []), *await _project_skills(db, session.project_id)],
     )
 
     # Snapshot what the session's standing configuration resolves to right now
@@ -581,6 +584,20 @@ async def filter_invokable_skills(
         if existing is None or row_user_id is not None:
             by_name[name] = snapshot
     return [by_name[name] for name in requested_unique if name in by_name]
+
+
+async def _project_skills(db: AsyncSession, project_id: UUID | None) -> list[str]:
+    """The skill names the session's project has every turn carry, or none.
+
+    Read per turn rather than copied onto the session, so editing the
+    project reaches the conversations already in it. A live session never
+    points at a deleted project (deleting one moves its sessions out), so
+    no ``deleted_at`` check is needed.
+    """
+    if project_id is None:
+        return []
+    names = await db.scalar(select(Project.skills).where(Project.id == project_id))
+    return list(names or [])
 
 
 async def _resolve_mail_accounts(

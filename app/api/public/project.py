@@ -36,7 +36,12 @@ from app.schemas.project import (
     ProjectUpdate,
 )
 from app.services import file_storage
-from app.services.project import files as project_files, ownership as project_ownership
+from app.services.connector import ownership as connector_ownership
+from app.services.project import (
+    connectors as project_connectors,
+    files as project_files,
+    ownership as project_ownership,
+)
 from config import settings
 
 router = APIRouter(tags=["projects"])
@@ -80,6 +85,12 @@ def _moved_out(project_id: uuid.UUID) -> Update:
     )
 
 
+def _response(project: Project, connector_ids: list[int]) -> ProjectResponse:
+    """A project as the client reads it: the row, and its Connectors from
+    ``project_mcp_server``."""
+    return ProjectResponse.model_validate(project).model_copy(update={"connectors": connector_ids})
+
+
 @router.post("/projects", status_code=status.HTTP_201_CREATED)
 @limiter.limit("30/minute")
 async def create_project(
@@ -88,18 +99,27 @@ async def create_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
-    """Create a project owned by the caller. 403 at the per-account cap."""
+    """Create a project owned by the caller. 403 at the per-account cap; 400
+    ``connector_not_owned`` for a Connector that is not the caller's."""
     await _assert_headroom(db, current_user.id)
+    connector_ids = await connector_ownership.require_owned_connectors(
+        db, user_id=current_user.id, ids=body.connectors
+    )
     project = Project(
         user_id=current_user.id,
         name=body.name,
         instructions=body.instructions,
         icon=body.icon,
+        skills=body.skills,
     )
     db.add(project)
+    # The binding rows are inserted with Core, outside the unit of work, so
+    # the row they reference has to be written first.
+    await db.flush()
+    await project_connectors.replace(db, project.id, connector_ids)
     await db.commit()
     await db.refresh(project)
-    return ProjectResponse.model_validate(project)
+    return _response(project, connector_ids)
 
 
 @router.get("/projects")
@@ -114,8 +134,11 @@ async def list_projects(
     base = select(Project).where(live).order_by(Project.updated_at.desc())
     total = (await db.execute(select(func.count(Project.id)).where(live))).scalar() or 0
     rows = (await db.execute(paginate(base, page, page_size))).scalars().all()
+    connectors = await project_connectors.configured_ids_by_project(
+        db, [project.id for project in rows]
+    )
     return PaginatedResponse(
-        items=[ProjectResponse.model_validate(project) for project in rows],
+        items=[_response(project, connectors.get(project.id, [])) for project in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -129,7 +152,7 @@ async def get_project(
     project = await project_ownership.require_owned_project(
         db, user_id=current_user.id, project_id=project_id
     )
-    return ProjectResponse.model_validate(project)
+    return _response(project, await project_connectors.configured_ids(db, project.id))
 
 
 @router.patch("/projects/{project_id}")
@@ -141,14 +164,24 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
-    """Rename a project, replace its instructions or icon, or pin or unpin
-    it. ``None`` leaves a field alone.
+    """Rename a project, replace its instructions, icon, skills or
+    Connectors, or pin or unpin it. ``None`` leaves a field alone.
 
     Re-pinning a pinned project keeps its place among the pinned.
     """
     project = await project_ownership.require_owned_project(
         db, user_id=current_user.id, project_id=project_id
     )
+    if body.connectors is not None:
+        connector_ids = await connector_ownership.require_owned_connectors(
+            db, user_id=current_user.id, ids=body.connectors
+        )
+        await project_connectors.replace(db, project.id, connector_ids)
+        # A change to the project, but not to its row, so ``onupdate``
+        # would not see it.
+        project.updated_at = func.now()
+    if body.skills is not None:
+        project.skills = body.skills
     if body.name is not None:
         project.name = body.name
     if body.instructions is not None:
@@ -163,7 +196,7 @@ async def update_project(
         project.updated_at = Project.updated_at
     await db.commit()
     await db.refresh(project)
-    return ProjectResponse.model_validate(project)
+    return _response(project, await project_connectors.configured_ids(db, project.id))
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
