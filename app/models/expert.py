@@ -1,12 +1,12 @@
 """Expert — a role a conversation runs under: instructions plus skills.
 
 A skill is one method the agent loads when it needs it; an expert is the
-role that decides which methods to use. A user picks one when starting a
-conversation (``session.expert_id``) and it stays for the conversation's
-life — the composer offers no switching midway, so there is no "the role
-changed" for the agent to be told about.
+role that decides which methods to use. A user starts a conversation under
+one (``session.expert_id``), fixed for the conversation's life — another
+expert is a new chat — or brings one into a single message
+(``app.services.expert``).
 
-Every turn of such a conversation:
+Every turn of a conversation under one:
 
 - the worker puts ``instructions`` in the system prompt, after the shared
   prefix, so the prefix stays cache-stable across conversations;
@@ -41,8 +41,8 @@ class ExpertStatus(StrEnum):
     - ``STAGED`` — loaded, reaching nobody.
     - ``PUBLISHED`` — listed, and new conversations can start under it.
     - ``RETIRED`` — pulled. The row stays for the conversations that point
-      at it, which go on as plain conversations: the worker reads only a
-      published expert's instructions, and enqueue only its skills.
+      at it, which stop taking messages (``require_ready_expert``): they
+      are not run on as something the user did not pick.
     """
 
     STAGED = "STAGED"

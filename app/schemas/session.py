@@ -54,6 +54,15 @@ class MeetingReference(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
 
 
+class ExpertReference(BaseModel):
+    """The expert a message brought in, kept on the message for the
+    conversation to show. Written by the backend from the expert's row,
+    never taken from the client."""
+
+    id: int
+    display_name: str
+
+
 class MailMessageReference(BaseModel):
     """An email in one of the user's mailboxes that a message points the
     agent at. The agent is told the mailbox's provider and the message id;
@@ -85,7 +94,7 @@ class SessionCreate(BaseModel):
     # endpoint.
     project_id: UUID | None = None
     # Start the session under this expert, for its whole life (see
-    # ``app/models/expert.py``). Checked to be published in the endpoint.
+    # ``app/models/expert.py``). Checked to be ready in the endpoint.
     expert_id: int | None = None
 
     @model_validator(mode="after")
@@ -267,6 +276,10 @@ class MessageCreate(MessageInput):
     mail_messages: list[MailMessageReference] = Field(
         default_factory=list, max_length=MAIL_MESSAGE_REFERENCES_MAX
     )
+    # An expert brought into this one message, picked in the composer: the
+    # agent answers it in the expert's role, with its skills. Only in a
+    # session not already under an expert — a conversation has one role.
+    expert_id: int | None = None
 
     @field_validator("mail_messages")
     @classmethod

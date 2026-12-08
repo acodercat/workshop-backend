@@ -8,9 +8,7 @@ from pydantic import BaseModel
 
 
 class ExpertSkill(BaseModel):
-    """A skill the expert carries, as the user would find it on the skills
-    page. Only listed OFFICIAL skills appear: the agent-only SYSTEM ones it
-    names are always on anyway, and are not shown to users anywhere."""
+    """A skill the expert carries, as the user finds it on the skills page."""
 
     name: str
     display_name: str
@@ -28,6 +26,9 @@ class ExpertResponse(BaseModel):
     # Example requests in the reader's language; clicking one fills the
     # composer.
     starters: list[str]
+    # Every skill it carries is live. One that is not cannot be started
+    # under or brought into a message: the page shows it, with why not.
+    ready: bool
 
 
 class ExpertDetailResponse(ExpertResponse):

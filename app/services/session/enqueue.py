@@ -67,12 +67,13 @@ from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.session import (
     AnsweredQuestion,
+    ExpertReference,
     FileRef,
     MailMessageReference,
     MeetingReference,
 )
 from app.services import credits, file_storage
-from app.services.expert import published_expert
+from app.services.expert import require_ready_expert
 from app.services.mail import email_drafts
 from app.services.redis import (
     SESSION_STREAM_PREFIX,
@@ -95,11 +96,15 @@ def user_text_block(
     answers: list[AnsweredQuestion] | None = None,
     meetings: list[MeetingReference] | None = None,
     mail_messages: list[MailMessageReference] | None = None,
+    expert: ExpertReference | None = None,
 ) -> dict[str, Any]:
     """The user message's one text block: its text and files, and what the
     conversation draws besides — the answers it replies with, the meetings
-    and emails it points at — each only when there are some."""
+    and emails it points at, the expert it brought in — each only when there
+    are some."""
     block: dict[str, Any] = {"type": "text", "content": content, "files": files}
+    if expert is not None:
+        block["expert"] = expert.model_dump()
     if answers:
         block["answers"] = [answer.model_dump() for answer in answers]
     if meetings:
@@ -124,6 +129,7 @@ async def queue_user_message(
     answers: list[AnsweredQuestion] | None = None,
     meetings: list[MeetingReference] | None = None,
     mail_messages: list[MailMessageReference] | None = None,
+    expert: ExpertReference | None = None,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
 
@@ -181,7 +187,9 @@ async def queue_user_message(
     they are kept on the user message for the conversation to draw.
     ``meetings`` and ``mail_messages`` are the user's meetings and emails
     the message points at, kept on it the same way; what the agent is told
-    of them is a reminder.
+    of them is a reminder. ``expert`` is the expert the message brought in,
+    kept the same way; the caller has added its skills to ``skills`` and its
+    instructions to ``reminders``.
     ``thinking_effort`` is how hard the agent thinks on this turn (``None`` =
     not at all), snapshotted onto the turn. The caller resolves it (a send
     that names none takes the session's); the session itself is not touched.
@@ -199,6 +207,7 @@ async def queue_user_message(
         ConcurrentTaskLimitError: the user is already at
             ``settings.max_concurrent_running_tasks`` running tasks.
         AgentTypeDowngradeError: ``agent_type`` asked for FULL → LITE.
+        ExpertUnavailableError: the session's expert can no longer run.
     """
     session = await _lock_session(db, session.id)
     if session.status == SessionStatus.RUNNING:
@@ -300,6 +309,7 @@ async def queue_user_message(
                 answers=answers,
                 meetings=meetings,
                 mail_messages=mail_messages,
+                expert=expert,
             )
         ],
     )
@@ -610,12 +620,15 @@ async def _expert_skills(db: AsyncSession, expert_id: int | None) -> list[str]:
     """The skill names the session's expert has every turn carry, or none.
 
     Read per turn, like a project's, so a reloaded expert reaches the
-    conversations already under it. A retired expert carries nothing.
+    conversations already under it.
+
+    Raises:
+        ExpertUnavailableError: the expert was retired, or lost a skill —
+            the conversation stops rather than go on as something else.
     """
     if expert_id is None:
         return []
-    expert = await published_expert(db, expert_id)
-    return list(expert.skills) if expert else []
+    return list((await require_ready_expert(db, expert_id)).skills)
 
 
 async def _resolve_mail_accounts(

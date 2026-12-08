@@ -2,7 +2,8 @@
 
 Read-only here — experts are loaded by ``scripts/upload_expert.py``.
 Starting a conversation under one is ``POST /sessions`` with
-``expert_id``.
+``expert_id``; bringing one into a message is ``expert`` on
+``POST /sessions/{id}/messages``.
 """
 
 from fastapi import APIRouter, Depends, Query
@@ -12,10 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
 from app.models.expert import Expert, ExpertStatus
-from app.models.skill import Skill, SkillOrigin, SkillStatus
+from app.models.skill import Skill
 from app.models.user import User
 from app.schemas.expert import ExpertDetailResponse, ExpertResponse, ExpertSkill
-from app.services.expert import require_published_expert, resolve_starters
+from app.services.expert import (
+    is_ready,
+    live_official_skills,
+    require_published_expert,
+    resolve_starters,
+)
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale, resolve
 
 router = APIRouter(tags=["experts"])
@@ -27,7 +33,7 @@ async def list_experts(
     _: User = Depends(authenticate_and_get_user),
     locale: str = Query(default=DEFAULT_LOCALE),
 ) -> list[ExpertResponse]:
-    """The published experts, in the order they were loaded."""
+    """The published experts, in their ``sort_order``."""
     resolved_locale = normalize_locale(locale)
     experts = (
         await db.scalars(
@@ -36,7 +42,7 @@ async def list_experts(
             .order_by(Expert.sort_order, Expert.id)
         )
     ).all()
-    skills = await _listed_skills(db, {name for expert in experts for name in expert.skills})
+    skills = await live_official_skills(db, (name for expert in experts for name in expert.skills))
     return [ExpertResponse(**_fields(expert, skills, resolved_locale)) for expert in experts]
 
 
@@ -49,31 +55,17 @@ async def get_expert(
 ) -> ExpertDetailResponse:
     """One published expert, with its instructions."""
     expert = await require_published_expert(db, expert_id)
-    skills = await _listed_skills(db, set(expert.skills))
+    skills = await live_official_skills(db, expert.skills)
     return ExpertDetailResponse(
         **_fields(expert, skills, normalize_locale(locale)),
         instructions=expert.instructions,
     )
 
 
-async def _listed_skills(db: AsyncSession, names: set[str]) -> dict[str, Skill]:
-    """The listed OFFICIAL skills among *names*, by name."""
-    if not names:
-        return {}
-    rows = await db.scalars(
-        select(Skill).where(
-            Skill.name.in_(names),
-            Skill.origin == SkillOrigin.OFFICIAL,
-            Skill.status == SkillStatus.PUBLISHED,
-        )
-    )
-    return {skill.name: skill for skill in rows}
-
-
 def _fields(expert: Expert, skills: dict[str, Skill], locale: str) -> dict[str, object]:
     """What list and detail share, resolved for *locale*. Skills keep the
-    expert's order; names that are not a listed OFFICIAL skill are left
-    out (see ``ExpertSkill``)."""
+    expert's order; one no longer live is left out, and the expert reads as
+    not ``ready``."""
     return {
         "id": expert.id,
         "name": expert.name,
@@ -91,4 +83,5 @@ def _fields(expert: Expert, skills: dict[str, Skill], locale: str) -> dict[str, 
             if (skill := skills.get(name)) is not None
         ],
         "starters": resolve_starters(expert.starters_i18n, locale),
+        "ready": is_ready(expert, skills),
     }

@@ -51,6 +51,7 @@ from app.errors import (
     NotAssistantMessageError,
     QueuedMessageLimitError,
     QueuedMessageNotFoundError,
+    SessionHasExpertError,
     SessionIdleError,
     SessionNotFoundError,
 )
@@ -79,6 +80,7 @@ from app.schemas.message_feedback import FeedbackResponse, FeedbackUpsert
 from app.schemas.session import (
     QUEUED_MESSAGES_MAX,
     CancelAcceptedResponse,
+    ExpertReference,
     MessageCreate,
     MessageInput,
     MessagePageResponse,
@@ -98,7 +100,7 @@ from app.schemas.session_share import ShareCreate, ShareResponse
 from app.schemas.site import SessionSiteResponse
 from app.services import credits, file_storage
 from app.services.connector import ownership as connector_ownership
-from app.services.expert import require_published_expert
+from app.services.expert import render_expert_reminder, require_ready_expert
 from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
@@ -355,7 +357,7 @@ async def create_session(
         else None
     )
     if body.expert_id is not None:
-        await require_published_expert(db, body.expert_id)
+        await require_ready_expert(db, body.expert_id)
     session = await build_session(
         db,
         user_id=current_user.id,
@@ -966,6 +968,15 @@ async def create_message(
     # Ids only: titles and subjects are the client's, and stay out of what
     # the model is told.
     reminders: list[str] = []
+    skills = list(body.skills)
+    expert_reference: ExpertReference | None = None
+    if body.expert_id is not None:
+        if session.expert_id is not None:
+            raise SessionHasExpertError(f"Session {session_id} already runs under an expert.")
+        expert = await require_ready_expert(db, body.expert_id)
+        reminders.append(render_expert_reminder(expert))
+        skills.extend(expert.skills)
+        expert_reference = ExpertReference(id=expert.id, display_name=expert.display_name)
     if body.meetings:
         reminders.append(render_meeting_reminder([meeting.id for meeting in body.meetings]))
     if body.mail_messages:
@@ -990,13 +1001,14 @@ async def create_message(
         session,
         content=body.content,
         files=body.files,
-        skills=body.skills,
+        skills=skills,
         agent_type=body.agent_type,
         timezone=body.timezone,
         thinking_effort=_turn_effort(body, session),
         answers=body.answers,
         meetings=body.meetings,
         mail_messages=body.mail_messages,
+        expert=expert_reference,
         reminders=reminders or None,
     )
     return MessageQueuedResponse()

@@ -603,6 +603,27 @@ class ExpertNotFoundError(AppError):
     error_type = "expert_not_found"
 
 
+class ExpertUnavailableError(AppError):
+    """The expert cannot run: not published, or a skill it carries is gone.
+
+    Refused rather than run without it, at every use — starting a
+    conversation under it, a message that brings it in, and each turn of a
+    conversation started under it: an expert missing part of itself is not
+    the expert the user picked.
+    """
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "expert_unavailable"
+
+
+class SessionHasExpertError(AppError):
+    """A message brought an expert into a conversation that already runs
+    under one. A conversation has one role; another expert is a new chat."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "session_has_expert"
+
+
 # ── Projects ────────────────────────────────────────────────────────────────
 
 
