@@ -75,6 +75,16 @@ class Project(Base):
         server_default=text("'[]'::jsonb"),
         default=list,
     )
+    # Expert ids a member picks from when starting a task in the project:
+    # a shortlist, not something a turn carries — a session runs under one
+    # expert at most, chosen when it starts. One retired since stays listed
+    # and is shown as unavailable, as a skill would be.
+    experts: Mapped[list[int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+        default=list,
+    )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

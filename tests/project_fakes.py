@@ -25,6 +25,7 @@ def project_row(**fields: Any) -> Project:
         "instructions": "",
         "icon": None,
         "skills": [],
+        "experts": [],
         "created_at": NOW,
         "updated_at": NOW,
         "archived_at": None,

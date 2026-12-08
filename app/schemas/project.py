@@ -20,6 +20,8 @@ from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 # project carries these in its system prompt, so this bounds a cost paid on
 # every turn, not just storage.
 _INSTRUCTIONS_MAX_LENGTH = 8000
+# A shortlist to pick one from, so it only has to stay short.
+EXPERTS_MAX = 10
 
 
 def _checked_name(value: str | None) -> str | None:
@@ -63,6 +65,8 @@ class ProjectCreate(BaseModel):
     # ``mcp_server`` ids new sessions in the project start with on. Ownership
     # is checked in the endpoint; liveness is not, as for a schedule.
     connectors: list[int] = Field(default_factory=list, max_length=CONNECTORS_MAX)
+    # Published expert ids, checked in the endpoint.
+    experts: list[int] = Field(default_factory=list, max_length=EXPERTS_MAX)
 
     _check_name = field_validator("name")(_checked_name)
     _check_instructions = field_validator("instructions")(_checked_instructions)
@@ -84,6 +88,7 @@ class ProjectUpdate(BaseModel):
     # Each replaces the whole set; ``None`` leaves it alone.
     skills: list[str] | None = Field(default=None, max_length=SKILLS_MAX)
     connectors: list[int] | None = Field(default=None, max_length=CONNECTORS_MAX)
+    experts: list[int] | None = Field(default=None, max_length=EXPERTS_MAX)
 
     _check_name = field_validator("name")(_checked_name)
     _check_instructions = field_validator("instructions")(_checked_instructions)
@@ -102,10 +107,12 @@ class ProjectResponse(BaseModel):
     archived_at: datetime | None
     # The caller's role in the project.
     role: ProjectRole
-    # ``skills`` reads straight off the row; ``connectors`` is assembled by
-    # the endpoint from ``project_mcp_server``, like a schedule's.
+    # ``skills`` and ``experts`` read straight off the row; ``connectors``
+    # is assembled by the endpoint from ``project_mcp_server``, like a
+    # schedule's.
     skills: list[str]
     connectors: list[int] = Field(default_factory=list)
+    experts: list[int]
 
 
 class ProjectFileResponse(BaseModel):

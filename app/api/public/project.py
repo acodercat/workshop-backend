@@ -45,6 +45,7 @@ from app.schemas.project import (
 )
 from app.services import file_storage
 from app.services.connector import ownership as connector_ownership
+from app.services.expert import require_published_expert
 from app.services.project import (
     access as project_access,
     activity as project_activity,
@@ -63,7 +64,7 @@ _MAX_PROJECTS_PER_USER = 100
 
 # What a ``PATCH`` field needs. Content is for editors; archiving is for
 # owners; pinning sorts the caller's own sidebar, so any member may.
-_CONTENT_FIELDS = frozenset({"name", "instructions", "icon", "skills", "connectors"})
+_CONTENT_FIELDS = frozenset({"name", "instructions", "icon", "skills", "connectors", "experts"})
 
 
 def _needed_role(fields: set[str]) -> ProjectRole:
@@ -114,6 +115,17 @@ def _moved_out(project_id: uuid.UUID) -> Update:
     )
 
 
+async def _checked_experts(db: AsyncSession, ids: list[int], current: list[int]) -> list[int]:
+    """``ids`` deduplicated, each one not already in the project checked
+    to be a published expert (404 ``expert_not_found``). One already there
+    may stay though retired since, as a skill does."""
+    experts = list(dict.fromkeys(ids))
+    for expert_id in experts:
+        if expert_id not in current:
+            await require_published_expert(db, expert_id)
+    return experts
+
+
 def _response(project: Project, member: ProjectMember, connector_ids: list[int]) -> ProjectResponse:
     """A project as the caller reads it: the row, their own role and pin,
     and its Connectors from ``project_mcp_server``."""
@@ -129,6 +141,7 @@ def _response(project: Project, member: ProjectMember, connector_ids: list[int])
         role=member.role,
         skills=project.skills,
         connectors=connector_ids,
+        experts=project.experts,
     )
 
 
@@ -142,7 +155,8 @@ async def create_project(
 ) -> ProjectResponse:
     """Create a project, with the caller its owner. 403 at the per-account
     cap; 400 ``connector_not_owned`` for a Connector that is not the
-    caller's."""
+    caller's; 404 ``expert_not_found`` for an expert that is not
+    published."""
     await _assert_headroom(db, current_user.id)
     connector_ids = await connector_ownership.require_owned_connectors(
         db, user_id=current_user.id, ids=body.connectors
@@ -153,6 +167,7 @@ async def create_project(
         instructions=body.instructions,
         icon=body.icon,
         skills=body.skills,
+        experts=await _checked_experts(db, body.experts, current=[]),
     )
     db.add(project)
     # The binding rows are inserted with Core, outside the unit of work, so
@@ -231,8 +246,8 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
-    """Rename a project, replace its instructions, icon, skills or
-    Connectors (editors), pin or unpin it for the caller (any member), or
+    """Rename a project, replace its instructions, icon, skills, experts
+    or Connectors (editors), pin or unpin it for the caller (any member), or
     archive or restore it (owners). ``None`` leaves a field alone.
 
     Re-pinning a pinned project keeps its place among the pinned. Archiving
@@ -264,6 +279,8 @@ async def update_project(
         project.updated_at = func.now()
     if body.skills is not None:
         project.skills = body.skills
+    if body.experts is not None:
+        project.experts = await _checked_experts(db, body.experts, current=project.experts)
     if body.name is not None:
         project.name = body.name
     if body.instructions is not None:

@@ -1,5 +1,5 @@
-"""A project's skills and Connectors: what the project endpoints store, and
-how a turn in the project picks its skills up."""
+"""A project's skills, Connectors and experts: what the project endpoints
+store, and how a turn in the project picks its skills up."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -10,10 +10,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.api.public import project as endpoint
-from app.errors import ConnectorNotOwnedError
+from app.errors import ConnectorNotOwnedError, ExpertNotFoundError
 from app.models.project import Project
 from app.models.project_member import ProjectRole
-from app.schemas.project import ProjectCreate, ProjectUpdate
+from app.schemas.project import EXPERTS_MAX, ProjectCreate, ProjectUpdate
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
@@ -23,19 +23,23 @@ _NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 class TestSchema:
-    def test_a_project_starts_with_neither(self) -> None:
+    def test_a_project_starts_with_none(self) -> None:
         body = ProjectCreate(name="p")
-        assert (body.skills, body.connectors) == ([], [])
+        assert (body.skills, body.connectors, body.experts) == ([], [], [])
 
-    def test_an_update_leaves_both_alone_unless_named(self) -> None:
+    def test_an_update_leaves_them_alone_unless_named(self) -> None:
         body = ProjectUpdate(name="renamed")
-        assert (body.skills, body.connectors) == (None, None)
+        assert (body.skills, body.connectors, body.experts) == (None, None, None)
 
     @pytest.mark.parametrize(
         ("field", "value"),
-        [("skills", ["s"] * (SKILLS_MAX + 1)), ("connectors", [1] * (CONNECTORS_MAX + 1))],
+        [
+            ("skills", ["s"] * (SKILLS_MAX + 1)),
+            ("connectors", [1] * (CONNECTORS_MAX + 1)),
+            ("experts", [1] * (EXPERTS_MAX + 1)),
+        ],
     )
-    def test_each_is_capped_as_a_turns_picks_are(self, field: str, value: list) -> None:
+    def test_each_is_capped(self, field: str, value: list) -> None:
         with pytest.raises(ValidationError):
             ProjectCreate(name="p", **{field: value})
 
@@ -53,6 +57,7 @@ class TestUpdate:
         *,
         require_owned: AsyncMock | None = None,
         configured: list[int] | None = None,
+        published: AsyncMock | None = None,
     ) -> tuple[AsyncMock, SimpleNamespace]:
         written = SimpleNamespace()
 
@@ -67,6 +72,7 @@ class TestUpdate:
             "require_owned_connectors",
             require_owned or AsyncMock(side_effect=lambda _db, *, user_id, ids: ids),
         )
+        monkeypatch.setattr(endpoint, "require_published_expert", published or AsyncMock())
         replace = AsyncMock()
         monkeypatch.setattr(endpoint.project_connectors, "replace", replace)
         monkeypatch.setattr(
@@ -135,6 +141,31 @@ class TestUpdate:
 
         assert project.skills == ["pdf", "deck"]
         replace.assert_not_awaited()
+
+    async def test_experts_replace_the_whole_set_checking_the_new_ones(self, monkeypatch) -> None:
+        project = _project()
+        project.experts = [1, 2]
+        published = AsyncMock()
+
+        await self._patch(
+            monkeypatch, project, ProjectUpdate(experts=[2, 3, 3]), published=published
+        )
+
+        assert project.experts == [2, 3]
+        # One already in the project stays though retired since.
+        assert [call.args[1] for call in published.await_args_list] == [3]
+
+    async def test_an_expert_not_published_is_refused(self, monkeypatch) -> None:
+        project = _project()
+
+        with pytest.raises(ExpertNotFoundError):
+            await self._patch(
+                monkeypatch,
+                project,
+                ProjectUpdate(experts=[9]),
+                published=AsyncMock(side_effect=ExpertNotFoundError("No expert with id 9.")),
+            )
+        assert project.experts == []
 
     async def test_a_rename_leaves_both_alone(self, monkeypatch) -> None:
         project = _project()
