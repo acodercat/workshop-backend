@@ -127,6 +127,17 @@ class Skill(Base):
         nullable=True,
     )
     description: Mapped[str] = mapped_column(Text, nullable=False)
+    # Per-locale picker copy ``{locale: text}``, from the bundle's
+    # ``metadata.description`` map; NULL otherwise. Not a translation of
+    # ``description``: that column is what the worker shows the model to
+    # decide when to use the skill, so it stays the bundle's own trigger
+    # text, and only the picker reads this map — first, falling back to
+    # the column (``localized_text.resolve``). Same invalidation rule as
+    # ``display_name_i18n``: a PATCH of ``description`` clears it.
+    description_i18n: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
     bundle_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # Deliberately no default, in either layer. A new ``CUSTOM`` row is

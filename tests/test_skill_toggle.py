@@ -28,6 +28,7 @@ from app.auth import authenticate_and_get_user
 from app.exception_handlers import install_error_handlers
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.user import User
+from app.services import localized_text
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _USER_ID = 7
@@ -82,6 +83,7 @@ def _skill(**over) -> Skill:
             "bundle_key": "user_skills/7/x/notes.zip",
             "bundle_size": 10,
             "display_name_i18n": None,
+            "description_i18n": None,
             "category_id": None,
             **over,
         }
@@ -170,6 +172,44 @@ def test_a_rename_clears_the_locale_map() -> None:
     assert _written_tables(db) == {"skill"}
     (update,) = [statement for statement in db.statements if statement.startswith("UPDATE")]
     assert "display_name_i18n=NULL" in update.replace(" ", "")
+
+
+def test_a_re_description_clears_the_description_map() -> None:
+    db = _FakeDb(_skill(description_i18n={"zh-CN": "记笔记"}))
+
+    _client(db).patch("/skills/5", json={"description": "takes better notes"})
+
+    (update,) = [statement for statement in db.statements if statement.startswith("UPDATE")]
+    assert "description_i18n=NULL" in update.replace(" ", "")
+
+
+@pytest.mark.parametrize(
+    ("locale", "name", "description"),
+    [
+        ("zh-HK", "會議分析", "整理決議與待辦"),
+        ("en-US", "Meeting Analyzer", "Decisions and action items"),
+        ("de-DE", "会议分析", "整理决议与待办"),
+    ],
+)
+def test_the_picker_reads_each_field_in_the_users_language(locale, name, description) -> None:
+    """The maps are picker copy; ``description`` itself is the model's
+    trigger text and only the last resort."""
+    skill = _official(
+        display_name="会议分析",
+        display_name_i18n={"zh-CN": "会议分析", "zh-HK": "會議分析", "en-US": "Meeting Analyzer"},
+        description="Use when the user shares meeting notes.",
+        description_i18n={
+            "zh-CN": "整理决议与待办",
+            "zh-HK": "整理決議與待辦",
+            "en-US": "Decisions and action items",
+        },
+    )
+
+    response = public_skill._to_response(
+        skill, enabled=True, locale=localized_text.normalize_locale(locale)
+    )
+
+    assert (response.display_name, response.description) == (name, description)
 
 
 def test_turning_one_on_costs_nothing_and_so_is_not_counted() -> None:

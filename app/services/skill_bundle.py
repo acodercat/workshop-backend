@@ -112,6 +112,7 @@ class ParsedSkill:
     display_name: str
     display_name_i18n: dict[str, str] | None
     description: str
+    description_i18n: dict[str, str] | None
     icon: str | None
 
 
@@ -382,6 +383,7 @@ def _parse_skill_md_text(raw: str) -> ParsedSkill:
         display_name=display_name,
         display_name_i18n=display_name_i18n,
         description=description,
+        description_i18n=_extract_description_i18n(meta),
         icon=_extract_icon(meta),
     )
 
@@ -439,6 +441,20 @@ def _extract_display_name(meta: dict[str, Any], name: str) -> tuple[str, dict[st
     metadata = meta.get("metadata")
     raw = metadata.get("display_name") if isinstance(metadata, dict) else None
     return localized_text.parse(raw, name, max_chars=_MAX_DISPLAY_NAME_CHARS)
+
+
+def _extract_description_i18n(meta: dict[str, Any]) -> dict[str, str] | None:
+    """Read ``metadata.description``, a ``{locale: text}`` map of picker copy.
+
+    Only a map counts: the frontmatter ``description`` is already the one
+    text for every locale, and it is what the model reads, so a plain
+    string here would only be a second copy of it.
+    """
+    metadata = meta.get("metadata")
+    raw = metadata.get("description") if isinstance(metadata, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    return localized_text.clean_map(raw, max_chars=_MAX_DESCRIPTION_CHARS)
 
 
 def _extract_icon(meta: dict[str, Any]) -> str | None:

@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["skills"])
 
 
-def _to_response(skill: Skill, *, enabled: bool, display_name: str | None = None) -> SkillResponse:
+def _to_response(skill: Skill, *, enabled: bool, locale: str = DEFAULT_LOCALE) -> SkillResponse:
     """One skill as a user sees it — list, upload and PATCH replies alike.
 
     ``enabled`` is required rather than read off the row: it lives in
@@ -58,15 +58,16 @@ def _to_response(skill: Skill, *, enabled: bool, display_name: str | None = None
     ``api.admin.skill._to_skill_response``, which builds the console's
     view of the same row for the same reason.
 
-    ``display_name`` overrides the stored default where the caller has
-    already resolved it for a locale.
+    ``display_name`` and ``description`` are resolved for *locale* — a
+    field's locale map first, then its column (``localized_text.resolve``).
+    The maps themselves never leave the backend.
     """
     return SkillResponse(
         id=skill.id,
         origin=skill.origin,
         name=skill.name,
-        display_name=display_name or skill.display_name,
-        description=skill.description,
+        display_name=localized_text.resolve(skill.display_name, skill.display_name_i18n, locale),
+        description=localized_text.resolve(skill.description, skill.description_i18n, locale),
         bundle_size=skill.bundle_size,
         enabled=enabled,
         category_id=skill.category_id,
@@ -122,10 +123,10 @@ async def list_skills(
 
     SYSTEM skills are agent-only and never returned here.
 
-    ``display_name`` is resolved for the ``locale`` query param (the frontend
-    proxy forwards the app UI language): an OFFICIAL skill with a
-    ``display_name_i18n`` map returns its localized name, everything else the
-    stored default. The i18n map itself is never exposed.
+    ``display_name`` and ``description`` are resolved for the ``locale``
+    query param (the frontend proxy forwards the app UI language): a skill
+    with a locale map returns its localized text, everything else the
+    stored default. See ``_to_response``.
 
     Only live listings appear: a skill an operator has retired or not
     yet published is gone from here for everyone, including the users
@@ -155,13 +156,7 @@ async def list_skills(
     )
     result = await db.execute(stmt)
     return [
-        _to_response(
-            skill,
-            enabled=bool(preference_enabled),
-            display_name=localized_text.resolve(
-                skill.display_name, skill.display_name_i18n, resolved_locale
-            ),
-        )
+        _to_response(skill, enabled=bool(preference_enabled), locale=resolved_locale)
         for skill, preference_enabled in result.all()
     ]
 
@@ -255,6 +250,7 @@ async def update_skill(
             updates["display_name_i18n"] = None
         if body.description is not None:
             updates["description"] = body.description
+            updates["description_i18n"] = None
         await db.execute(sql_update(Skill).where(Skill.id == skill.id).values(**updates))
 
     if body.enabled is not None:
