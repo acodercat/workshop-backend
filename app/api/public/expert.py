@@ -84,4 +84,26 @@ def _fields(expert: Expert, skills: dict[str, Skill], locale: str) -> dict[str, 
         ],
         "starters": resolve_starters(expert.starters_i18n, locale),
         "ready": is_ready(expert, skills),
+        "search_text": _search_text(expert, skills),
     }
+
+
+def _search_text(expert: Expert, skills: dict[str, Skill]) -> str:
+    """The expert's name, title, description and skills' names, in every
+    language."""
+    texts = [
+        *_every_language(expert.display_name, expert.display_name_i18n),
+        *_every_language(expert.title, expert.title_i18n),
+        *_every_language(expert.description, expert.description_i18n),
+        *(
+            text
+            for name in expert.skills
+            if (skill := skills.get(name)) is not None
+            for text in _every_language(skill.display_name, skill.display_name_i18n)
+        ),
+    ]
+    return " ".join(dict.fromkeys(text for text in texts if text))
+
+
+def _every_language(default: str, i18n: dict[str, str] | None) -> list[str]:
+    return [default, *(i18n or {}).values()]

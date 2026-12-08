@@ -1555,18 +1555,14 @@ async def get_session_share(
     session_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> ShareResponse:
-    """Return the session's current share, or 404 if there isn't one."""
+) -> ShareResponse | None:
+    """Return the session's current share, or ``null`` if there isn't one —
+    a session never shared is a normal state for its owner, not an error."""
     await _get_or_404(db, session_id, current_user.id)
 
     stmt = select(SessionShare).where(SessionShare.session_id == session_id)
     share = (await db.execute(stmt)).scalar_one_or_none()
-    if share is None:
-        # A plain 404, not ``share_not_found``: that type tells a visitor
-        # their link is dead, and a session that has never been shared is
-        # a normal state for its owner.
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Share not found")
-    return ShareResponse.model_validate(share)
+    return None if share is None else ShareResponse.model_validate(share)
 
 
 @router.delete(

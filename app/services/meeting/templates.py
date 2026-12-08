@@ -195,9 +195,31 @@ async def copy(db: AsyncSession, user_id: int, template_id: str) -> SummaryTempl
                 "options": row.options,
             }
         )
-    # The copy keeps the title: it lands among the user's own templates,
-    # where they rename it if they want it told apart.
-    return await create(db, user_id, source)
+    taken = set(
+        await db.scalars(select(MeetingTemplate.title).where(MeetingTemplate.user_id == user_id))
+    )
+    return await create(
+        db, user_id, source.model_copy(update={"title": copy_title(source.title, taken)})
+    )
+
+
+# The longest title a template may have (``TemplateDraft.title``).
+_MAX_TITLE_CHARS = 120
+
+
+def copy_title(title: str, taken: set[str]) -> str:
+    """The title a copy of ``title`` gets: the same one while the user has no
+    template by it, else the first of ``title (2)``, ``title (3)``, … they
+    have not — so two copies of one template are told apart on the page."""
+    if title not in taken:
+        return title
+    number = 2
+    while True:
+        suffix = f" ({number})"
+        candidate = title[: _MAX_TITLE_CHARS - len(suffix)] + suffix
+        if candidate not in taken:
+            return candidate
+        number += 1
 
 
 async def remove(db: AsyncSession, user_id: int, template_id: str) -> None:

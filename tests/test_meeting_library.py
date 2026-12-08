@@ -15,7 +15,7 @@ from app.errors import (
 )
 from app.schemas.meeting_library import MAX_SECTIONS, TemplateDraft
 from app.services.meeting.template_import import import_template
-from app.services.meeting.templates import builtin_draft, builtin_templates
+from app.services.meeting.templates import builtin_draft, builtin_templates, copy_title
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
@@ -163,3 +163,17 @@ def test_guidance_must_cover_every_section() -> None:
 def test_unknown_template_options_are_refused() -> None:
     with pytest.raises(ValidationError):
         TemplateDraft(title="t", sections=["a"], options={"colour": "red"})
+
+
+def test_a_copy_keeps_its_title_until_the_user_has_one_by_it() -> None:
+    assert copy_title("通用会议概要", {"決策與行動"}) == "通用会议概要"
+    assert copy_title("通用会议概要", {"通用会议概要"}) == "通用会议概要 (2)"
+    assert copy_title("通用会议概要", {"通用会议概要", "通用会议概要 (2)"}) == "通用会议概要 (3)"
+
+
+def test_a_numbered_copy_title_stays_within_the_title_limit() -> None:
+    title = "長" * 120
+    copied = copy_title(title, {title})
+    assert len(copied) == 120
+    assert copied.endswith(" (2)")
+    TemplateDraft.model_validate({"title": copied, "sections": ["一"]})
