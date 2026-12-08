@@ -12,8 +12,8 @@ Only rows with no icon are touched, so an icon an operator has since chosen
 survives a re-run. Dry-run by default (prints what would change); pass
 ``--apply`` to write.
 
-    uv run python -m scripts.backfill_official_skill_icons           # preview
-    uv run python -m scripts.backfill_official_skill_icons --apply   # commit
+    uv run python -m scripts.archive.backfill_official_skill_icons           # preview
+    uv run python -m scripts.archive.backfill_official_skill_icons --apply   # commit
 """
 
 from __future__ import annotations
