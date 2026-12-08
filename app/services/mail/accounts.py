@@ -104,15 +104,14 @@ async def owned_providers(
     wanted = set(ids)
     if not wanted:
         return {}
-    owned = dict(
-        (
-            await db.execute(
-                select(MailAccount.id, MailAccount.provider).where(
-                    MailAccount.id.in_(wanted), MailAccount.user_id == user_id
-                )
-            )
-        ).tuples()
+    rows = await db.execute(
+        select(MailAccount.id, MailAccount.provider).where(
+            MailAccount.id.in_(wanted), MailAccount.user_id == user_id
+        )
     )
+    # ``.all()`` first: a result has ``keys()`` (its column names), so
+    # ``dict()`` would take it for a mapping and index it.
+    owned = dict(rows.tuples().all())
     if owned.keys() != wanted:
         raise MailAccountNotFoundError("Mailbox not found")
     return owned
