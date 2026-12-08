@@ -33,12 +33,13 @@ from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.services.expert_definition import ExpertDefinitionError, ParsedExpert, parse_expert_md
 
 
-async def _live_platform_skills(db: AsyncSession) -> set[str]:
-    """Names an expert may carry: live SYSTEM and OFFICIAL skills."""
+async def _live_official_skills(db: AsyncSession) -> set[str]:
+    """Names an expert may carry: live OFFICIAL skills. A SYSTEM skill is
+    on in every turn already, so naming one would add nothing — and the
+    experts page could not show it."""
     rows = await db.scalars(
         select(Skill.name).where(
-            Skill.origin.in_((SkillOrigin.SYSTEM, SkillOrigin.OFFICIAL)),
-            Skill.status == SkillStatus.PUBLISHED,
+            Skill.origin == SkillOrigin.OFFICIAL, Skill.status == SkillStatus.PUBLISHED
         )
     )
     return set(rows)
@@ -69,7 +70,7 @@ async def main(args: argparse.Namespace) -> int:
         return 1
 
     async with AsyncSessionLocal() as db:
-        live = await _live_platform_skills(db)
+        live = await _live_official_skills(db)
         missing = {
             expert.name: sorted(set(expert.skills) - live)
             for expert in parsed
@@ -77,7 +78,9 @@ async def main(args: argparse.Namespace) -> int:
         }
         if missing:
             for name, skills in missing.items():
-                print(f"❌ {name}: no live skill named {', '.join(skills)}", file=sys.stderr)
+                print(
+                    f"❌ {name}: no live OFFICIAL skill named {', '.join(skills)}", file=sys.stderr
+                )
             return 1
 
         existing = {

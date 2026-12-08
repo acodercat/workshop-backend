@@ -137,6 +137,26 @@ class TestTheSharedShape:
         assert localized_text.resolve(default, i18n, EN) == "Writer"
 
 
+class TestStrictParsing:
+    """For files a script loads: what loads is exactly what was written."""
+
+    def test_reads_like_parse(self):
+        assert localized_text.parse_strict({"zh-CN": "写作"}, "slug", max_chars=8) == (
+            "写作",
+            {"zh-CN": "写作"},
+        )
+        assert localized_text.parse_strict(None, "slug", max_chars=8) == ("slug", None)
+
+    @pytest.mark.parametrize(
+        "value",
+        [{}, {"de-DE": "Schreiben"}, {"zh-CN": "  "}, "x" * 9, 7],
+        ids=["empty-map", "unsupported-locale", "blank", "too-long", "not-text"],
+    )
+    def test_refuses_what_parse_would_trim_or_drop(self, value):
+        with pytest.raises(ValueError):
+            localized_text.parse_strict(value, "slug", max_chars=8)
+
+
 class TestTheEntryRowIsUntouched:
     def test_resolving_does_not_write_back(self):
         # The response is a copy; a resolver that assigned onto the ORM row

@@ -114,6 +114,7 @@ class ParsedSkill:
     description: str
     description_i18n: dict[str, str] | None
     icon: str | None
+    sort_order: int | None
 
 
 def validate_zip_structure(data: bytes) -> None:
@@ -385,6 +386,7 @@ def _parse_skill_md_text(raw: str) -> ParsedSkill:
         description=description,
         description_i18n=_extract_description_i18n(meta),
         icon=_extract_icon(meta),
+        sort_order=_extract_sort_order(meta),
     )
 
 
@@ -468,6 +470,18 @@ def _extract_icon(meta: dict[str, Any]) -> str | None:
     metadata = meta.get("metadata")
     icon = metadata.get("icon") if isinstance(metadata, dict) else None
     return icon if is_icon_name(icon) else None
+
+
+def _extract_sort_order(meta: dict[str, Any]) -> int | None:
+    """Read ``metadata.sort_order``, where the skills page lists the skill.
+
+    Presentation, so — like ``metadata.icon`` — a value that is not an
+    integer reads as absent rather than refusing the bundle. ``bool`` is an
+    ``int`` in Python; ``sort_order: yes`` is not position 1.
+    """
+    metadata = meta.get("metadata")
+    raw = metadata.get("sort_order") if isinstance(metadata, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
 
 
 def _first_nonempty_line(body: str) -> str:

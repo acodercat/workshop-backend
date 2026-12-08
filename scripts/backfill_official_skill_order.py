@@ -7,10 +7,12 @@ then MeetingOS' sequence, then the skills only we have, grouped by kind.
 MeetingOS' PPT / Word / Excel skills drive its own editor and have no
 listed counterpart here — ours are SYSTEM skills, always on, never listed.
 
-Positions step by 10, so the console can place a new skill between two
-without renumbering. A name not in the catalogue is reported and skipped.
-Going forward the console's ``sort_order`` is the path. Idempotent;
-dry-run by default, ``--apply`` to write.
+For the rows that exist: they were uploaded before ``SKILL.md`` could say
+``metadata.sort_order``. Going forward a bundle carries its own, and the
+console edits it — adding a NEW skill's position here is the wrong place.
+Positions step by 10, so one can go between two without renumbering. A
+name not in the catalogue is reported and skipped. Idempotent; dry-run by
+default, ``--apply`` to write.
 
     uv run python -m scripts.backfill_official_skill_order           # preview
     uv run python -m scripts.backfill_official_skill_order --apply   # commit

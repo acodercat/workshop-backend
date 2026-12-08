@@ -205,7 +205,7 @@ async def register_platform_skill_bundle(
 
     ``keep_listing`` ships new bytes under the listing the row already has:
     ``display_name`` / ``display_name_i18n`` / ``description`` /
-    ``description_i18n`` / ``icon`` stay as an operator curated them instead of being read from
+    ``description_i18n`` / ``icon`` / ``sort_order`` stay as an operator curated them instead of being read from
     ``SKILL.md``, as every console upload reads them.
 
     Raises the same typed kinds the user path does.
@@ -254,6 +254,10 @@ async def register_platform_skill_bundle(
         # operator chose. The console's PATCH is where an icon is cleared.
         if parsed.icon is not None:
             skill.icon = parsed.icon
+        # The same rule for the position: a bundle that does not say keeps
+        # the one an operator set on the console.
+        if parsed.sort_order is not None:
+            skill.sort_order = parsed.sort_order
     skill.bundle_key = bundle_key
     skill.bundle_size = len(data)
     if category_id is not None:

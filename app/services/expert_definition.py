@@ -10,7 +10,7 @@ under ``metadata`` as they do for a skill::
       display_name: {zh-CN: 数据分析师, zh-HK: 數據分析師, en-US: Data Analyst}
       title: {zh-CN: …, zh-HK: …, en-US: …}
       description: {zh-CN: …, zh-HK: …, en-US: …}
-      skills: [data-analysis, xlsx]
+      skills: [data-analysis, business-reporting]
       icon: chart-column
       sort_order: 2
       starters: {zh-CN: [ …, … ], zh-HK: [ … ], en-US: [ … ]}
@@ -123,17 +123,10 @@ def parse_expert_md(text: str) -> ParsedExpert:
 def _text(
     metadata: dict[str, Any], key: str, fallback: str, max_chars: int
 ) -> tuple[str, dict[str, str] | None]:
-    """A display field: one string, or ``{locale: text}`` in supported locales."""
-    raw = metadata.get(key)
-    texts = raw.items() if isinstance(raw, dict) else [(None, raw)] if raw is not None else []
-    for locale, text in texts:
-        if locale is not None and locale not in localized_text.SUPPORTED_LOCALES:
-            raise ExpertDefinitionError(f"metadata.{key}: {locale!r} is not a supported locale")
-        if not isinstance(text, str) or not text.strip():
-            raise ExpertDefinitionError(f"metadata.{key} must be non-empty text")
-        if len(text.strip()) > max_chars:
-            raise ExpertDefinitionError(f"metadata.{key} is over {max_chars} characters")
-    return localized_text.parse(raw, fallback)
+    try:
+        return localized_text.parse_strict(metadata.get(key), fallback, max_chars=max_chars)
+    except ValueError as exc:
+        raise ExpertDefinitionError(f"metadata.{key} {exc}") from exc
 
 
 def _skills(raw: Any) -> list[str]:

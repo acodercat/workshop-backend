@@ -77,6 +77,34 @@ def parse(
     return fallback, None
 
 
+def parse_strict(value: Any, fallback: str, *, max_chars: int) -> tuple[str, dict[str, str] | None]:
+    """:func:`parse` for text an operator wrote into a file a script loads,
+    where a bad value is a mistake to report rather than something to trim
+    or drop: what loads is then exactly what was written.
+
+    Raises:
+        ValueError: an empty map, an unsupported locale, blank text, or text
+            over *max_chars*. The message reads after the field's name.
+    """
+    if value is None:
+        return fallback, None
+    if isinstance(value, dict):
+        if not value:
+            raise ValueError("is an empty map")
+        unsupported = [locale for locale in value if locale not in SUPPORTED_LOCALES]
+        if unsupported:
+            raise ValueError(f"has an unsupported locale: {unsupported[0]!r}")
+        texts = list(value.values())
+    else:
+        texts = [value]
+    for text in texts:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("must be non-empty text")
+        if len(text.strip()) > max_chars:
+            raise ValueError(f"is over {max_chars} characters")
+    return parse(value, fallback)
+
+
 def clean_map(
     value: dict[str, str] | None, *, max_chars: int | None = None
 ) -> dict[str, str] | None:

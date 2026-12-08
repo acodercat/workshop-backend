@@ -14,8 +14,12 @@ from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.services import skill_registration
 
 
-def _skill_zip(name: str = "renamed", *, icon: str | None = None) -> bytes:
-    metadata = f"metadata:\n  icon: {icon}\n" if icon else ""
+def _skill_zip(
+    name: str = "renamed", *, icon: str | None = None, sort_order: int | None = None
+) -> bytes:
+    fields = {"icon": icon, "sort_order": sort_order}
+    lines = "".join(f"  {key}: {value}\n" for key, value in fields.items() if value is not None)
+    metadata = f"metadata:\n{lines}" if lines else ""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("SKILL.md", f"---\nname: {name}\n{metadata}---\nbody")
@@ -131,9 +135,10 @@ async def test_keep_listing_keeps_a_curated_listing_over_the_bundles(monkeypatch
     assert skill.status is SkillStatus.PUBLISHED
 
 
-async def test_a_platform_reupload_without_an_icon_keeps_the_rows(monkeypatch):
-    """The platform bundles predate ``metadata.icon``: re-uploading one must
-    not wipe the icon an operator chose, while a bundle that names one wins."""
+async def test_a_platform_reupload_without_an_icon_or_position_keeps_the_rows(monkeypatch):
+    """The platform bundles predate ``metadata.icon`` and ``sort_order``:
+    re-uploading one must not wipe what an operator chose, while a bundle
+    that names one wins."""
     monkeypatch.setattr(skill_registration.file_storage, "upload", lambda policy, key, data: None)
     existing = Skill(
         user_id=None,
@@ -142,6 +147,7 @@ async def test_a_platform_reupload_without_an_icon_keeps_the_rows(monkeypatch):
         display_name="pdf",
         description="d",
         icon="file-pen",
+        sort_order=30,
         bundle_key="official/pdf/old/pdf.zip",
         bundle_size=1,
         status=SkillStatus.PUBLISHED,
@@ -153,12 +159,12 @@ async def test_a_platform_reupload_without_an_icon_keeps_the_rows(monkeypatch):
     await skill_registration.register_platform_skill_bundle(
         db, origin=SkillOrigin.OFFICIAL, filename="pdf.zip", data=_skill_zip("pdf")
     )
-    assert existing.icon == "file-pen"
+    assert (existing.icon, existing.sort_order) == ("file-pen", 30)
 
     await skill_registration.register_platform_skill_bundle(
         db,
         origin=SkillOrigin.OFFICIAL,
         filename="pdf.zip",
-        data=_skill_zip("pdf", icon="telescope"),
+        data=_skill_zip("pdf", icon="telescope", sort_order=10),
     )
-    assert existing.icon == "telescope"
+    assert (existing.icon, existing.sort_order) == ("telescope", 10)

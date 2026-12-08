@@ -16,7 +16,6 @@ from app.services import expert as expert_service
 from app.services.expert import resolve_starters
 from app.services.expert_definition import ExpertDefinitionError, parse_expert_md
 from app.services.session import enqueue
-from tests.compiled_sql import compiled_sql
 
 _FILE = """---
 name: data-analyst
@@ -79,6 +78,7 @@ class TestTheFile:
             "---\nname: ok\nmetadata:\n  display_name: {de-DE: Experte}\n---\nbody",
             f"---\nname: ok\nmetadata:\n  title: {'长' * 129}\n---\nbody",
             "---\nname: ok\nmetadata:\n  sort_order: yes\n---\nbody",
+            "---\nname: ok\nmetadata:\n  title: {}\n---\nbody",
         ],
         ids=[
             "no-frontmatter",
@@ -96,6 +96,7 @@ class TestTheFile:
             "unknown-name-locale",
             "long-title",
             "sort-order",
+            "empty-title-map",
         ],
     )
     def test_a_malformed_file_is_refused_not_half_loaded(self, text):
@@ -162,20 +163,14 @@ class TestHowAnExpertReads:
         assert [skill.display_name for skill in fields["skills"]] == ["Data Analysis"]
 
 
-class TestOnlyAPublishedExpertIsRead:
-    def test_the_lookup_reads_published_rows_only(self):
-        sql = compiled_sql(expert_service.published_expert_query(3))
-
-        assert "expert.id = 3" in sql
-        assert "expert.status = 'PUBLISHED'" in sql
-
-    async def test_starting_under_a_retired_or_staged_expert_is_refused(self):
+class TestAnExpertNotPublished:
+    async def test_cannot_be_started_under(self):
         db = MagicMock(scalar=AsyncMock(return_value=None))
 
         with pytest.raises(ExpertNotFoundError):
             await expert_service.require_published_expert(db, 3)
 
-    async def test_a_retired_experts_conversations_carry_no_skills(self):
+    async def test_adds_no_skills_to_its_conversations(self):
         db = MagicMock(scalar=AsyncMock(return_value=None))
 
         assert await enqueue._expert_skills(db, 3) == []

@@ -527,6 +527,16 @@ class TestTheFrontmatterIsReadNarrowly:
         parsed = parse_skill_md(f"---\nname: ok\nmetadata:\n  icon: {icon}\n---\nBody.\n".encode())
         assert parsed.icon is None
 
+    def test_metadata_sort_order_is_read(self):
+        parsed = parse_skill_md(b"---\nname: ok\nmetadata:\n  sort_order: 20\n---\nBody.\n")
+        assert parsed.sort_order == 20
+
+    @pytest.mark.parametrize("value", ["yes", "'20'", "1.5", "[1]"])
+    def test_a_sort_order_that_is_not_an_integer_reads_as_none(self, value):
+        """Presentation, like the icon: it must not refuse a good bundle."""
+        text = f"---\nname: ok\nmetadata:\n  sort_order: {value}\n---\nBody.\n"
+        assert parse_skill_md(text.encode()).sort_order is None
+
     def test_an_oversized_frontmatter_is_refused_before_it_is_parsed(self):
         padding = "x" * (_MAX_FRONTMATTER_BYTES + 1)
         with pytest.raises(SkillFrontmatterInvalidError, match="frontmatter is over"):

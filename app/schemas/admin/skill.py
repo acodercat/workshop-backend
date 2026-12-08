@@ -86,6 +86,8 @@ class SkillUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = Field(default=None, min_length=1, max_length=1024)
     status: SkillStatus | None = None
+    # Where the skills page lists it, ascending; ties newest first.
+    sort_order: int | None = None
     # The fields where an explicit ``null`` means "clear" rather than
     # "leave alone": retiring a category, or correcting a skill filed
     # under the wrong one, are ordinary operator moves that this
@@ -94,7 +96,6 @@ class SkillUpdate(BaseModel):
     # ``model_fields_set`` to tell the two apart.
     category_id: int | None = None
     icon: IconName | None = None
-    sort_order: int | None = None
 
     @model_validator(mode="after")
     def _at_least_one_change(self) -> "SkillUpdate":
