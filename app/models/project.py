@@ -31,7 +31,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import TIMESTAMP, ForeignKey, Index, Integer, String, Text, Uuid, text
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
@@ -58,18 +57,6 @@ class Project(Base):
     # the name's shape is checked here: which icons exist is the client's
     # catalog, so adding one is a frontend change.
     icon: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    # Skill *names* every turn in the project carries, on top of the turn's
-    # own picks — the shape ``schedule.skills`` stores, and re-resolved the
-    # same way at each enqueue (``filter_invokable_skills``), so a skill
-    # retired or deleted since drops out with no write here. The project's
-    # Connectors are ``project_mcp_server``: a default for new sessions, not
-    # something every turn carries (see that module).
-    skills: Mapped[list[str]] = mapped_column(
-        JSONB,
-        nullable=False,
-        server_default=text("'[]'::jsonb"),
-        default=list,
-    )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
