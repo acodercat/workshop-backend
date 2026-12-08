@@ -604,6 +604,15 @@ class ProjectNotFoundError(AppError):
     error_type = "project_not_found"
 
 
+class ProjectArchivedError(AppError):
+    """The project is archived, and nothing new goes into an archived
+    project — a session, a file, a schedule's runs. Cleared by restoring
+    it."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_archived"
+
+
 class ProjectLimitError(AppError):
     """The caller is at the per-account cap on live projects. Cleared by
     deleting one."""

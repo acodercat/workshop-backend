@@ -283,14 +283,16 @@ class TestProject:
     """The project a firing's session is created in."""
 
     @staticmethod
-    def _projects(monkeypatch, *, live: bool) -> list[dict]:
+    def _projects(monkeypatch, *, state: str = "live") -> list[dict]:
+        """``state``: ``live``, ``archived`` or ``deleted``."""
         lookups: list[dict] = []
 
         async def fake_require_owned_project(_db, **kwargs):
             lookups.append(kwargs)
-            if not live:
+            if state == "deleted":
                 raise ProjectNotFoundError("Project not found.")
-            return SimpleNamespace(id=kwargs["project_id"])
+            archived_at = datetime.now(UTC) if state == "archived" else None
+            return SimpleNamespace(id=kwargs["project_id"], archived_at=archived_at)
 
         monkeypatch.setattr(
             schedule_dispatcher.project_ownership,
@@ -305,7 +307,7 @@ class TestProject:
         project_id = uuid4()
         schedule = _schedule(project_id=project_id)
         _, calls = _patch(monkeypatch, schedule)
-        lookups = self._projects(monkeypatch, live=True)
+        lookups = self._projects(monkeypatch)
 
         await schedule_dispatcher._process_one(7, redis=None)
 
@@ -317,7 +319,19 @@ class TestProject:
         # still runs, outside any project.
         schedule = _schedule(project_id=uuid4())
         _, calls = _patch(monkeypatch, schedule)
-        self._projects(monkeypatch, live=False)
+        self._projects(monkeypatch, state="deleted")
+
+        await schedule_dispatcher._process_one(7, redis=None)
+
+        assert calls["build"][0]["project_id"] is None
+        assert len(calls["queue"]) == 1
+
+    async def test_an_archived_project_runs_in_none(self, monkeypatch):
+        # Nothing new goes into an archived project; the occurrence still
+        # runs, outside it, as for a deleted one.
+        schedule = _schedule(project_id=uuid4())
+        _, calls = _patch(monkeypatch, schedule)
+        self._projects(monkeypatch, state="archived")
 
         await schedule_dispatcher._process_one(7, redis=None)
 

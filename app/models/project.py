@@ -81,6 +81,13 @@ class Project(Base):
     # recently pinned first. Pinning is not a change to the project, so it
     # leaves ``updated_at`` alone.
     pinned_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # When the owner archived the project; NULL = in use. An archived
+    # project keeps everything it holds and its sessions stay where they
+    # are, but nothing new goes into it — no session created or moved in,
+    # no file added, no schedule run in it — until it is restored
+    # (``ownership.require_open_project``). Archiving unpins it, and is no
+    # more a change to the project than pinning, so ``updated_at`` stays.
+    archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     # Soft-delete tombstone. NULL = live.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 

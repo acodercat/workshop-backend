@@ -66,12 +66,15 @@ class ProjectUpdate(BaseModel):
     """Body of ``PATCH /api/projects/{id}``. ``None`` leaves a field alone.
 
     ``pinned``: ``True`` pins the project, ``False`` unpins it.
+    ``archived``: ``True`` archives the project (and unpins it), ``False``
+    restores it.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     instructions: str | None = Field(default=None, max_length=_INSTRUCTIONS_MAX_LENGTH)
     icon: IconName | None = None
     pinned: bool | None = None
+    archived: bool | None = None
     # Each replaces the whole set; ``None`` leaves it alone.
     skills: list[str] | None = Field(default=None, max_length=SKILLS_MAX)
     connectors: list[int] | None = Field(default=None, max_length=CONNECTORS_MAX)
@@ -91,6 +94,8 @@ class ProjectResponse(BaseModel):
     updated_at: datetime
     # When the owner pinned the project; ``None`` = not pinned.
     pinned_at: datetime | None
+    # When the owner archived the project; ``None`` = in use.
+    archived_at: datetime | None
     # ``skills`` reads straight off the row; ``connectors`` is assembled by
     # the endpoint from ``project_mcp_server``, like a schedule's.
     skills: list[str]

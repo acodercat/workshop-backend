@@ -47,6 +47,7 @@ from app.errors import (
     ConcurrentTaskLimitError,
     InsufficientCreditsError,
     ModelUnavailableError,
+    ProjectArchivedError,
     ProjectNotFoundError,
     UnconfiguredTierError,
 )
@@ -531,7 +532,8 @@ async def _enqueue(
 
 async def _project_to_run_in(db: AsyncSession, schedule: Schedule) -> uuid.UUID | None:
     """The project the occurrence's session is created in: the schedule's,
-    while it is live, and none once it is deleted (see ``Schedule.project_id``).
+    while it is live and not archived, and none otherwise (see
+    ``Schedule.project_id``).
 
     Locked, as every write that creates a session in a project locks it
     first, so the project cannot be deleted before the session lands in it.
@@ -542,10 +544,10 @@ async def _project_to_run_in(db: AsyncSession, schedule: Schedule) -> uuid.UUID 
     if schedule.project_id is None:
         return None
     try:
-        project = await project_ownership.require_owned_project(
+        project = await project_ownership.require_open_project(
             db, user_id=schedule.user_id, project_id=schedule.project_id, for_update=True
         )
-    except ProjectNotFoundError:
+    except (ProjectNotFoundError, ProjectArchivedError):
         return None
     return project.id
 

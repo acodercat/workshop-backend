@@ -385,7 +385,7 @@ async def create_schedule(
     if body.project_id is not None:
         # Unlocked: a schedule is not something a project holds, and one
         # left naming a project deleted meanwhile simply runs in none.
-        await project_ownership.require_owned_project(
+        await project_ownership.require_open_project(
             db, user_id=current_user.id, project_id=body.project_id
         )
     await _assert_row_headroom(db, current_user.id)
@@ -472,6 +472,12 @@ async def update_schedule(
         )
 
     schedule = await _get_or_404(db, schedule_id, current_user.id, for_update=True)
+    if moving and body.project_id not in (None, schedule.project_id):
+        # Only a move into the project: an edit that keeps an archived one
+        # named — every save of the form sends it — must not be refused.
+        await project_ownership.require_open_project(
+            db, user_id=current_user.id, project_id=body.project_id
+        )
     activating = lifecycle.apply_owner_edit(
         schedule, recurrence=body.recurrence, status=body.status, now=datetime.now(UTC)
     )

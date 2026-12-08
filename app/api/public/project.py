@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
 from app.common.pagination import paginate
-from app.errors import ProjectLimitError
+from app.errors import ProjectArchivedError, ProjectLimitError
 from app.models.project import Project
 from app.models.session import Session
 from app.models.user import User
@@ -53,9 +53,14 @@ _MAX_PROJECTS_PER_USER = 100
 
 
 def _live_projects(user_id: int) -> ColumnElement[bool]:
-    """The caller's live projects — what the list shows and what the cap
-    counts, so the two cannot disagree about which projects there are."""
+    """The caller's live projects, archived or not — what the cap counts,
+    and what the list narrows to one side of, so the two cannot disagree
+    about which projects there are."""
     return (Project.user_id == user_id) & Project.deleted_at.is_(None)
+
+
+# Not activity on the project: they leave ``updated_at`` alone.
+_NOT_ACTIVITY = frozenset({"pinned", "archived"})
 
 
 async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
@@ -126,12 +131,17 @@ async def create_project(
 async def list_projects(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    archived: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[ProjectResponse]:
-    """The caller's live projects, most recently updated first."""
-    live = _live_projects(current_user.id)
-    base = select(Project).where(live).order_by(Project.updated_at.desc())
+    """The caller's projects in use, most recently updated first; with
+    ``archived``, the archived ones, most recently archived first."""
+    live = _live_projects(current_user.id) & (
+        Project.archived_at.is_not(None) if archived else Project.archived_at.is_(None)
+    )
+    order = Project.archived_at.desc() if archived else Project.updated_at.desc()
+    base = select(Project).where(live).order_by(order)
     total = (await db.execute(select(func.count(Project.id)).where(live))).scalar() or 0
     rows = (await db.execute(paginate(base, page, page_size))).scalars().all()
     connectors = await project_connectors.configured_ids_by_project(
@@ -165,13 +175,20 @@ async def update_project(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectResponse:
     """Rename a project, replace its instructions, icon, skills or
-    Connectors, or pin or unpin it. ``None`` leaves a field alone.
+    Connectors, pin or unpin it, or archive or restore it. ``None`` leaves a
+    field alone.
 
-    Re-pinning a pinned project keeps its place among the pinned.
+    Re-pinning a pinned project keeps its place among the pinned. Archiving
+    unpins, and an archived project cannot be pinned (409
+    ``project_archived``): pinning is for the projects in use.
     """
     project = await project_ownership.require_owned_project(
         db, user_id=current_user.id, project_id=project_id
     )
+    archived = project.archived_at is not None if body.archived is None else body.archived
+    if body.pinned and archived:
+        # Pinning is for the projects in use.
+        raise ProjectArchivedError("An archived project cannot be pinned.")
     if body.connectors is not None:
         connector_ids = await connector_ownership.require_owned_connectors(
             db, user_id=current_user.id, ids=body.connectors
@@ -188,11 +205,15 @@ async def update_project(
         project.instructions = body.instructions
     if body.icon is not None:
         project.icon = body.icon
-    if body.pinned is not None and body.pinned != (project.pinned_at is not None):
+    if archived != (project.archived_at is not None):
+        project.archived_at = func.now() if archived else None
+    if archived:
+        project.pinned_at = None
+    elif body.pinned is not None and body.pinned != (project.pinned_at is not None):
         project.pinned_at = func.now() if body.pinned else None
-    if body.model_fields_set == {"pinned"}:
-        # Pinning is not a change to the project. Set to itself, or
-        # ``onupdate`` would stamp now() and lift it to the top of the list.
+    if body.model_fields_set <= _NOT_ACTIVITY:
+        # Not a change to the project. Set to itself, or ``onupdate`` would
+        # stamp now() and lift it to the top of the list.
         project.updated_at = Project.updated_at
     await db.commit()
     await db.refresh(project)
@@ -271,7 +292,7 @@ async def add_project_file(
     storage; a concurrent add to the same project waits that long, which
     is the price of an exact version and cap.
     """
-    project = await project_ownership.require_owned_project(
+    project = await project_ownership.require_open_project(
         db, user_id=current_user.id, project_id=project_id, for_update=True
     )
     file = await project_files.add(db, project, body)

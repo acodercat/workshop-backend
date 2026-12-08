@@ -265,7 +265,10 @@ class Schedule(Base):
     # its session goes into, and a delete that locked the project and then
     # the schedule would be the opposite order. A deleted project is never
     # restored, so naming one means naming none: the dispatcher creates the
-    # session outside any project, and the API reports ``null``.
+    # session outside any project, and the API reports ``null``. An archived
+    # project stays named and reported, so an edit does not drop it, but the
+    # dispatcher runs outside it until it is restored: nothing new goes into
+    # an archived project.
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )
