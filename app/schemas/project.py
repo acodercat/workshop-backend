@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.common.icon_name import IconName
 from app.common.text import printable
 from app.models.project_file import ProjectFileOrigin
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
@@ -13,10 +14,6 @@ from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 # project carries these in its system prompt, so this bounds a cost paid on
 # every turn, not just storage.
 _INSTRUCTIONS_MAX_LENGTH = 8000
-
-# An icon is named, not drawn, here: a lowercase kebab-case name from the
-# client's catalog (``project.icon``).
-_ICON_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
 def _checked_name(value: str | None) -> str | None:
@@ -52,7 +49,7 @@ class ProjectCreate(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=100)
     instructions: str = Field(default="", max_length=_INSTRUCTIONS_MAX_LENGTH)
-    icon: str | None = Field(default=None, max_length=32, pattern=_ICON_PATTERN)
+    icon: IconName | None = None
     # Skill names every turn in the project carries, as ``ScheduleCreate``'s:
     # names that no longer resolve are dropped at each turn rather than
     # rejected here — a project outlives the skills it names.
@@ -73,7 +70,7 @@ class ProjectUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     instructions: str | None = Field(default=None, max_length=_INSTRUCTIONS_MAX_LENGTH)
-    icon: str | None = Field(default=None, max_length=32, pattern=_ICON_PATTERN)
+    icon: IconName | None = None
     pinned: bool | None = None
     # Each replaces the whole set; ``None`` leaves it alone.
     skills: list[str] | None = Field(default=None, max_length=SKILLS_MAX)

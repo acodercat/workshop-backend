@@ -81,6 +81,7 @@ def _to_skill_response(
         status=skill.status,
         bundle_size=skill.bundle_size,
         category_id=skill.category_id,
+        icon=skill.icon,
         user_id=skill.user_id,
         owner_username=owner_username,
         owner_name=owner_name,
@@ -227,10 +228,11 @@ async def update_skill(ctx: StaffContext, skill_id: int, body: SkillUpdate) -> S
     owner_username, owner_name = await user_service.owner_identity(ctx.db, skill.user_id)
 
     fields = body.model_dump(exclude_none=True)
-    # Put back the one field whose explicit ``null`` is an instruction
-    # rather than a default — see ``SkillUpdate.category_id``.
-    if "category_id" in body.model_fields_set:
-        fields["category_id"] = body.category_id
+    # Put back the fields whose explicit ``null`` is an instruction rather
+    # than a default — see ``SkillUpdate.category_id``.
+    for field in ("category_id", "icon"):
+        if field in body.model_fields_set:
+            fields[field] = getattr(body, field)
 
     # Not left to the foreign key: an ``IntegrityError`` would reach the
     # operator as the generic 409 rather than naming the missing category.

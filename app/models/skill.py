@@ -49,6 +49,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
+from app.common.icon_name import ICON_NAME_MAX_LENGTH
 from app.database import Base
 
 
@@ -156,6 +157,11 @@ class Skill(Base):
         ForeignKey("skill_category.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # The icon the client draws for the skill, by name (see
+    # ``app.common.icon_name``). Part of the listing, like ``display_name``:
+    # read from the bundle's ``SKILL.md`` ``metadata.icon`` and editable on
+    # the console. NULL draws the client's default.
+    icon: Mapped[str | None] = mapped_column(String(ICON_NAME_MAX_LENGTH), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,

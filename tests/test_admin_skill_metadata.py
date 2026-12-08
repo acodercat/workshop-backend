@@ -185,3 +185,27 @@ def test_a_users_own_skill_can_still_have_its_metadata_edited() -> None:
 
     assert response.status_code == 200
     assert skill.display_name == "Renamed"
+
+
+def test_an_icon_is_set_and_an_explicit_null_clears_it() -> None:
+    """``null`` is "back to the default icon", not "leave alone" — the same
+    tri-state as ``category_id``."""
+    skill = _skill()
+    db = _FakeDb(skill)
+    client = _client(db)
+
+    assert client.patch("/skills/5", json={"icon": "file-pen"}).json()["icon"] == "file-pen"
+    assert skill.icon == "file-pen"
+
+    assert client.patch("/skills/5", json={"icon": None}).json()["icon"] is None
+    assert skill.icon is None
+    assert db.commits == 2
+
+
+def test_an_icon_that_is_not_a_name_is_refused() -> None:
+    db = _FakeDb(_skill())
+
+    response = _client(db).patch("/skills/5", json={"icon": "File Pen"})
+
+    assert response.status_code == 422
+    assert db.commits == 0

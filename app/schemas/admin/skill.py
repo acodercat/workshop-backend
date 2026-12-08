@@ -10,6 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.common.icon_name import IconName
 from app.models.skill import SkillOrigin, SkillStatus
 
 PlatformSkillOrigin = Literal["SYSTEM", "OFFICIAL"]
@@ -48,6 +49,8 @@ class SkillResponse(BaseModel):
     # rows. ``None`` on a ``CUSTOM`` upload, which lives behind the
     # pinned personal tab and is not the platform's to classify.
     category_id: int | None
+    # A name from the client's icon catalog; ``None`` draws its default.
+    icon: str | None
     user_id: int | None
     owner_username: str | None
     owner_name: str | None
@@ -75,18 +78,20 @@ class SkillUpdate(BaseModel):
     Every field is optional and a ``None`` is "leave alone", so one
     endpoint serves a rename, a re-description and a publish without a
     caller having to resend what it is not changing — ``category_id``
-    excepted, below.
+    and ``icon`` excepted, below.
     """
 
     display_name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = Field(default=None, min_length=1, max_length=1024)
     status: SkillStatus | None = None
-    # The one field where an explicit ``null`` means "clear" rather than
+    # The fields where an explicit ``null`` means "clear" rather than
     # "leave alone": retiring a category, or correcting a skill filed
     # under the wrong one, are ordinary operator moves that this
-    # surface's general rule would leave no way to express.
-    # ``update_skill`` reads ``model_fields_set`` to tell the two apart.
+    # surface's general rule would leave no way to express — and so is
+    # going back to the default icon. ``update_skill`` reads
+    # ``model_fields_set`` to tell the two apart.
     category_id: int | None = None
+    icon: IconName | None = None
 
     @model_validator(mode="after")
     def _at_least_one_change(self) -> "SkillUpdate":

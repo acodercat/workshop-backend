@@ -33,6 +33,8 @@ class SkillResponse(BaseModel):
     # is an id the client cannot resolve. The id alone, never the name —
     # ``list_skill_categories`` explains why.
     category_id: int | None
+    # A name from the client's icon catalog; ``None`` draws its default.
+    icon: str | None
     created_at: datetime
     updated_at: datetime
 

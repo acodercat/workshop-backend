@@ -115,6 +115,7 @@ async def register_skill_bundle(
         display_name=parsed.display_name,
         display_name_i18n=parsed.display_name_i18n,
         description=parsed.description,
+        icon=parsed.icon,
         bundle_key=bundle_key,
         bundle_size=len(data),
         status=SkillStatus.PUBLISHED,
@@ -202,9 +203,9 @@ async def register_platform_skill_bundle(
     until someone files it.
 
     ``keep_listing`` ships new bytes under the listing the row already has:
-    ``display_name`` / ``display_name_i18n`` / ``description`` stay as an
-    operator curated them instead of being read from ``SKILL.md``, as every
-    console upload reads them.
+    ``display_name`` / ``display_name_i18n`` / ``description`` / ``icon``
+    stay as an operator curated them instead of being read from
+    ``SKILL.md``, as every console upload reads them.
 
     Raises the same typed kinds the user path does.
     """
@@ -245,6 +246,12 @@ async def register_platform_skill_bundle(
         skill.display_name = parsed.display_name
         skill.display_name_i18n = parsed.display_name_i18n
         skill.description = parsed.description
+        # A bundle that names no icon leaves the row's alone, as a ``None``
+        # ``category_id`` does: the platform bundles predate
+        # ``metadata.icon``, and re-uploading one must not wipe the icon an
+        # operator chose. The console's PATCH is where an icon is cleared.
+        if parsed.icon is not None:
+            skill.icon = parsed.icon
     skill.bundle_key = bundle_key
     skill.bundle_size = len(data)
     if category_id is not None:

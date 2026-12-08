@@ -502,6 +502,19 @@ class TestTheFrontmatterIsReadNarrowly:
         )
         assert parsed.display_name == "Shown Name"
 
+    def test_metadata_icon_is_read(self):
+        parsed = parse_skill_md(b"---\nname: ok\nmetadata:\n  icon: chart-pie\n---\nBody.\n")
+        assert parsed.icon == "chart-pie"
+
+    def test_no_metadata_icon_is_no_icon(self):
+        assert parse_skill_md(b"---\nname: ok\n---\nBody.\n").icon is None
+
+    @pytest.mark.parametrize("icon", ["Chart Pie", "chart_pie", "-pie", "[a, b]", "x" * 33])
+    def test_an_icon_that_is_not_a_name_reads_as_none_and_keeps_the_bundle(self, icon):
+        """Decoration: a bad value must not refuse an otherwise good bundle."""
+        parsed = parse_skill_md(f"---\nname: ok\nmetadata:\n  icon: {icon}\n---\nBody.\n".encode())
+        assert parsed.icon is None
+
     def test_an_oversized_frontmatter_is_refused_before_it_is_parsed(self):
         padding = "x" * (_MAX_FRONTMATTER_BYTES + 1)
         with pytest.raises(SkillFrontmatterInvalidError, match="frontmatter is over"):

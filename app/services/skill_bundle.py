@@ -38,6 +38,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Any
 
+from app.common.icon_name import is_icon_name
 from app.errors import (
     InvalidSkillBundleError,
     InvalidSkillNameError,
@@ -111,6 +112,7 @@ class ParsedSkill:
     display_name: str
     display_name_i18n: dict[str, str] | None
     description: str
+    icon: str | None
 
 
 def validate_zip_structure(data: bytes) -> None:
@@ -380,6 +382,7 @@ def _parse_skill_md_text(raw: str) -> ParsedSkill:
         display_name=display_name,
         display_name_i18n=display_name_i18n,
         description=description,
+        icon=_extract_icon(meta),
     )
 
 
@@ -436,6 +439,19 @@ def _extract_display_name(meta: dict[str, Any], name: str) -> tuple[str, dict[st
     metadata = meta.get("metadata")
     raw = metadata.get("display_name") if isinstance(metadata, dict) else None
     return localized_text.parse(raw, name, max_chars=_MAX_DISPLAY_NAME_CHARS)
+
+
+def _extract_icon(meta: dict[str, Any]) -> str | None:
+    """Read ``metadata.icon``, a name from the client's icon catalog.
+
+    Decoration, so a value that is not shaped like a name reads as absent
+    rather than refusing the bundle — the same leniency as an unusable
+    ``display_name``. Whether the client knows the name is the client's
+    business (see ``app.common.icon_name``).
+    """
+    metadata = meta.get("metadata")
+    icon = metadata.get("icon") if isinstance(metadata, dict) else None
+    return icon if is_icon_name(icon) else None
 
 
 def _first_nonempty_line(body: str) -> str:
