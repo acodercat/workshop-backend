@@ -502,6 +502,18 @@ class TestTheFrontmatterIsReadNarrowly:
         )
         assert parsed.display_name == "Shown Name"
 
+    def test_metadata_description_map_is_read_as_picker_copy(self):
+        parsed = parse_skill_md(
+            "---\nname: ok\ndescription: Use when asked.\nmetadata:\n  description:\n"
+            "    zh-HK: 粵英互譯\n    de-DE: Übersetzen\n---\nBody.\n".encode()
+        )
+        assert parsed.description == "Use when asked."
+        assert parsed.description_i18n == {"zh-HK": "粵英互譯"}
+
+    def test_a_plain_metadata_description_is_no_map(self):
+        parsed = parse_skill_md(b"---\nname: ok\nmetadata:\n  description: Same text\n---\nB.\n")
+        assert parsed.description_i18n is None
+
     def test_metadata_icon_is_read(self):
         parsed = parse_skill_md(b"---\nname: ok\nmetadata:\n  icon: chart-pie\n---\nBody.\n")
         assert parsed.icon == "chart-pie"

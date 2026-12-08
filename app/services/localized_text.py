@@ -32,8 +32,9 @@ from typing import Any
 
 # UI locales the app ships, mirrored from the frontend's next-intl config.
 # ``DEFAULT_LOCALE`` is the canonical fallback stored in the plain column and
-# used whenever a request locale is missing / unsupported / untranslated.
-SUPPORTED_LOCALES: tuple[str, ...] = ("zh-CN", "en-US")
+# used whenever a request locale is missing / unsupported / untranslated — so
+# a ``zh-HK`` request for text nobody translated reads the Simplified text.
+SUPPORTED_LOCALES: tuple[str, ...] = ("zh-CN", "zh-HK", "en-US")
 DEFAULT_LOCALE = "zh-CN"
 
 

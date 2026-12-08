@@ -103,13 +103,14 @@ def test_a_rename_clears_the_bundle_locale_map() -> None:
     assert skill.display_name_i18n is None
 
 
-def test_editing_only_the_description_leaves_the_locale_map() -> None:
-    skill = _skill()
+def test_editing_only_the_description_clears_only_its_own_map() -> None:
+    skill = _skill(description_i18n={"zh-CN": "读 PDF"})
     db = _FakeDb(skill)
 
     _client(db).patch("/skills/5", json={"description": "reads and writes pdfs"})
 
     assert skill.description == "reads and writes pdfs"
+    assert skill.description_i18n is None
     assert skill.display_name_i18n == {"zh": "PDF 工具"}
 
 

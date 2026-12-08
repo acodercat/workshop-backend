@@ -117,8 +117,14 @@ class TestTheSharedShape:
     def test_an_untranslated_locale_falls_back_to_the_default_language(self):
         assert localized_text.resolve("天眼查", {"zh-CN": "天眼查"}, "de-DE") == "天眼查"
 
+    def test_traditional_chinese_reads_its_own_text_else_the_simplified(self):
+        both = {"zh-CN": "会议分析", "zh-HK": "會議分析"}
+        assert localized_text.resolve("x", both, "zh-HK") == "會議分析"
+        assert localized_text.resolve("x", {"zh-CN": "会议分析"}, "zh-HK") == "会议分析"
+
     def test_a_request_locale_is_mapped_onto_one_we_ship(self):
         assert localized_text.normalize_locale("en-US") == "en-US"
+        assert localized_text.normalize_locale("zh-HK") == "zh-HK"
         assert localized_text.normalize_locale("de-DE") == DEFAULT_LOCALE
         assert localized_text.normalize_locale(None) == DEFAULT_LOCALE
 

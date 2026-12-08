@@ -246,11 +246,13 @@ async def update_skill(ctx: StaffContext, skill_id: int, body: SkillUpdate) -> S
 
     for field in changed:
         setattr(skill, field, fields[field])
-    # Clearing the map is not optional — see the invalidation rule
-    # in ``app.services.localized_text``. The bundle re-supplies it
-    # on the next upload, so nothing is lost for good here.
+    # Clearing a field's locale map is not optional — see the
+    # invalidation rule in ``app.services.localized_text``. The bundle
+    # re-supplies it on the next upload, so nothing is lost for good here.
     if "display_name" in changed:
         skill.display_name_i18n = None
+    if "description" in changed:
+        skill.description_i18n = None
     await ctx.db.commit()
 
     await ctx.db.refresh(skill)
