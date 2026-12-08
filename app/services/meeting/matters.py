@@ -24,6 +24,7 @@ from app.errors import MeetingMatterFullError, MeetingMatterNotFoundError
 from app.integrations.meeting.meetings import PAGE_SIZE
 from app.models.meeting_matter import MeetingMatter, MeetingMatterMember
 from app.schemas.meeting import (
+    MATTER_LIMIT,
     Matter,
     MatterLink,
     MatterList,
@@ -42,8 +43,6 @@ from app.services.meeting.topic_matching import TopicSeed, identify_topics, matc
 
 logger = logging.getLogger(__name__)
 
-# The most meetings one matter holds.
-MATTER_LIMIT = 20
 # How much of the user's list suggestions are looked for in: the newest
 # pages of "my meetings", as Meeting lists them, read one per request.
 SCAN_PAGES = 5
@@ -241,8 +240,10 @@ async def rename(db: AsyncSession, user_id: int, remote_id: str, title: str) -> 
 async def _drop_unlinked(db: AsyncSession, user_id: int) -> None:
     """Drop the user's matters left with fewer than two meetings: they
     link nothing."""
+    owned = select(MeetingMatter.id).where(MeetingMatter.user_id == user_id)
     linking = (
         select(MeetingMatterMember.matter_id)
+        .where(MeetingMatterMember.matter_id.in_(owned))
         .group_by(MeetingMatterMember.matter_id)
         .having(func.count() >= 2)
     )

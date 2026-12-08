@@ -1598,7 +1598,7 @@ class MeetingMinutesBackupNotFoundError(AppError):
 
 class MeetingMatterFullError(AppError):
     """A matter already holds as many meetings as one may
-    (:data:`app.services.meeting.matters.MATTER_LIMIT`)."""
+    (:data:`app.schemas.meeting.MATTER_LIMIT`)."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "meeting_matter_full"

@@ -16,7 +16,11 @@ MAX_SECTIONS = 20
 MAX_TABLE_FIELDS = 30
 MAX_GUIDANCE_LENGTH = 1000
 
-_Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+# The longest a template's title or section name may be.
+NAME_MAX_CHARS = 120
+_Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_CHARS)
+]
 
 
 class TemplateOptions(BaseModel):

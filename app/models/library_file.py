@@ -8,11 +8,12 @@ is stored once and may be bound many times, and nothing deletes it, so a
 file saved from a session outlives that session.
 
 **One live row per name.** ``uq_library_file_user_id_filename_live`` is the
-rule and its only enforcement: saving a name the library already has
-replaces it — the row before is soft-deleted in the same transaction — and
-a rename to a taken name is refused by the index, not by a read before the
-write. There are no versions: what the library holds under a name is the
-file last saved under it.
+rule and its only enforcement: saving a name the library already has is
+refused unless the save asks to replace it — then the row before is
+soft-deleted in the same transaction — and a rename to a taken name is
+refused by the index, not by a read before the write. There are no
+versions: what the library holds under a name is the file last saved
+under it.
 
 ``user_id`` is the owner. The upload quota and ``assert_files_owned_by``
 both read this table by owner and by key
@@ -22,8 +23,8 @@ both read this table by owner and by key
 (``published_at``): the public library lists it to every signed-in user,
 who may open it and reference it in a message — the one way a key someone
 else holds may be bound — until the owner takes it back. Only the owner
-changes it. A name's file keeps its place when it is replaced: a public
-file saved again stays public.
+changes it. A published file is never replaced: the owner takes it back
+first.
 """
 
 import uuid

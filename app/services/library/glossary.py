@@ -4,7 +4,8 @@ when it is saved to the library, and what its page reads and changes.
 An export is recognized by its root element, ``GlossaryInterface``; any
 other file, XML or not, is an ordinary library file. One that is an
 export but cannot be read is refused rather than kept as a file nobody can
-use as a glossary. The export's own counts (``NumOfCategory``,
+use as a glossary — except one over ``_MAX_BYTES``, which is not read and
+stays an ordinary file. The export's own counts (``NumOfCategory``,
 ``NumOfGlossary``) are checked against what it holds, so a truncated file
 is not taken for the whole list.
 

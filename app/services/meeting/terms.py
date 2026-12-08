@@ -23,6 +23,7 @@ from app.errors import (
     MeetingTermsFullError,
 )
 from app.models.meeting_library import MeetingTerm
+from app.models.user import User
 from app.schemas.meeting import TermCorrection, TermCorrections
 from app.schemas.meeting_library import (
     MAX_TERM_LENGTH,
@@ -58,6 +59,7 @@ async def list_terms(db: AsyncSession, user_id: int) -> TermList:
 
 
 async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
+    await _lock_terms(db, user_id)
     if await _count(db, user_id) >= MAX_TERMS:
         raise MeetingTermsFullError("The user keeps as many terms as one may.")
     await _require_distinct(db, user_id, draft)
@@ -70,6 +72,7 @@ async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
 
 
 async def update(db: AsyncSession, user_id: int, term_id: int, draft: TermDraft) -> Term:
+    await _lock_terms(db, user_id)
     row = await _owned(db, user_id, term_id)
     await _require_distinct(db, user_id, draft, term_id=term_id)
     row.text = draft.text
@@ -90,6 +93,7 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
     variants of one already kept are added to it. A line that would clash
     with another term is skipped. All or nothing — more terms than a user
     may keep refuses the whole paste."""
+    await _lock_terms(db, user_id)
     rows = {
         row.text: row
         for row in (
@@ -202,6 +206,13 @@ async def apply_corrections(
     }
     if contents:
         await hosted.save_transcript_text(ctx, remote_id, contents, revision=revision)
+
+
+async def _lock_terms(db: AsyncSession, user_id: int) -> None:
+    """Take the user's row for the rest of the transaction, so changes to
+    their terms run one at a time: the limit and the clash checks read
+    terms no one else is adding meanwhile."""
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
 async def _count(db: AsyncSession, user_id: int) -> int:
