@@ -15,8 +15,7 @@ from app.models.expert import Expert, ExpertStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.user import User
 from app.schemas.expert import ExpertDetailResponse, ExpertResponse, ExpertSkill
-from app.services.expert_definition import resolve_starters
-from app.services.experts import require_published_expert
+from app.services.expert import require_published_expert, resolve_starters
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale, resolve
 
 router = APIRouter(tags=["experts"])

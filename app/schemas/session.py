@@ -89,20 +89,15 @@ class SessionCreate(BaseModel):
     expert_id: int | None = None
 
     @model_validator(mode="after")
-    def _project_sessions_are_full(self) -> "SessionCreate":
-        # The agent reads a project's files from its sandbox, which a LITE
-        # session does not have. The composer never offers LITE in a
-        # project, so this is a client bug rather than a choice to honour.
-        if self.project_id is not None and self.agent_type is AgentType.LITE:
-            raise ValueError("A session in a project runs as FULL")
-        return self
-
-    @model_validator(mode="after")
-    def _expert_sessions_are_full(self) -> "SessionCreate":
-        # Only the sandbox harness reads an expert — its instructions and
-        # its skills — so under LITE it would silently be a plain chat.
-        if self.expert_id is not None and self.agent_type is AgentType.LITE:
-            raise ValueError("A session under an expert runs as FULL")
+    def _sandbox_sessions_are_full(self) -> "SessionCreate":
+        # Only the sandbox harness reads a project's files and an expert's
+        # instructions and skills; under LITE either would silently be a
+        # plain chat. The composer never offers LITE with them, so this is
+        # a client bug rather than a choice to honour.
+        if self.agent_type is AgentType.LITE and (
+            self.project_id is not None or self.expert_id is not None
+        ):
+            raise ValueError("A session in a project or under an expert runs as FULL")
         return self
 
 

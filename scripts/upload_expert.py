@@ -1,12 +1,14 @@
 """Load official experts from ``EXPERT.md`` files.
 
     uv run python -m scripts.upload_expert path/to/data-analyst/EXPERT.md
-    uv run python -m scripts.upload_expert experts/*/EXPERT.md --publish
+    uv run python -m scripts.upload_expert experts/*/EXPERT.md --status PUBLISHED
+    uv run python -m scripts.upload_expert experts/old/EXPERT.md --status RETIRED
 
 Idempotent by ``name``: loading a name that exists replaces its text,
 skills and starters in place, keeping its id (conversations point at it)
-and its status. A new expert lands ``STAGED`` — reaching nobody — unless
-``--publish`` is given. Experts list in the order they were first loaded,
+and its status. A new expert lands ``STAGED`` — reaching nobody. ``--status``
+sets every loaded expert's status; it is the only thing that changes one, so
+reloading a retired expert's text never brings it back by accident. Experts list in the order they were first loaded,
 so load a set in the order it should read.
 
 Every file is parsed and every skill it names checked before anything is
@@ -92,8 +94,8 @@ async def main(args: argparse.Namespace) -> int:
             else:
                 verb = "replaced"
             _apply(expert, definition)
-            if args.publish:
-                expert.status = ExpertStatus.PUBLISHED
+            if args.status is not None:
+                expert.status = args.status
             # Flushed one by one, so ids follow the files' order.
             await db.flush()
             print(f"  {verb} {definition.name} (id={expert.id}, {expert.status.value})")
@@ -106,7 +108,10 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="+", help="EXPERT.md files, in listing order")
     parser.add_argument(
-        "--publish", action="store_true", help="Publish them (a new expert is STAGED otherwise)."
+        "--status",
+        type=ExpertStatus,
+        choices=list(ExpertStatus),
+        help="Set their status (a new expert is STAGED, an existing one keeps its own).",
     )
     return parser.parse_args()
 

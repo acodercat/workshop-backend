@@ -95,13 +95,9 @@ def parse_expert_md(text: str) -> ParsedExpert:
     if len(instructions.encode("utf-8")) > _MAX_INSTRUCTIONS_BYTES:
         raise ExpertDefinitionError(f"the body is over {_MAX_INSTRUCTIONS_BYTES} bytes")
 
-    display_name, display_name_i18n = localized_text.parse(
-        metadata.get("display_name"), name, max_chars=_MAX_DISPLAY_NAME_CHARS
-    )
-    title, title_i18n = localized_text.parse(metadata.get("title"), "", max_chars=_MAX_TITLE_CHARS)
-    description, description_i18n = localized_text.parse(
-        metadata.get("description"), "", max_chars=_MAX_DESCRIPTION_CHARS
-    )
+    display_name, display_name_i18n = _text(metadata, "display_name", name, _MAX_DISPLAY_NAME_CHARS)
+    title, title_i18n = _text(metadata, "title", "", _MAX_TITLE_CHARS)
+    description, description_i18n = _text(metadata, "description", "", _MAX_DESCRIPTION_CHARS)
     icon = metadata.get("icon")
     if icon is not None and not is_icon_name(icon):
         raise ExpertDefinitionError(f"icon {icon!r} is not an icon name")
@@ -121,38 +117,61 @@ def parse_expert_md(text: str) -> ParsedExpert:
     )
 
 
+def _text(
+    metadata: dict[str, Any], key: str, fallback: str, max_chars: int
+) -> tuple[str, dict[str, str] | None]:
+    """A display field: one string, or ``{locale: text}`` in supported locales."""
+    raw = metadata.get(key)
+    texts = raw.items() if isinstance(raw, dict) else [(None, raw)] if raw is not None else []
+    for locale, text in texts:
+        if locale is not None and locale not in localized_text.SUPPORTED_LOCALES:
+            raise ExpertDefinitionError(f"metadata.{key}: {locale!r} is not a supported locale")
+        if not isinstance(text, str) or not text.strip():
+            raise ExpertDefinitionError(f"metadata.{key} must be non-empty text")
+        if len(text.strip()) > max_chars:
+            raise ExpertDefinitionError(f"metadata.{key} is over {max_chars} characters")
+    return localized_text.parse(raw, fallback)
+
+
 def _skills(raw: Any) -> list[str]:
-    """Skill names, deduplicated in order."""
+    """Skill names, in the order the expert reaches for them."""
     if raw is None:
         return []
     if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
         raise ExpertDefinitionError("metadata.skills must be a list of skill names")
-    skills = list(dict.fromkeys(raw))
-    if len(skills) > _MAX_SKILLS:
+    _refuse_duplicates("metadata.skills", raw)
+    if len(raw) > _MAX_SKILLS:
         raise ExpertDefinitionError(f"metadata.skills names more than {_MAX_SKILLS} skills")
-    return skills
+    return raw
 
 
 def _starters(raw: Any) -> dict[str, list[str]] | None:
-    """``{locale: [request, ...]}``, supported locales only; None when empty."""
+    """``{locale: [request, ...]}`` in supported locales; None when absent."""
     if raw is None:
         return None
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or not raw:
         raise ExpertDefinitionError("metadata.starters must map a locale to a list of requests")
     starters: dict[str, list[str]] = {}
     for locale, items in raw.items():
+        field = f"metadata.starters.{locale}"
         if locale not in localized_text.SUPPORTED_LOCALES:
-            continue
-        if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
-            raise ExpertDefinitionError(f"metadata.starters.{locale} must be a list of strings")
-        cleaned = [item.strip()[:_MAX_STARTER_CHARS] for item in items if item.strip()]
-        if cleaned:
-            starters[locale] = cleaned[:_MAX_STARTERS]
-    return starters or None
+            raise ExpertDefinitionError(f"{field}: not a supported locale")
+        if not isinstance(items, list) or not items:
+            raise ExpertDefinitionError(f"{field} must be a non-empty list")
+        if not all(isinstance(item, str) and item.strip() for item in items):
+            raise ExpertDefinitionError(f"{field} must hold non-empty text")
+        cleaned = [item.strip() for item in items]
+        if len(cleaned) > _MAX_STARTERS:
+            raise ExpertDefinitionError(f"{field} has more than {_MAX_STARTERS} requests")
+        if any(len(item) > _MAX_STARTER_CHARS for item in cleaned):
+            raise ExpertDefinitionError(
+                f"{field} has a request over {_MAX_STARTER_CHARS} characters"
+            )
+        _refuse_duplicates(field, cleaned)
+        starters[locale] = cleaned
+    return starters
 
 
-def resolve_starters(starters_i18n: dict[str, list[str]] | None, locale: str) -> list[str]:
-    """The starters for *locale*, else the default language's, else none."""
-    if not starters_i18n:
-        return []
-    return starters_i18n.get(locale) or starters_i18n.get(localized_text.DEFAULT_LOCALE) or []
+def _refuse_duplicates(field: str, items: list[str]) -> None:
+    if len(set(items)) != len(items):
+        raise ExpertDefinitionError(f"{field} lists an item twice")

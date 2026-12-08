@@ -98,7 +98,7 @@ from app.schemas.session_share import ShareCreate, ShareResponse
 from app.schemas.site import SessionSiteResponse
 from app.services import credits, file_storage
 from app.services.connector import ownership as connector_ownership
-from app.services.experts import require_published_expert
+from app.services.expert import require_published_expert
 from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,

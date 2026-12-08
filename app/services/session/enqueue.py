@@ -55,7 +55,6 @@ from app.errors import (
     GenerationInProgressError,
     SessionNotFoundError,
 )
-from app.models.expert import Expert, ExpertStatus
 from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
@@ -73,6 +72,7 @@ from app.schemas.session import (
     MeetingReference,
 )
 from app.services import credits, file_storage
+from app.services.expert import published_expert
 from app.services.mail import email_drafts
 from app.services.redis import (
     SESSION_STREAM_PREFIX,
@@ -614,10 +614,8 @@ async def _expert_skills(db: AsyncSession, expert_id: int | None) -> list[str]:
     """
     if expert_id is None:
         return []
-    names = await db.scalar(
-        select(Expert.skills).where(Expert.id == expert_id, Expert.status == ExpertStatus.PUBLISHED)
-    )
-    return list(names or [])
+    expert = await published_expert(db, expert_id)
+    return list(expert.skills) if expert else []
 
 
 async def _resolve_mail_accounts(

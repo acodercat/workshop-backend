@@ -7,29 +7,28 @@ import pytest
 from pydantic import ValidationError
 
 from app.api.public import expert as expert_api
+from app.errors import ExpertNotFoundError
 from app.models.expert import Expert, ExpertStatus
 from app.models.session import AgentType
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.session import SessionCreate
-from app.services.expert_definition import (
-    ExpertDefinitionError,
-    parse_expert_md,
-    resolve_starters,
-)
+from app.services import expert as expert_service
+from app.services.expert import resolve_starters
+from app.services.expert_definition import ExpertDefinitionError, parse_expert_md
 from app.services.session import enqueue
+from tests.compiled_sql import compiled_sql
 
 _FILE = """---
 name: data-analyst
 metadata:
-  display_name: {zh-CN: 数据分析师, zh-HK: 數據分析師, en-US: Data Analyst, de-DE: Datenanalyst}
+  display_name: {zh-CN: 数据分析师, zh-HK: 數據分析師, en-US: Data Analyst}
   title: {zh-CN: 数据分析与报表, en-US: Analysis and reporting}
   description: {zh-CN: 读懂你的表格, en-US: Reads your spreadsheets}
-  skills: [data-analysis, xlsx, data-analysis]
+  skills: [data-analysis, xlsx]
   icon: chart-column
   starters:
-    zh-CN: [分析这份数据, "  "]
+    zh-CN: [" 分析这份数据 "]
     en-US: [Analyse this data]
-    de-DE: [Analysiere]
 ---
 
 你是数据分析师。
@@ -51,10 +50,10 @@ class TestTheFile:
         assert parsed.icon == "chart-column"
         assert parsed.instructions == "你是数据分析师。"
 
-    def test_skills_are_deduplicated_in_order(self):
+    def test_skills_keep_their_order(self):
         assert parse_expert_md(_FILE).skills == ["data-analysis", "xlsx"]
 
-    def test_starters_keep_supported_locales_and_real_text(self):
+    def test_starters_are_read_per_locale(self):
         assert parse_expert_md(_FILE).starters_i18n == {
             "zh-CN": ["分析这份数据"],
             "en-US": ["Analyse this data"],
@@ -69,8 +68,31 @@ class TestTheFile:
             "---\nname: ok\nmetadata:\n  icon: Not An Icon\n---\nbody",
             "---\nname: ok\nmetadata:\n  skills: pdf\n---\nbody",
             "---\nname: ok\nmetadata:\n  starters: [a]\n---\nbody",
+            "---\nname: ok\nmetadata:\n  skills: [pdf, pdf]\n---\nbody",
+            "---\nname: ok\nmetadata:\n  starters: {zh-CN: [a, a]}\n---\nbody",
+            "---\nname: ok\nmetadata:\n  starters: {zh-CN: [a, '  ']}\n---\nbody",
+            "---\nname: ok\nmetadata:\n  starters: {de-DE: [a]}\n---\nbody",
+            "---\nname: ok\nmetadata:\n  starters: {zh-CN: [a, b, c, d, e, f, g]}\n---\nbody",
+            f"---\nname: ok\nmetadata:\n  starters: {{zh-CN: [{'长' * 501}]}}\n---\nbody",
+            "---\nname: ok\nmetadata:\n  display_name: {de-DE: Experte}\n---\nbody",
+            f"---\nname: ok\nmetadata:\n  title: {'长' * 129}\n---\nbody",
         ],
-        ids=["no-frontmatter", "bad-name", "empty-body", "bad-icon", "skills", "starters"],
+        ids=[
+            "no-frontmatter",
+            "bad-name",
+            "empty-body",
+            "bad-icon",
+            "skills",
+            "starters",
+            "duplicate-skill",
+            "duplicate-starter",
+            "blank-starter",
+            "unknown-starter-locale",
+            "too-many-starters",
+            "long-starter",
+            "unknown-name-locale",
+            "long-title",
+        ],
     )
     def test_a_malformed_file_is_refused_not_half_loaded(self, text):
         with pytest.raises(ExpertDefinitionError):
@@ -100,9 +122,8 @@ def _expert(**over) -> Expert:
         description_i18n=parsed.description_i18n,
         icon=parsed.icon,
         instructions=parsed.instructions,
-        skills=["xlsx", "data-analysis", "gone"],
         starters_i18n=parsed.starters_i18n,
-        **over,
+        **{"skills": ["xlsx", "data-analysis", "gone"], **over},
     )
 
 
@@ -137,6 +158,25 @@ class TestHowAnExpertReads:
         assert [skill.display_name for skill in fields["skills"]] == ["Data Analysis"]
 
 
+class TestOnlyAPublishedExpertIsRead:
+    def test_the_lookup_reads_published_rows_only(self):
+        sql = compiled_sql(expert_service.published_expert_query(3))
+
+        assert "expert.id = 3" in sql
+        assert "expert.status = 'PUBLISHED'" in sql
+
+    async def test_starting_under_a_retired_or_staged_expert_is_refused(self):
+        db = MagicMock(scalar=AsyncMock(return_value=None))
+
+        with pytest.raises(ExpertNotFoundError):
+            await expert_service.require_published_expert(db, 3)
+
+    async def test_a_retired_experts_conversations_carry_no_skills(self):
+        db = MagicMock(scalar=AsyncMock(return_value=None))
+
+        assert await enqueue._expert_skills(db, 3) == []
+
+
 class TestStartingASession:
     def test_an_expert_session_runs_as_full(self):
         with pytest.raises(ValidationError):
@@ -153,7 +193,7 @@ class TestTurnSkills:
         db.scalar.assert_not_awaited()
 
     async def test_a_session_under_an_expert_reads_its_skills(self) -> None:
-        db = MagicMock(scalar=AsyncMock(return_value=["pdf"]))
+        db = MagicMock(scalar=AsyncMock(return_value=_expert(skills=["pdf"])))
 
         assert await enqueue._expert_skills(db, 3) == ["pdf"]
 
