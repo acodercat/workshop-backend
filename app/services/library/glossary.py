@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.search import ilike_contains
-from app.errors import GlossaryInvalidError, GlossaryNotFoundError
+from app.errors import GlossaryCategoryLastTermError, GlossaryInvalidError, GlossaryNotFoundError
 from app.models.glossary import (
     CATEGORY_CODE_CHARS,
     CATEGORY_NAME_CHARS,
@@ -127,19 +127,21 @@ def _date(value: str | None) -> date | None:
         return None
 
 
-async def read_into(db: AsyncSession, file: LibraryFile) -> bool:
-    """Make ``file`` a glossary if it is an e-Glossary export, and say
-    whether it is one. Only an XML file's bytes are read; the file's row
-    must have been flushed."""
+async def read(file: LibraryFile) -> ParsedGlossary | None:
+    """The e-Glossary export ``file`` holds; ``None`` when it is not one.
+    Only an XML file's bytes are read. Nothing touches the database, so a
+    save reads before it takes any lock."""
     if not file.filename.lower().endswith(".xml") or file.size_bytes > _MAX_BYTES:
-        return False
+        return None
     data = await asyncio.to_thread(
         file_storage.download, file_storage.SESSION_FILE_POLICY, file.file_key
     )
     # Off the event loop: a whole list takes a while to parse.
-    parsed = await asyncio.to_thread(parse, data)
-    if parsed is None:
-        return False
+    return await asyncio.to_thread(parse, data)
+
+
+async def store(db: AsyncSession, file: LibraryFile, parsed: ParsedGlossary) -> None:
+    """Make ``file``, whose row has been flushed, the glossary ``parsed``."""
     db.add(
         Glossary(
             library_file_id=file.id,
@@ -162,7 +164,6 @@ async def read_into(db: AsyncSession, file: LibraryFile) -> bool:
             for category, eng, chi in parsed.terms
         ],
     )
-    return True
 
 
 async def move_defaults(db: AsyncSession, replaced_id: int, file: LibraryFile) -> None:
@@ -271,6 +272,8 @@ async def write_term(
     ).first()
     if category is None:
         raise GlossaryNotFoundError(f"The glossary has no category {category_code!r}.")
+    if term is not None and term.category_code != category_code:
+        await _require_category_kept(db, glossary, term)
     if term is None:
         term = GlossaryTerm(library_file_id=glossary.library_file_id)
         db.add(term)
@@ -280,6 +283,34 @@ async def write_term(
     term.chi = chi
     await db.flush()
     return term
+
+
+async def delete_term(db: AsyncSession, glossary: Glossary, term: GlossaryTerm) -> None:
+    """Delete a term, unless it is the last of its category."""
+    await _require_category_kept(db, glossary, term)
+    await db.delete(term)
+    await db.flush()
+
+
+async def _require_category_kept(db: AsyncSession, glossary: Glossary, term: GlossaryTerm) -> None:
+    """Refuse to take ``term`` out of its category when nothing else is in
+    it: the category would be gone, with no way to add to it again. The
+    glossary's row is locked, so two deletes cannot each see the other's
+    term still there."""
+    await db.execute(
+        select(Glossary.library_file_id)
+        .where(Glossary.library_file_id == glossary.library_file_id)
+        .with_for_update()
+    )
+    others = await db.scalar(
+        select(func.count()).where(
+            GlossaryTerm.library_file_id == glossary.library_file_id,
+            GlossaryTerm.category_code == term.category_code,
+            GlossaryTerm.id != term.id,
+        )
+    )
+    if not others:
+        raise GlossaryCategoryLastTermError("The term is the last of its category.")
 
 
 async def default_of(db: AsyncSession, user_id: int) -> int | None:

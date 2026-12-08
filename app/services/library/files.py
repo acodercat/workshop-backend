@@ -146,7 +146,8 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     that name when ``body.replace`` says so.
 
     An e-Glossary export becomes a glossary as it is saved
-    (:func:`app.services.library.glossary.read_into`).
+    (:func:`app.services.library.glossary.read`), read before the name is
+    taken so the row lock is not held across the download.
 
     Raises the refusals of whichever source it came from —
     :class:`~app.errors.FileNotOwnedError` for an upload someone else
@@ -172,12 +173,14 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
+    parsed = await glossary.read(file)
     replaced = await _take_name(db, user_id, file.filename, replace=body.replace)
     db.add(file)
     await _flush_name(db, file.filename)
-    is_glossary = await glossary.read_into(db, file)
+    if parsed:
+        await glossary.store(db, file, parsed)
     if replaced:
-        if is_glossary:
+        if parsed:
             await glossary.move_defaults(db, replaced.id, file)
         await glossary.forget(db, [replaced.id])
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])

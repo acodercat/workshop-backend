@@ -77,7 +77,9 @@ def _needed_role(fields: set[str]) -> ProjectRole:
 
 
 async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
-    """Refuse a project the caller has no room for.
+    """Refuse a project the caller has no room for. Checked on create only:
+    the cap bounds how many projects one person makes, and being made an
+    owner of an existing one makes nothing.
 
     Race-acceptable, like the schedule caps: two concurrent creates could
     each pass and put the user one over, which is not worth a row lock for a

@@ -799,6 +799,15 @@ class GlossaryNotFoundError(AppError):
     error_type = "glossary_not_found"
 
 
+class GlossaryCategoryLastTermError(AppError):
+    """Deleting or moving away the last term of a glossary's category: a
+    category exists through its terms, and a term cannot be added to one
+    that is gone. The term itself can be changed."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "glossary_category_last_term"
+
+
 # ── IM accounts ─────────────────────────────────────────────────────────────
 
 

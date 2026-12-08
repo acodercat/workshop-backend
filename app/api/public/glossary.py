@@ -127,9 +127,10 @@ async def delete_glossary_term(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Delete a term from one of the caller's glossaries."""
+    """Delete a term from one of the caller's glossaries; 409
+    ``glossary_category_last_term`` for the last of its category."""
     glossary = await _owned(db, current_user.id, file_id)
-    await db.delete(await glossaries.get_term(db, glossary, term_id))
+    await glossaries.delete_term(db, glossary, await glossaries.get_term(db, glossary, term_id))
     await db.commit()
 
 

@@ -48,11 +48,19 @@ async def list_project_members(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> list[ProjectMemberResponse]:
-    """The project's members, owners first, then in the order they joined."""
-    project, _ = await project_access.require_project(
+    """The project's members, owners first, then in the order they joined.
+    Email addresses are for the owners, who manage the members; anyone else
+    sees only their own."""
+    project, caller = await project_access.require_project(
         db, user_id=current_user.id, project_id=project_id
     )
-    return await project_members.list_members(db, project.id)
+    members = await project_members.list_members(db, project.id)
+    if caller.role is ProjectRole.OWNER:
+        return members
+    return [
+        member if member.user_id == current_user.id else member.model_copy(update={"email": None})
+        for member in members
+    ]
 
 
 @router.patch("/projects/{project_id}/members/{user_id}")
