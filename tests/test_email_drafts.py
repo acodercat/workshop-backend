@@ -26,10 +26,10 @@ from app.errors import (
 from app.integrations.mail.protocol import (
     MailAccessLost,
     Mailbox,
-    MailOutboxError,
-    MailOutboxUnavailable,
     MailProvider,
     MailSendUnconfirmed,
+    MailServiceError,
+    MailUnavailable,
     OutgoingMail,
 )
 from app.models.email_draft_outcome import (
@@ -98,7 +98,7 @@ def _decision(**overrides) -> EmailDraftDecision:
 class FakeOutbox:
     """Records what it was asked; raises ``failure`` when set."""
 
-    def __init__(self, failure: MailOutboxError | None = None) -> None:
+    def __init__(self, failure: MailServiceError | None = None) -> None:
         self.failure = failure
         self.calls: list[tuple[str, Mailbox, OutgoingMail]] = []
 
@@ -418,7 +418,7 @@ class TestActing:
     @pytest.mark.parametrize(
         ("failure", "raised"),
         [
-            (MailOutboxUnavailable("down"), MailProviderUnavailableError),
+            (MailUnavailable("down"), MailProviderUnavailableError),
             (MailAccessLost("revoked"), MailAccessLostError),
         ],
     )
@@ -446,7 +446,7 @@ class TestActing:
     async def test_an_unavailable_provider_marks_nothing(self, outbox, monkeypatch):
         marked = AsyncMock()
         monkeypatch.setattr(email_drafts.accounts, "mark_access_lost", marked)
-        outbox.failure = MailOutboxUnavailable("down")
+        outbox.failure = MailUnavailable("down")
 
         with pytest.raises(MailProviderUnavailableError):
             await _act(_db())

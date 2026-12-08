@@ -8,7 +8,9 @@ consents to. Granting is the shared flow
 on top — whether a grant can read the mailbox, and the address it names.
 """
 
+import re
 from collections.abc import Mapping
+from typing import Any
 
 from app.integrations.composio.accounts import ConnectedAccount, granted_scopes
 from app.integrations.mail.protocol import MailProvider
@@ -49,6 +51,35 @@ _MAIL_SCOPES: Mapping[MailProvider, frozenset[str]] = {
         }
     ),
 }
+
+
+# A provider's 403 for a grant without the permission, as opposed to its
+# 403 for a rate limit (Gmail's ``userRateLimitExceeded``): only the first
+# is mended by connecting again.
+_MISSING_PERMISSION = re.compile(r"insufficient|scope|access ?is ?denied|accessdenied", re.I)
+
+
+def provider_status(result: Mapping[str, Any]) -> int | None:
+    """The provider's HTTP status for a tool call that did not succeed,
+    which Composio puts in ``data.status_code``; None when the provider's
+    answer never arrived."""
+    data = result.get("data")
+    status = data.get("status_code") if isinstance(data, dict) else None
+    return status if isinstance(status, int) else None
+
+
+def grant_refused(result: Mapping[str, Any]) -> bool:
+    """Whether a tool call that did not succeed was refused for the grant —
+    revoked, lapsed, or without the permission — rather than for the
+    request. Without a provider status, Composio could not refresh the
+    grant's token, which OAuth's ``invalid_grant`` says the user revoked.
+    The provider's error text is read but not kept: it can quote the
+    message and the mailbox."""
+    status = provider_status(result)
+    error = str(result.get("error") or "")
+    if status == 401 or (status == 403 and _MISSING_PERMISSION.search(error)):
+        return True
+    return status is None and "invalid_grant" in error
 
 
 def can_read_mail(provider: MailProvider, account: ConnectedAccount) -> bool:

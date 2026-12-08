@@ -16,10 +16,10 @@ from app.integrations.mail.protocol import (
     MailAccessLost,
     MailAttachment,
     Mailbox,
-    MailOutboxError,
-    MailOutboxUnavailable,
     MailProvider,
     MailSendUnconfirmed,
+    MailServiceError,
+    MailUnavailable,
     OutgoingMail,
 )
 
@@ -189,10 +189,10 @@ def _status_error(status: int, slug: str | None = None) -> composio_client.APISt
         ),
         (
             {"successful": False, "data": {"status_code": 403}, "error": "rateLimitExceeded"},
-            MailOutboxUnavailable,
+            MailUnavailable,
         ),
         ({"successful": False, "data": {}, "error": "invalid_grant"}, MailAccessLost),
-        ({"successful": False, "data": {"status_code": 400}, "error": "x"}, MailOutboxUnavailable),
+        ({"successful": False, "data": {"status_code": 400}, "error": "x"}, MailUnavailable),
         # The provider failed with it, or its answer never came: maybe sent.
         ({"successful": False, "data": {"status_code": 500}, "error": "x"}, MailSendUnconfirmed),
         ({"successful": False, "data": {}, "error": "x"}, MailSendUnconfirmed),
@@ -200,16 +200,16 @@ def _status_error(status: int, slug: str | None = None) -> composio_client.APISt
         (composio_client.APITimeoutError(_REQUEST), MailSendUnconfirmed),
         (composio_client.APIConnectionError(request=_REQUEST), MailSendUnconfirmed),
         (_status_error(502), MailSendUnconfirmed),
-        (_status_error(400), MailOutboxUnavailable),
+        (_status_error(400), MailUnavailable),
         (_status_error(400, "ActionExecute_ConnectedAccountExpired"), MailAccessLost),
     ],
 )
 async def test_a_failure_says_whether_the_mail_may_be_out(
-    answer: Any, failure: type[MailOutboxError]
+    answer: Any, failure: type[MailServiceError]
 ) -> None:
     outbox, _ = _outbox({"GMAIL_SEND_EMAIL": answer})
 
-    with pytest.raises(MailOutboxError) as raised:
+    with pytest.raises(MailServiceError) as raised:
         await outbox.send(GMAIL, _mail())
 
     assert type(raised.value) is failure
@@ -221,7 +221,7 @@ async def test_a_reply_whose_lookup_timed_out_was_not_sent():
         {"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": composio_client.APITimeoutError(_REQUEST)}
     )
 
-    with pytest.raises(MailOutboxUnavailable):
+    with pytest.raises(MailUnavailable):
         await outbox.send(GMAIL, _mail(subject="", in_reply_to="m1"))
 
     assert [slug for slug, _, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
@@ -297,7 +297,7 @@ async def test_an_upload_refused_sends_nothing(monkeypatch):
     )
     outbox, tools = _outbox()
 
-    with pytest.raises(MailOutboxUnavailable):
+    with pytest.raises(MailUnavailable):
         await outbox.send(GMAIL, _mail(attachments=(REPORT,)))
 
     assert tools.calls == []
@@ -308,7 +308,7 @@ async def test_a_definition_composio_cannot_give_sends_nothing() -> None:
     # than locked as maybe sent.
     outbox, tools = _outbox(definition=composio_client.APIConnectionError(request=_REQUEST))
 
-    with pytest.raises(MailOutboxUnavailable):
+    with pytest.raises(MailUnavailable):
         await outbox.send(GMAIL, _mail())
 
     assert tools.calls == []

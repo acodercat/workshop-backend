@@ -14,6 +14,8 @@ A grant a change put out of use — replaced by a reconnect, or disconnected
 has committed, so a rollback never leaves a row naming a revoked grant.
 """
 
+from collections.abc import Iterable
+
 import redis.asyncio as aioredis
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -81,26 +83,39 @@ async def get_account(db: AsyncSession, user_id: int, mailbox_id: int) -> MailAc
 
 
 async def require_owned(db: AsyncSession, user_id: int, ids: list[int]) -> list[int]:
-    """``ids``, deduplicated, once every one is a mailbox of the user's.
+    """``ids``, deduplicated and sorted, once every one is a mailbox of the
+    user's.
 
     Raises:
         MailAccountNotFoundError: one is not.
     """
-    wanted = sorted(set(ids))
+    return sorted(await owned_providers(db, user_id, ids))
+
+
+async def owned_providers(
+    db: AsyncSession, user_id: int, ids: Iterable[int]
+) -> dict[int, MailProvider]:
+    """The provider of each of ``ids``, once every one is a mailbox of the
+    user's.
+
+    Raises:
+        MailAccountNotFoundError: one is not.
+    """
+    wanted = set(ids)
     if not wanted:
-        return []
-    owned = set(
+        return {}
+    owned = dict(
         (
             await db.execute(
-                select(MailAccount.id).where(
+                select(MailAccount.id, MailAccount.provider).where(
                     MailAccount.id.in_(wanted), MailAccount.user_id == user_id
                 )
             )
-        ).scalars()
+        ).tuples()
     )
-    if owned != set(wanted):
+    if owned.keys() != wanted:
         raise MailAccountNotFoundError("Mailbox not found")
-    return wanted
+    return owned
 
 
 async def begin_connection(

@@ -54,9 +54,9 @@ from app.integrations.mail.protocol import (
     MailAccessLost,
     MailAttachment,
     Mailbox,
-    MailOutboxError,
     MailProvider,
     MailSendUnconfirmed,
+    MailServiceError,
     OutgoingMail,
     saves_with_attachments,
 )
@@ -264,7 +264,7 @@ async def act_on_draft(
             await outbox.send(mailbox, mail)
         else:
             await outbox.save_draft(mailbox, mail)
-    except MailOutboxError as error:
+    except MailServiceError as error:
         logger.warning(
             "Email draft %s in session %s, %s: %s",
             tool_use_id,

@@ -54,11 +54,10 @@ def test_another_terms_spelling_is_not_corrected() -> None:
     assert corrector.correct("JavaScript") == "JavaScript"
 
 
-def test_numbers_and_negation_are_never_changed() -> None:
-    corrector = Corrector(
-        [("第三季", ["第3季"]), ("可行", ["不行"]), ("now", ["not"]), ("报告", ["报道"])]
-    )
-    assert corrector.correct("第3季不行, not 报道") == "第3季不行, not 报告"
+def test_a_variant_is_used_as_the_user_wrote_it() -> None:
+    # Words that look like meaning — numbers, 无, 未 — are a user's to map.
+    corrector = Corrector([("无锡", ["乌西"]), ("未来", ["为来"]), ("第三季", ["第3季"])])
+    assert corrector.correct("乌西的为来，第3季") == "无锡的未来，第三季"
 
 
 def test_without_terms_text_is_unchanged() -> None:

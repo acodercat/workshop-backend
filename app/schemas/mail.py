@@ -1,5 +1,6 @@
 """Schemas for the mailbox surfaces: the /api/mail-accounts a user lets their
-agent read, and what they do with the emails it drafts.
+agent read, the messages the mail page lists from them, and what they do
+with the emails the agent drafts.
 
 No response carries the authorizer's ids for the grant or its owner — the
 page has no use for them.
@@ -11,7 +12,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.integrations.mail.protocol import MailProvider
+from app.integrations.mail.protocol import MailMessage, MailProvider
 from app.models.email_draft_outcome import (
     EmailDraftAction,
     EmailDraftOutcome,
@@ -32,6 +33,12 @@ MAX_MAIL_ATTACHMENTS = 10
 MailAddress = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=320, pattern=MAIL_ADDRESS_PATTERN)
 ]
+# A provider's message id. Held to the charset the worker's mail tools take
+# one in: the id is written into what the model is told, and into the path
+# the page reads a message at.
+MailMessageId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_=-]{1,512}$")]
+# Messages on a page of a folder.
+MAIL_PAGE_SIZE = 10
 
 
 class MailAccountResponse(BaseModel):
@@ -85,6 +92,71 @@ class MailAccountCreate(BaseModel):
     made on ``provider``."""
 
     provider: MailProvider
+
+
+class MailContactResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    address: str
+
+
+class MailMessageSummary(BaseModel):
+    """A message as its folder lists it. ``recipients`` are its To line —
+    what the sent folder shows in the sender's place."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    sender: MailContactResponse | None
+    recipients: list[MailContactResponse]
+    subject: str
+    snippet: str
+    received_at: datetime | None
+    unread: bool
+    has_attachments: bool
+
+
+class MailMessagePage(BaseModel):
+    """A page of a folder, newest first. ``next_cursor`` is where the next
+    page starts, and absent on the last."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    items: list[MailMessageSummary]
+    next_cursor: str | None
+
+
+class MailMessageResponse(MailMessageSummary):
+    """A message read in full; ``body`` is plain text."""
+
+    cc: list[MailContactResponse]
+    body: str
+
+    @classmethod
+    def of(cls, message: MailMessage) -> "MailMessageResponse":
+        summary = MailMessageSummary.model_validate(message.summary)
+        return cls(
+            **summary.model_dump(),
+            cc=[MailContactResponse.model_validate(contact) for contact in message.cc],
+            body=message.body,
+        )
+
+
+class MailReplyCreate(BaseModel):
+    """A reply the user wrote themselves. It goes to the message's sender,
+    in its conversation and under its subject, as the provider decides
+    (see :class:`~app.integrations.mail.protocol.OutgoingMail`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str = Field(max_length=50_000)
+
+    @model_validator(mode="after")
+    def _a_message(self) -> "MailReplyCreate":
+        if not self.body.strip():
+            raise ValueError("the reply has no text")
+        return self
 
 
 class EmailDraftDecision(BaseModel):

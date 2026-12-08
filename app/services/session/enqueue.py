@@ -58,13 +58,19 @@ from app.errors import (
 from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
+from app.models.project import Project
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.models.session_mail_account import SessionMailAccount
 from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
-from app.schemas.session import AnsweredQuestion, FileRef, MeetingReference
+from app.schemas.session import (
+    AnsweredQuestion,
+    FileRef,
+    MailMessageReference,
+    MeetingReference,
+)
 from app.services import credits, file_storage
 from app.services.mail import email_drafts
 from app.services.redis import (
@@ -87,15 +93,18 @@ def user_text_block(
     *,
     answers: list[AnsweredQuestion] | None = None,
     meetings: list[MeetingReference] | None = None,
+    mail_messages: list[MailMessageReference] | None = None,
 ) -> dict[str, Any]:
     """The user message's one text block: its text and files, and what the
     conversation draws besides — the answers it replies with, the meetings
-    it points at — each only when there are some."""
+    and emails it points at — each only when there are some."""
     block: dict[str, Any] = {"type": "text", "content": content, "files": files}
     if answers:
         block["answers"] = [answer.model_dump() for answer in answers]
     if meetings:
         block["meetings"] = [meeting.model_dump() for meeting in meetings]
+    if mail_messages:
+        block["mail_messages"] = [message.model_dump() for message in mail_messages]
     return block
 
 
@@ -113,6 +122,7 @@ async def queue_user_message(
     timezone: str | None = None,
     answers: list[AnsweredQuestion] | None = None,
     meetings: list[MeetingReference] | None = None,
+    mail_messages: list[MailMessageReference] | None = None,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
 
@@ -168,8 +178,9 @@ async def queue_user_message(
     ``answers`` are the questions and answers of a reply to an
     ``ask_user`` card, of which ``content`` is the model's rendering;
     they are kept on the user message for the conversation to draw.
-    ``meetings`` are the user's meetings the message points at, kept on it
-    the same way; what the agent is told of them is a reminder.
+    ``meetings`` and ``mail_messages`` are the user's meetings and emails
+    the message points at, kept on it the same way; what the agent is told
+    of them is a reminder.
     ``thinking_effort`` is how hard the agent thinks on this turn (``None`` =
     not at all), snapshotted onto the turn. The caller resolves it (a send
     that names none takes the session's); the session itself is not touched.
@@ -204,11 +215,13 @@ async def queue_user_message(
     # hidden SYSTEM row, or a listing an operator has retired. The user's
     # own toggle is deliberately not consulted — it governs which skills
     # the composer offers, and an explicit per-turn pick is its own
-    # authorization however the request came by the name.
+    # authorization however the request came by the name. The project's
+    # skills follow the turn's own picks and pass the same filter: picking
+    # them for the project was the owner's pick too.
     accepted_skills = await filter_invokable_skills(
         db,
         session.user_id,
-        skills or [],
+        [*(skills or []), *await _project_skills(db, session.project_id)],
     )
 
     # Snapshot what the session's standing configuration resolves to right now
@@ -274,7 +287,15 @@ async def queue_user_message(
     user_msg = Message(
         session_id=session.id,
         role=MessageRole.USER,
-        blocks=[user_text_block(content, file_dicts, answers=answers, meetings=meetings)],
+        blocks=[
+            user_text_block(
+                content,
+                file_dicts,
+                answers=answers,
+                meetings=meetings,
+                mail_messages=mail_messages,
+            )
+        ],
     )
     session.status = SessionStatus.RUNNING
     db.add(user_msg)
@@ -563,6 +584,20 @@ async def filter_invokable_skills(
         if existing is None or row_user_id is not None:
             by_name[name] = snapshot
     return [by_name[name] for name in requested_unique if name in by_name]
+
+
+async def _project_skills(db: AsyncSession, project_id: UUID | None) -> list[str]:
+    """The skill names the session's project has every turn carry, or none.
+
+    Read per turn rather than copied onto the session, so editing the
+    project reaches the conversations already in it. A live session never
+    points at a deleted project (deleting one moves its sessions out), so
+    no ``deleted_at`` check is needed.
+    """
+    if project_id is None:
+        return []
+    names = await db.scalar(select(Project.skills).where(Project.id == project_id))
+    return list(names or [])
 
 
 async def _resolve_mail_accounts(

@@ -1,5 +1,6 @@
-"""The caller's mailboxes: connecting the ones their agent may read, and
-what became of the emails it drafted from them.
+"""The caller's mailboxes: connecting the ones their agent may read, the
+mail page's listing and reading of them and the replies sent from it, and
+what became of the emails the agent drafted from them.
 
 Connecting is two requests around the provider's consent page:
 ``POST /mail-accounts/authorizations`` returns the page to send
@@ -12,11 +13,12 @@ grant.
 """
 
 import redis.asyncio as aioredis
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_redis
 from app.auth import authenticate_and_get_user
+from app.integrations.mail.protocol import MailFolder
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
@@ -26,10 +28,15 @@ from app.schemas.mail import (
     MailAccountResponse,
     MailAuthorizationCreate,
     MailAuthorizationResponse,
+    MailMessageId,
+    MailMessagePage,
+    MailMessageResponse,
     MailProviderResponse,
+    MailReplyCreate,
 )
-from app.services.mail import accounts, email_drafts
+from app.services.mail import accounts, email_drafts, inbox
 from app.services.mail.deployment import offered_providers
+from config import settings
 
 router = APIRouter(tags=["mail"])
 
@@ -97,6 +104,60 @@ async def disconnect_mail_account(
         db, redis, current_user.id, mailbox_id, defer=background_tasks.add_task
     )
     await db.commit()
+
+
+@router.get("/mail-accounts/{mailbox_id}/messages")
+@limiter.limit("60/minute")
+async def list_mail_messages(
+    request: Request,
+    mailbox_id: int,
+    folder: MailFolder = MailFolder.INBOX,
+    query: str = Query("", max_length=200),
+    cursor: str | None = Query(None, max_length=4096),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> MailMessagePage:
+    """A page of the caller's mailbox's ``folder``, newest first: the
+    messages matching ``query`` within it, from ``cursor`` — the previous
+    page's ``next_cursor``."""
+    page = await inbox.list_messages(
+        db, current_user.id, mailbox_id, folder, query=query.strip(), cursor=cursor
+    )
+    return MailMessagePage.model_validate(page)
+
+
+@router.get("/mail-accounts/{mailbox_id}/messages/{message_id}")
+@limiter.limit("60/minute")
+async def read_mail_message(
+    request: Request,
+    mailbox_id: int,
+    message_id: MailMessageId = Path(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> MailMessageResponse:
+    """One message in the caller's mailbox, its body as plain text. Reading
+    it does not mark it read."""
+    message = await inbox.read_message(db, current_user.id, mailbox_id, message_id)
+    return MailMessageResponse.of(message)
+
+
+@router.post(
+    "/mail-accounts/{mailbox_id}/messages/{message_id}/replies",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@limiter.limit(settings.rate_limit_email_draft)
+async def reply_to_mail_message(
+    request: Request,
+    body: MailReplyCreate,
+    mailbox_id: int,
+    message_id: MailMessageId = Path(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """Send the caller's own reply to a message, to its sender in its
+    conversation. Never retried: an answer that does not come back is
+    ``email_send_unconfirmed``."""
+    await inbox.reply(db, current_user.id, mailbox_id, message_id, body)
 
 
 @router.get("/email-draft-outcomes")

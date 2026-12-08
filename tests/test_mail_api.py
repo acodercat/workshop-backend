@@ -18,7 +18,7 @@ from app.api.public import mail as endpoint, session as session_endpoint
 from app.errors import MailAccountNotFoundError
 from app.integrations.mail.protocol import MailProvider
 from app.schemas.mail import MailAccountCreate
-from app.schemas.session import SessionCreate
+from app.schemas.session import MessageCreate, SessionCreate
 from app.services import composio_grants
 
 USER = SimpleNamespace(id=7)
@@ -207,3 +207,62 @@ async def test_a_new_session_starts_with_the_vetted_mailboxes(monkeypatch) -> No
 
     require_owned.assert_awaited_once_with(db, USER.id, [3, 2])
     assert build.await_args.kwargs["mail_account_ids"] == [2, 3]
+
+
+class TestMessageAboutEmails:
+    """A message about ticked emails switches their mailboxes on for the
+    turn and tells the agent their ids — never their subjects."""
+
+    async def _send(self, monkeypatch, body: object) -> tuple[AsyncMock, AsyncMock]:
+        session = SimpleNamespace(id=uuid.uuid4(), thinking_effort=None)
+        queue, switch_on = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(session_endpoint, "_get_or_404", AsyncMock(return_value=session))
+        monkeypatch.setattr(session_endpoint, "queue_user_message", queue)
+        monkeypatch.setattr(session_endpoint.session_mail_accounts, "add", switch_on)
+        await session_endpoint.create_message.__wrapped__(
+            request=MagicMock(),
+            session_id=session.id,
+            body=body,
+            db=MagicMock(),
+            redis=AsyncMock(),
+            current_user=USER,
+        )
+        return queue, switch_on
+
+    async def test_the_mailboxes_go_on_and_the_agent_is_told_the_ids(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            session_endpoint.mail_accounts,
+            "owned_providers",
+            AsyncMock(return_value={3: MailProvider.GMAIL}),
+        )
+        body = MessageCreate(
+            content="summarise",
+            mail_messages=[{"account_id": 3, "message_id": "19b1", "subject": "Secret plan"}],
+        )
+
+        queue, switch_on = await self._send(monkeypatch, body)
+
+        assert [call.args[2] for call in switch_on.await_args_list] == [3]
+        (reminder,) = queue.await_args.kwargs["reminders"]
+        assert "provider=gmail, message_id=19b1" in reminder
+        assert "Secret plan" not in reminder
+        assert queue.await_args.kwargs["mail_messages"] == body.mail_messages
+
+    async def test_someone_elses_mailbox_is_not_found(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            session_endpoint.mail_accounts,
+            "owned_providers",
+            AsyncMock(side_effect=MailAccountNotFoundError("Mailbox not found")),
+        )
+        body = MessageCreate(
+            content="hi", mail_messages=[{"account_id": 9, "message_id": "a", "subject": ""}]
+        )
+
+        with pytest.raises(MailAccountNotFoundError):
+            await self._send(monkeypatch, body)
+
+    async def test_a_plain_message_carries_no_reminders(self, monkeypatch) -> None:
+        queue, switch_on = await self._send(monkeypatch, MessageCreate(content="hi"))
+
+        assert queue.await_args.kwargs["reminders"] is None
+        switch_on.assert_not_awaited()

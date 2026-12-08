@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.common.text import printable
 from app.models.project_file import ProjectFileOrigin
+from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
 
 # What the instructions dialog lets the owner type. Every session in the
 # project carries these in its system prompt, so this bounds a cost paid on
@@ -52,6 +53,13 @@ class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     instructions: str = Field(default="", max_length=_INSTRUCTIONS_MAX_LENGTH)
     icon: str | None = Field(default=None, max_length=32, pattern=_ICON_PATTERN)
+    # Skill names every turn in the project carries, as ``ScheduleCreate``'s:
+    # names that no longer resolve are dropped at each turn rather than
+    # rejected here — a project outlives the skills it names.
+    skills: list[str] = Field(default_factory=list, max_length=SKILLS_MAX)
+    # ``mcp_server`` ids new sessions in the project start with on. Ownership
+    # is checked in the endpoint; liveness is not, as for a schedule.
+    connectors: list[int] = Field(default_factory=list, max_length=CONNECTORS_MAX)
 
     _check_name = field_validator("name")(_checked_name)
     _check_instructions = field_validator("instructions")(_checked_instructions)
@@ -67,6 +75,9 @@ class ProjectUpdate(BaseModel):
     instructions: str | None = Field(default=None, max_length=_INSTRUCTIONS_MAX_LENGTH)
     icon: str | None = Field(default=None, max_length=32, pattern=_ICON_PATTERN)
     pinned: bool | None = None
+    # Each replaces the whole set; ``None`` leaves it alone.
+    skills: list[str] | None = Field(default=None, max_length=SKILLS_MAX)
+    connectors: list[int] | None = Field(default=None, max_length=CONNECTORS_MAX)
 
     _check_name = field_validator("name")(_checked_name)
     _check_instructions = field_validator("instructions")(_checked_instructions)
@@ -83,6 +94,10 @@ class ProjectResponse(BaseModel):
     updated_at: datetime
     # When the owner pinned the project; ``None`` = not pinned.
     pinned_at: datetime | None
+    # ``skills`` reads straight off the row; ``connectors`` is assembled by
+    # the endpoint from ``project_mcp_server``, like a schedule's.
+    skills: list[str]
+    connectors: list[int] = Field(default_factory=list)
 
 
 class ProjectFileResponse(BaseModel):

@@ -15,7 +15,7 @@ from app.models.session import (
     ThinkingEffort,
     Tier,
 )
-from app.schemas.mail import EmailDraftOutcomeResponse
+from app.schemas.mail import EmailDraftOutcomeResponse, MailMessageId
 from app.schemas.message_feedback import FeedbackResponse
 from config import settings
 
@@ -36,6 +36,9 @@ QUEUED_MESSAGES_MAX = 20
 # How many of the user's meetings a message may point the agent at. Each is
 # a full read the agent is asked to make before it answers.
 MEETING_REFERENCES_MAX = 5
+# How many of the user's emails a message may point the agent at: a page of
+# the mail page's list. Each is a read the agent is asked to make.
+MAIL_MESSAGE_REFERENCES_MAX = 10
 
 # A meeting as the meeting workspace names it (``meeting-<id>``). Held to a
 # plain charset: the id is written into what the model is told.
@@ -49,6 +52,16 @@ class MeetingReference(BaseModel):
 
     id: _MeetingId
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
+
+
+class MailMessageReference(BaseModel):
+    """An email in one of the user's mailboxes that a message points the
+    agent at. The agent is told the mailbox's provider and the message id;
+    the subject is kept on the message for the conversation to show."""
+
+    account_id: int
+    message_id: MailMessageId
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
 
 
 class SessionCreate(BaseModel):
@@ -239,6 +252,24 @@ class MessageCreate(MessageInput):
     meetings: list[MeetingReference] = Field(
         default_factory=list, max_length=MEETING_REFERENCES_MAX
     )
+
+    # The user's emails the message is about, ticked on the mail page. Their
+    # mailboxes are switched on for the session, the agent is told to read
+    # them (``mail.briefing``), and they are kept on the message to show.
+    mail_messages: list[MailMessageReference] = Field(
+        default_factory=list, max_length=MAIL_MESSAGE_REFERENCES_MAX
+    )
+
+    @field_validator("mail_messages")
+    @classmethod
+    def _distinct_mail_messages(
+        cls, value: list[MailMessageReference]
+    ) -> list[MailMessageReference]:
+        # Each email once, where it was first ticked.
+        distinct: dict[tuple[int, str], MailMessageReference] = {}
+        for message in value:
+            distinct.setdefault((message.account_id, message.message_id), message)
+        return list(distinct.values())
 
     @field_validator("meetings")
     @classmethod

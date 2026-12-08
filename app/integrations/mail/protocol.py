@@ -1,13 +1,17 @@
-"""The contract between the application and whatever sends mail for it.
+"""The contract between the application and whatever reads and sends mail
+for it.
 
-Which mailboxes a user can connect (:class:`MailProvider`), and the
-:class:`MailOutbox` that sends or saves what the user approved, failing in
-three ways the application must tell apart. The outbox is a boundary of its
-own because those outcomes are mail's, not its implementation's; granting
-access is Composio's shared flow (:mod:`app.services.composio_grants`).
+Which mailboxes a user can connect (:class:`MailProvider`), the
+:class:`MailInbox` that lists and reads them for the mail page, and the
+:class:`MailOutbox` that sends or saves what the user approved — each
+failing in ways the application must tell apart (:class:`MailServiceError`).
+They are a boundary of their own because those outcomes are mail's, not its
+implementation's; granting access is Composio's shared flow
+(:mod:`app.services.composio_grants`).
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
@@ -69,10 +73,87 @@ def saves_with_attachments(provider: MailProvider, *, reply: bool) -> bool:
     return not (reply and provider is MailProvider.OUTLOOK)
 
 
+class MailFolder(StrEnum):
+    """The folders the mail page lists."""
+
+    INBOX = "inbox"
+    SENT = "sent"
+
+
+@dataclass(frozen=True)
+class MailContact:
+    """A sender or recipient. Either part may be empty, never both."""
+
+    name: str
+    address: str
+
+
+@dataclass(frozen=True)
+class MailSummary:
+    """A message as a folder lists it."""
+
+    id: str
+    sender: MailContact | None
+    recipients: tuple[MailContact, ...]
+    subject: str
+    # The opening of the body, as the provider previews it.
+    snippet: str
+    # None when the provider reports no time it can be read as.
+    received_at: datetime | None
+    unread: bool
+    has_attachments: bool
+
+
+@dataclass(frozen=True)
+class MailMessage:
+    """A message read in full, its body as plain text."""
+
+    summary: MailSummary
+    cc: tuple[MailContact, ...]
+    body: str
+
+
+@dataclass(frozen=True)
+class MailPage:
+    """A page of a folder, newest first, and where the next one starts —
+    the provider's own token, None on the last page."""
+
+    items: tuple[MailSummary, ...]
+    next_cursor: str | None
+
+
+class MailInbox(Protocol):
+    """Reads a mailbox, for the user who owns it. Read-only: opening a
+    message does not mark it read.
+
+    Every method may raise :class:`MailUnavailable` or
+    :class:`MailAccessLost`; reading one message also
+    :class:`MailMessageNotFound`.
+    """
+
+    async def list_messages(
+        self,
+        mailbox: Mailbox,
+        folder: MailFolder,
+        *,
+        query: str,
+        cursor: str | None,
+        limit: int,
+    ) -> MailPage:
+        """A page of ``folder``, of the messages matching ``query`` (the
+        provider's search words; all of them when empty), starting at
+        ``cursor`` — a page's ``next_cursor``, or None for the first."""
+        ...
+
+    async def read_message(self, mailbox: Mailbox, message_id: str) -> MailMessage:
+        """One message, by the id a listing gave."""
+        ...
+
+
 class MailOutbox(Protocol):
     """Sends mail, or saves it to the mailbox's drafts, on a user's grant.
 
-    Every method may raise one of the :class:`MailOutboxError` subclasses.
+    Every method may raise one of the :class:`MailServiceError` subclasses.
     Nothing here is retried: a send that may have gone out must not go out
     twice.
     """
@@ -87,25 +168,32 @@ class MailOutbox(Protocol):
         ...
 
 
-# ── How an outbox fails ─────────────────────────────────────────────────────
+# ── How mail fails ──────────────────────────────────────────────────────────
 
 
-class MailOutboxError(Exception):
-    """Mail could not be sent or saved, or may not have been. Outboxes raise
-    one of the three subclasses; the application acts on which."""
+class MailServiceError(Exception):
+    """Mail could not be read, sent or saved, or may not have been sent. The
+    inbox and the outbox raise the subclasses; the application acts on
+    which."""
 
 
-class MailOutboxUnavailable(MailOutboxError):
-    """Not sent, and not the grant's fault: the service refused or could not
-    be reached before anything was asked of it. Trying again may work."""
+class MailUnavailable(MailServiceError):
+    """Nothing was done, and not the grant's fault: the service refused or
+    could not be reached. Trying again may work."""
 
 
-class MailAccessLost(MailOutboxError):
-    """Not sent: the grant no longer allows it — revoked, lapsed, or made
-    without the permission. Only connecting the mailbox again mends it."""
+class MailAccessLost(MailServiceError):
+    """Nothing was done: the grant no longer allows it — revoked, lapsed, or
+    made without the permission. Only connecting the mailbox again mends
+    it."""
 
 
-class MailSendUnconfirmed(MailOutboxError):
+class MailMessageNotFound(MailServiceError):
+    """No message under that id in the mailbox: deleted since it was
+    listed, or not an id of the provider's."""
+
+
+class MailSendUnconfirmed(MailServiceError):
     """Asked, and no answer came back: the request timed out, the connection
     dropped, or the service failed after receiving it. The mail may have
     gone out, so it must not be sent again."""

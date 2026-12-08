@@ -103,6 +103,7 @@ from app.services.file_storage import (
     InlinePreviewNotAllowedError,
 )
 from app.services.mail import accounts as mail_accounts, email_drafts
+from app.services.mail.briefing import render_mail_reminder
 from app.services.meeting.briefing import render_meeting_reminder
 from app.services.project import ownership as project_ownership
 from app.services.redis import SESSION_STREAM_PREFIX, cancel_channel, stream_key
@@ -957,6 +958,27 @@ async def create_message(
     never raises into this handler.
     """
     session = await _get_or_404(db, session_id, current_user.id)
+    # Ids only: titles and subjects are the client's, and stay out of what
+    # the model is told.
+    reminders: list[str] = []
+    if body.meetings:
+        reminders.append(render_meeting_reminder([meeting.id for meeting in body.meetings]))
+    if body.mail_messages:
+        providers = await mail_accounts.owned_providers(
+            db, current_user.id, (message.account_id for message in body.mail_messages)
+        )
+        # An email's mailbox is switched on with it, in this transaction: the
+        # turn reads only the mailboxes on when it is enqueued.
+        for account_id in providers:
+            await session_mail_accounts.add(db, session_id, account_id)
+        reminders.append(
+            render_mail_reminder(
+                [
+                    (providers[message.account_id], message.message_id)
+                    for message in body.mail_messages
+                ]
+            )
+        )
     await queue_user_message(
         db,
         redis,
@@ -969,13 +991,8 @@ async def create_message(
         thinking_effort=_turn_effort(body, session),
         answers=body.answers,
         meetings=body.meetings,
-        # Ids only: the titles are the client's, and stay out of what the
-        # model is told.
-        reminders=(
-            [render_meeting_reminder([meeting.id for meeting in body.meetings])]
-            if body.meetings
-            else None
-        ),
+        mail_messages=body.mail_messages,
+        reminders=reminders or None,
     )
     return MessageQueuedResponse()
 

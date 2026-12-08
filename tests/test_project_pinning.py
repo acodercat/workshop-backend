@@ -22,6 +22,7 @@ def _project(*, pinned: bool) -> Project:
         name="p",
         instructions="",
         icon=None,
+        skills=[],
         created_at=_NOW,
         updated_at=_NOW,
         pinned_at=_NOW if pinned else None,
@@ -44,6 +45,7 @@ async def _patch(monkeypatch, project: Project, body: ProjectUpdate) -> SimpleNa
     monkeypatch.setattr(
         endpoint.project_ownership, "require_owned_project", AsyncMock(return_value=project)
     )
+    monkeypatch.setattr(endpoint.project_connectors, "configured_ids", AsyncMock(return_value=[]))
     # Past the rate limiter, which wants a live request.
     await endpoint.update_project.__wrapped__(
         request=None,

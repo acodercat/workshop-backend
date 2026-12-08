@@ -8,14 +8,16 @@ a finished meeting's transcript, where the user reviews what would change
 and saves the lines they choose. The caller commits.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
+    AppError,
     MeetingChangedError,
+    MeetingTermClashError,
     MeetingTermExistsError,
     MeetingTermNotFoundError,
     MeetingTermsFullError,
@@ -33,7 +35,7 @@ from app.schemas.meeting_library import (
 )
 from app.services.meeting import hosted
 from app.services.meeting.context import MeetingContext
-from app.services.meeting.term_correction import Corrector
+from app.services.meeting.term_correction import Corrector, match_key
 
 # Between a pasted line's variants and its spelling, and between variants.
 _IMPORT_ARROW = "=>"
@@ -58,7 +60,7 @@ async def list_terms(db: AsyncSession, user_id: int) -> TermList:
 async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
     if await _count(db, user_id) >= MAX_TERMS:
         raise MeetingTermsFullError("The user keeps as many terms as one may.")
-    await _require_unused(db, user_id, draft.text)
+    await _require_distinct(db, user_id, draft)
     row = MeetingTerm(
         user_id=user_id, text=draft.text, variants=draft.variants, enabled=draft.enabled
     )
@@ -69,8 +71,7 @@ async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
 
 async def update(db: AsyncSession, user_id: int, term_id: int, draft: TermDraft) -> Term:
     row = await _owned(db, user_id, term_id)
-    if draft.text != row.text:
-        await _require_unused(db, user_id, draft.text)
+    await _require_distinct(db, user_id, draft, term_id=term_id)
     row.text = draft.text
     row.variants = draft.variants
     row.enabled = draft.enabled
@@ -86,14 +87,16 @@ async def remove(db: AsyncSession, user_id: int, term_id: int) -> None:
 
 async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportResult:
     """Add pasted terms: a spelling not yet kept becomes a term, and the
-    variants of one already kept are added to it. All or nothing — more
-    terms than a user may keep refuses the whole paste."""
+    variants of one already kept are added to it. A line that would clash
+    with another term is skipped. All or nothing — more terms than a user
+    may keep refuses the whole paste."""
     rows = {
         row.text: row
         for row in (
             await db.execute(select(MeetingTerm).where(MeetingTerm.user_id == user_id))
         ).scalars()
     }
+    owners = _owners((row.text, row.variants) for row in rows.values())
     added = updated = skipped = 0
     for parsed in _parse_lines(text):
         if parsed is None:
@@ -102,17 +105,24 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
         spelling, variants = parsed
         row = rows.get(spelling)
         if row is None:
+            if _clash(owners, spelling, variants) is not None:
+                skipped += 1
+                continue
             if len(rows) >= MAX_TERMS:
                 raise MeetingTermsFullError("The user keeps as many terms as one may.")
             row = MeetingTerm(user_id=user_id, text=spelling, variants=variants, enabled=True)
             db.add(row)
             rows[spelling] = row
+            owners.update(_owners([(spelling, variants)]))
             added += 1
             continue
         merged = TermDraft(text=spelling, variants=[*row.variants, *variants]).variants
-        if len(merged) > MAX_VARIANTS:
+        if len(merged) > MAX_VARIANTS or any(
+            owners.get(match_key(variant), spelling) != spelling for variant in variants
+        ):
             skipped += 1
         elif merged != row.variants:
+            owners.update(_owners([(spelling, variants)]))
             row.variants = merged
             row.updated_at = datetime.now(UTC)
             updated += 1
@@ -202,14 +212,42 @@ async def _count(db: AsyncSession, user_id: int) -> int:
     ).scalar_one()
 
 
-async def _require_unused(db: AsyncSession, user_id: int, text: str) -> None:
-    taken = (
-        await db.execute(
-            select(MeetingTerm.id).where(MeetingTerm.user_id == user_id, MeetingTerm.text == text)
-        )
-    ).first()
-    if taken is not None:
-        raise MeetingTermExistsError("The user already has a term of that spelling.")
+async def _require_distinct(
+    db: AsyncSession, user_id: int, draft: TermDraft, *, term_id: int | None = None
+) -> None:
+    """Refuse ``draft`` if it clashes with the user's other terms — all of
+    them, on or off, so turning one on never makes a clash."""
+    query = select(MeetingTerm.text, MeetingTerm.variants).where(MeetingTerm.user_id == user_id)
+    if term_id is not None:
+        query = query.where(MeetingTerm.id != term_id)
+    others = (await db.execute(query)).tuples()
+    error = _clash(_owners(others), draft.text, draft.variants)
+    if error is not None:
+        raise error
+
+
+def _owners(terms: Iterable[tuple[str, Sequence[str]]]) -> dict[str, str]:
+    """The match key of each term's spelling and variants, and the spelling
+    of the term it belongs to."""
+    owners: dict[str, str] = {}
+    for text, variants in terms:
+        for word in (text, *variants):
+            owners.setdefault(match_key(word), text)
+    return owners
+
+
+def _clash(owners: Mapping[str, str], text: str, variants: Sequence[str]) -> AppError | None:
+    """Why a term of ``text`` and ``variants`` cannot join the terms
+    ``owners`` describes: another spells it the same, in any case and
+    spacing; or a word of it is another's spelling or variant, so
+    correcting could not tell which is meant."""
+    spelling = match_key(text)
+    owner = owners.get(spelling)
+    if owner is not None and match_key(owner) == spelling:
+        return MeetingTermExistsError("The user already has a term of that spelling.")
+    if any(match_key(word) in owners for word in (text, *variants)):
+        return MeetingTermClashError("A word of the term belongs to another term.")
+    return None
 
 
 async def _owned(db: AsyncSession, user_id: int, term_id: int) -> MeetingTerm:

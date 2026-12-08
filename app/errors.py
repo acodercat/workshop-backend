@@ -758,6 +758,14 @@ class MailAccessLostError(AppError):
     error_type = "mail_access_lost"
 
 
+class MailMessageNotFoundError(AppError):
+    """No message under that id in the mailbox: deleted since it was
+    listed, or never one of the provider's ids."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "mail_message_not_found"
+
+
 class EmailDraftNotFoundError(AppError):
     """No email the agent drafted in this session by that call: none was
     made, or the agent's call was refused."""
@@ -1518,6 +1526,14 @@ class MeetingTermExistsError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "meeting_term_exists"
+
+
+class MeetingTermClashError(AppError):
+    """A word of the term — its spelling or a variant — is another term's
+    spelling or variant, so correcting could not tell which is meant."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_term_clash"
 
 
 class MeetingTermsFullError(AppError):

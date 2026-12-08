@@ -1,9 +1,11 @@
 """What this deployment offers for mailboxes: the providers a user can
-connect, the auth config each is granted through, the outbox that sends on
-those grants — and the toolkits mail runs on, which nothing else may.
+connect, the auth config each is granted through, the inbox that reads and
+the outbox that sends on those grants — and the toolkits mail runs on,
+which nothing else may.
 
-The one place the :class:`~app.integrations.mail.protocol.MailOutbox`
-implementation is chosen. It runs tools, so it is on a client of its own
+The one place the :class:`~app.integrations.mail.protocol.MailInbox` and
+:class:`~app.integrations.mail.protocol.MailOutbox` implementations are
+chosen. They run tools, so they are on a client of their own
 pinned at the mail toolkits' versions; granting needs no version and uses
 the shared client (:mod:`app.services.composio_grants`).
 """
@@ -14,8 +16,9 @@ from composio import Composio
 
 from app.integrations.composio.client import pinned_composio
 from app.integrations.mail.composio import TOOLKIT_VERSIONS, TOOLKITS
+from app.integrations.mail.composio_inbox import ComposioMailInbox
 from app.integrations.mail.composio_outbox import ComposioMailOutbox
-from app.integrations.mail.protocol import MailOutbox, MailProvider
+from app.integrations.mail.protocol import MailInbox, MailOutbox, MailProvider
 from config import settings
 
 # The Composio toolkits that are mailboxes. Offered as an app Connector, one
@@ -26,7 +29,7 @@ MAIL_TOOLKITS = frozenset(TOOLKITS.values())
 
 @lru_cache(maxsize=1)
 def _mail_client() -> Composio | None:
-    """The client mail is sent on, or None without the key."""
+    """The client mail is read and sent on, or None without the key."""
     if not settings.composio_api_key:
         return None
     return pinned_composio(settings.composio_api_key, TOOLKIT_VERSIONS)
@@ -44,6 +47,14 @@ def auth_config_id(provider: MailProvider) -> str | None:
         MailProvider.OUTLOOK: settings.composio_outlook_auth_config_id,
     }[provider]
     return config_id or None
+
+
+@lru_cache(maxsize=1)
+def mail_inbox() -> MailInbox | None:
+    """The inbox, or None without the key — where no mailbox can have been
+    connected either."""
+    client = _mail_client()
+    return None if client is None else ComposioMailInbox(client)
 
 
 @lru_cache(maxsize=1)

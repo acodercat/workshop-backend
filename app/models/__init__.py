@@ -33,6 +33,7 @@ from app.models.message import Message
 from app.models.message_feedback import MessageFeedback
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
+from app.models.project_mcp_server import ProjectMCPServer
 from app.models.queued_message import QueuedMessage
 from app.models.sandbox import Sandbox
 from app.models.schedule import (
@@ -86,6 +87,7 @@ __all__ = [
     "Project",
     "ProjectFile",
     "ProjectFileOrigin",
+    "ProjectMCPServer",
     "QueuedMessage",
     "Sandbox",
     "Schedule",

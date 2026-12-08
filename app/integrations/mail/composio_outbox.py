@@ -22,7 +22,6 @@ received it must not send the message twice.
 """
 
 import hashlib
-import re
 from email.utils import parseaddr
 from typing import Any
 
@@ -31,22 +30,18 @@ import httpx
 from composio import Composio
 
 from app.integrations.composio.client import LOST_CONNECTION_SLUGS, call_composio, refusal_slug
-from app.integrations.mail.composio import TOOLKITS
+from app.integrations.mail.composio import TOOLKITS, grant_refused, provider_status
 from app.integrations.mail.protocol import (
     MailAccessLost,
     MailAttachment,
     Mailbox,
-    MailOutboxError,
-    MailOutboxUnavailable,
     MailProvider,
     MailSendUnconfirmed,
+    MailServiceError,
+    MailUnavailable,
     OutgoingMail,
 )
 
-# A provider's 403 for a grant without the permission, as opposed to its
-# 403 for a rate limit (Gmail's ``userRateLimitExceeded``): only the first
-# is mended by connecting again.
-_MISSING_PERMISSION = re.compile(r"insufficient|scope|access ?is ?denied|accessdenied", re.I)
 # Uploading a message's attachments to Composio's storage: 15 MiB at most.
 _STAGING_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
@@ -172,17 +167,15 @@ class ComposioMailOutbox:
                 {"message_id": in_reply_to, "format": "metadata"},
             )
         except MailSendUnconfirmed as error:
-            raise MailOutboxUnavailable(str(error)) from error
+            raise MailUnavailable(str(error)) from error
         thread_id = original.get("threadId") if isinstance(original, dict) else None
         if not isinstance(thread_id, str) or not thread_id:
-            raise MailOutboxUnavailable(
-                "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: no thread in the answer"
-            )
+            raise MailUnavailable("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: no thread in the answer")
         if to:
             return thread_id, to
         sender = parseaddr(str(original.get("sender") or ""))[1]
         if not sender:
-            raise MailOutboxUnavailable("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: no sender to answer")
+            raise MailUnavailable("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: no sender to answer")
         return thread_id, (sender,)
 
     async def _run(
@@ -203,7 +196,7 @@ class ComposioMailOutbox:
         # call, for a draft that stays retryable when Composio is unreachable.
         await call_composio(
             lambda: self._client.tools.get(user_id=mailbox.owner_id, slug=slug),
-            lambda error: MailOutboxUnavailable(f"{slug}: definition: {type(error).__name__}"),
+            lambda error: MailUnavailable(f"{slug}: definition: {type(error).__name__}"),
         )
         result = await call_composio(
             lambda: self._client.tools.execute(
@@ -233,8 +226,8 @@ class ComposioMailOutbox:
         """:meth:`_staged` for one attachment: ask Composio where to put it,
         then put it there."""
 
-        def unavailable(error: Exception) -> MailOutboxError:
-            return MailOutboxUnavailable(f"{slug}: attachment: {type(error).__name__}")
+        def unavailable(error: Exception) -> MailServiceError:
+            return MailUnavailable(f"{slug}: attachment: {type(error).__name__}")
 
         presigned = await call_composio(
             lambda: self._client.client.files.create_presigned_url(
@@ -281,14 +274,14 @@ def _gmail_recipients(to: tuple[str, ...], cc: tuple[str, ...]) -> dict[str, Any
     return recipients
 
 
-def _call_failure(slug: str, error: Exception) -> MailOutboxError:
+def _call_failure(slug: str, error: Exception) -> MailServiceError:
     """Composio answered the call with an error, not a result. The SDK's own
     errors come before any request (an unknown tool, bad arguments); the HTTP
     client's can come after Composio ran the tool — a timeout, a dropped
     connection, a 5xx from its gateway, an answer it could not parse — and
     then the mail may be out."""
     if not isinstance(error, composio_client.ComposioError):
-        return MailOutboxUnavailable(f"{slug}: {type(error).__name__}")
+        return MailUnavailable(f"{slug}: {type(error).__name__}")
     refusal = refusal_slug(error)
     detail = f"{slug}: {type(error).__name__} {refusal or ''}".rstrip()
     if refusal in LOST_CONNECTION_SLUGS:
@@ -297,23 +290,16 @@ def _call_failure(slug: str, error: Exception) -> MailOutboxError:
         error, (composio_client.APIConnectionError, composio_client.APIResponseValidationError)
     ) or (isinstance(error, composio_client.APIStatusError) and error.status_code >= 500):
         return MailSendUnconfirmed(detail)
-    return MailOutboxUnavailable(detail)
+    return MailUnavailable(detail)
 
 
-def _provider_failure(slug: str, result: Any) -> MailOutboxError:
-    """The tool ran and did not succeed. Composio puts the provider's HTTP
-    status in ``data.status_code``. Without one the provider's answer never
-    arrived — unless Composio could not refresh the grant's token, which
-    OAuth's ``invalid_grant`` says the user revoked. The provider's error
-    text is read but not kept: it can quote the message and the mailbox."""
-    data = result.get("data")
-    status = data.get("status_code") if isinstance(data, dict) else None
-    error = str(result.get("error") or "")
+def _provider_failure(slug: str, result: Any) -> MailServiceError:
+    """The tool ran and did not succeed. Without a provider status the
+    provider's answer never arrived, so the mail may be out."""
+    status = provider_status(result)
     detail = f"{slug}: provider HTTP {status}"
-    if status == 401 or (status == 403 and _MISSING_PERMISSION.search(error)):
+    if grant_refused(result):
         return MailAccessLost(detail)
-    if status is None and "invalid_grant" in error:
-        return MailAccessLost(detail)
-    if not isinstance(status, int) or status >= 500:
+    if status is None or status >= 500:
         return MailSendUnconfirmed(detail)
-    return MailOutboxUnavailable(detail)
+    return MailUnavailable(detail)

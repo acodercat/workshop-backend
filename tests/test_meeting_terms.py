@@ -7,10 +7,15 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.database import AsyncSessionLocal
-from app.errors import MeetingChangedError, MeetingTermExistsError, MeetingTermsFullError
+from app.errors import (
+    MeetingChangedError,
+    MeetingTermClashError,
+    MeetingTermExistsError,
+    MeetingTermsFullError,
+)
 from app.models.meeting_library import MeetingTerm
 from app.models.user import User
-from app.schemas.meeting_library import MAX_TERMS, TermDraft
+from app.schemas.meeting_library import MAX_TERMS, TermDraft, TermImportResult
 from app.services.meeting import hosted, terms
 from app.services.meeting.term_correction import Corrector
 from tests.conftest import requires_database
@@ -119,6 +124,31 @@ async def test_a_spelling_is_kept_once() -> None:
         )
 
     assert (updated.variants, updated.enabled) == (["HK GI"], False)
+
+
+@requires_database
+async def test_a_term_may_not_share_a_word_with_another() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        await terms.create(db, user_id, TermDraft(text="港科大", variants=["港可大"]))
+        off = await terms.create(db, user_id, TermDraft(text="HKGAI", enabled=False))
+        # Spelled the same in another case or spacing is the same term.
+        with pytest.raises(MeetingTermExistsError):
+            await terms.create(db, user_id, TermDraft(text="hkgai"))
+        # Another's variant, or another's spelling as a variant — off or on.
+        with pytest.raises(MeetingTermClashError):
+            await terms.create(db, user_id, TermDraft(text="港大", variants=["港可大"]))
+        with pytest.raises(MeetingTermClashError):
+            await terms.create(db, user_id, TermDraft(text="港大", variants=["HKGAI"]))
+        with pytest.raises(MeetingTermClashError):
+            await terms.update(db, user_id, off.id, TermDraft(text="HKGAI", variants=["港可大"]))
+        result = await terms.import_lines(
+            db, user_id, "港可大 => 港大\nHK GI => HKGAI\n港科 => 港科大\nhkgai"
+        )
+        listed = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
+
+    assert result == TermImportResult(added=0, updated=2, skipped=2)
+    assert listed == {"港科大": ["港可大", "港科"], "HKGAI": ["HK GI"]}
 
 
 @requires_database
