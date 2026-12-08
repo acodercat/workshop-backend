@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.message import Message
 from email.utils import getaddresses, parseaddr
+from html import unescape
 from typing import Any
 
 import composio_client
@@ -281,7 +282,8 @@ def gmail_summary(record: dict[str, Any]) -> MailSummary:
         sender=_contact(_text(record.get("sender"))),
         recipients=_contacts(_text(record.get("to"))),
         subject=_text(record.get("subject")),
-        snippet=_text(preview.get("body") if isinstance(preview, dict) else None).strip(),
+        # Gmail's preview is HTML-escaped (``I&#39;m``); Outlook's is not.
+        snippet=unescape(_text(preview.get("body") if isinstance(preview, dict) else None)).strip(),
         received_at=_time(record.get("messageTimestamp")),
         unread=isinstance(labels, list) and "UNREAD" in labels,
         has_attachments=bool(_list(record.get("attachmentList"))),

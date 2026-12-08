@@ -48,6 +48,11 @@ def _inbox(answer: Any) -> tuple[ComposioMailInbox, FakeTools]:
     return ComposioMailInbox(client), tools
 
 
+def test_a_gmail_preview_reads_as_the_text_it_escapes() -> None:
+    record = {**_GMAIL_RECORD, "preview": {"body": "I&#39;m in &amp; ready "}}
+    assert composio_inbox.gmail_summary(record).snippet == "I'm in & ready"
+
+
 def _ok(data: dict[str, Any]) -> dict[str, Any]:
     return {"successful": True, "data": data, "error": None}
 

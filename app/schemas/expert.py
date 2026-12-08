@@ -29,6 +29,9 @@ class ExpertResponse(BaseModel):
     # Every skill it carries is live. One that is not cannot be started
     # under or brought into a message: the page shows it, with why not.
     ready: bool
+    # Its name, title and skills' names in every language, for the page's
+    # search: a reader finds 「翻譯」 by typing 「翻译」 or "translat" too.
+    search_text: str
 
 
 class ExpertDetailResponse(ExpertResponse):

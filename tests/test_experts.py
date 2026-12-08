@@ -175,6 +175,14 @@ class TestHowAnExpertReads:
         assert [skill.name for skill in fields["skills"]] == ["data-analysis"]
         assert fields["ready"] is False
 
+    def test_is_found_by_its_name_title_and_skills_in_every_language(self):
+        live = {"data-analysis": _official("data-analysis", "数据分析")}
+
+        search_text = expert_api._fields(_expert(), live, "en-US")["search_text"]
+
+        for text in ("Data Analyst", "数据分析师", "數據分析師", "数据分析", "Data Analysis"):
+            assert text in search_text
+
 
 def _db(expert: Expert | None, live: list[Skill]) -> MagicMock:
     """A session that finds *expert* by id and *live* among skills."""
