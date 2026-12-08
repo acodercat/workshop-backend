@@ -98,6 +98,7 @@ from app.schemas.session_share import ShareCreate, ShareResponse
 from app.schemas.site import SessionSiteResponse
 from app.services import credits, file_storage
 from app.services.connector import ownership as connector_ownership
+from app.services.experts import require_published_expert
 from app.services.file_storage import (
     SESSION_FILE_POLICY,
     InlinePreviewNotAllowedError,
@@ -353,6 +354,8 @@ async def create_session(
         if body.project_id is not None
         else None
     )
+    if body.expert_id is not None:
+        await require_published_expert(db, body.expert_id)
     session = await build_session(
         db,
         user_id=current_user.id,
@@ -363,6 +366,7 @@ async def create_session(
         connector_ids=configured,
         mail_account_ids=mailboxes,
         project_id=body.project_id,
+        expert_id=body.expert_id,
     )
     if project is not None:
         project.updated_at = func.now()
@@ -707,6 +711,7 @@ async def get_session(
         tier=session.tier,
         agent_type=session.agent_type,
         project_id=session.project_id,
+        expert_id=session.expert_id,
         connectors=await session_connectors.configured_ids(db, session_id),
         mail_accounts=await session_mail_accounts.configured_ids(db, session_id),
         thinking_effort=session.thinking_effort,

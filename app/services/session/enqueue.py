@@ -55,6 +55,7 @@ from app.errors import (
     GenerationInProgressError,
     SessionNotFoundError,
 )
+from app.models.expert import Expert, ExpertStatus
 from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
 from app.models.message import Message, MessageRole
@@ -216,12 +217,17 @@ async def queue_user_message(
     # own toggle is deliberately not consulted — it governs which skills
     # the composer offers, and an explicit per-turn pick is its own
     # authorization however the request came by the name. The project's
-    # skills follow the turn's own picks and pass the same filter: picking
-    # them for the project was the owner's pick too.
+    # and the expert's skills follow the turn's own picks and pass the same
+    # filter: putting the session in the project, or starting it under the
+    # expert, was the owner's pick too.
     accepted_skills = await filter_invokable_skills(
         db,
         session.user_id,
-        [*(skills or []), *await _project_skills(db, session.project_id)],
+        [
+            *(skills or []),
+            *await _project_skills(db, session.project_id),
+            *await _expert_skills(db, session.expert_id),
+        ],
     )
 
     # Snapshot what the session's standing configuration resolves to right now
@@ -597,6 +603,20 @@ async def _project_skills(db: AsyncSession, project_id: UUID | None) -> list[str
     if project_id is None:
         return []
     names = await db.scalar(select(Project.skills).where(Project.id == project_id))
+    return list(names or [])
+
+
+async def _expert_skills(db: AsyncSession, expert_id: int | None) -> list[str]:
+    """The skill names the session's expert has every turn carry, or none.
+
+    Read per turn, like a project's, so a reloaded expert reaches the
+    conversations already under it. A retired expert carries nothing.
+    """
+    if expert_id is None:
+        return []
+    names = await db.scalar(
+        select(Expert.skills).where(Expert.id == expert_id, Expert.status == ExpertStatus.PUBLISHED)
+    )
     return list(names or [])
 
 

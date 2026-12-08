@@ -84,6 +84,9 @@ class SessionCreate(BaseModel):
     # Start the session in this project. Ownership is checked in the
     # endpoint.
     project_id: UUID | None = None
+    # Start the session under this expert, for its whole life (see
+    # ``app/models/expert.py``). Checked to be published in the endpoint.
+    expert_id: int | None = None
 
     @model_validator(mode="after")
     def _project_sessions_are_full(self) -> "SessionCreate":
@@ -92,6 +95,14 @@ class SessionCreate(BaseModel):
         # project, so this is a client bug rather than a choice to honour.
         if self.project_id is not None and self.agent_type is AgentType.LITE:
             raise ValueError("A session in a project runs as FULL")
+        return self
+
+    @model_validator(mode="after")
+    def _expert_sessions_are_full(self) -> "SessionCreate":
+        # Only the sandbox harness reads an expert — its instructions and
+        # its skills — so under LITE it would silently be a plain chat.
+        if self.expert_id is not None and self.agent_type is AgentType.LITE:
+            raise ValueError("A session under an expert runs as FULL")
         return self
 
 
@@ -124,6 +135,8 @@ class SessionResponse(BaseModel):
     tier: Tier
     agent_type: AgentType
     project_id: UUID | None
+    # The expert the session runs under; never changes.
+    expert_id: int | None
     created_at: datetime
     updated_at: datetime
     # When the owner pinned the session; ``None`` = not pinned.
@@ -379,6 +392,8 @@ class SessionDetailResponse(BaseModel):
     tier: Tier
     agent_type: AgentType
     project_id: UUID | None
+    # The expert the session runs under; never changes.
+    expert_id: int | None
     # What the composer renders its switches from on open.
     connectors: list[int]
     mail_accounts: list[int]

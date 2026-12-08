@@ -80,13 +80,15 @@ async def build_session(
     connector_ids: list[int],
     mail_account_ids: list[int],
     project_id: uuid.UUID | None,
+    expert_id: int | None,
 ) -> Session:
     """Add a new session to *db* and flush it, without committing.
 
     ``connector_ids`` and ``mail_account_ids`` must already be
     ownership-filtered, and ``project_id``
-    must name a project the caller owns and has locked — both checks read
-    a request's untrusted input and belong to whoever accepted it.
+    must name a project the caller owns and has locked, and ``expert_id``
+    a published expert — these checks read a request's untrusted input and
+    belong to whoever accepted it.
 
     Raises:
         UnconfiguredTierError: the tier maps to no model, or to one absent
@@ -101,6 +103,7 @@ async def build_session(
         thinking_effort=thinking_effort,
         status=SessionStatus.IDLE,
         project_id=project_id,
+        expert_id=expert_id,
     )
     db.add(session)
     # The Connector rows key off ``session.id``, which a Python-side default

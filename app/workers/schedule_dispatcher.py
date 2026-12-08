@@ -508,6 +508,8 @@ async def _enqueue(
         # and a disconnected one has already left the schedule with its row.
         mail_account_ids=await schedule_mail_accounts.configured_ids(db, schedule.id),
         project_id=await _project_to_run_in(db, schedule),
+        # A schedule names no expert; its prompt is the whole brief.
+        expert_id=None,
     )
     _settle(db, schedule, occurrence, session_id=session.id)
     await queue_user_message(

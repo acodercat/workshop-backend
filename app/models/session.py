@@ -147,6 +147,12 @@ class Session(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )
+    # The expert the session runs under, or NULL. Set at creation and never
+    # changed (see ``app/models/expert.py``). Experts are retired, not
+    # deleted, so ``SET NULL`` is only a backstop.
+    expert_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("expert.id", ondelete="SET NULL"), nullable=True
+    )
     # Model id used for this session's agent turns. Resolved at creation
     # from the picked ``tier`` via ``settings.session_tier_models``; never
     # mutated. No Python-side ``default=`` — the endpoint passes it

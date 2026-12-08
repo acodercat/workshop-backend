@@ -592,6 +592,17 @@ class FileRetentionFailedError(AppError):
     error_type = "file_retention_failed"
 
 
+# ── Experts ─────────────────────────────────────────────────────────────────
+
+
+class ExpertNotFoundError(AppError):
+    """No published expert with that id — never loaded, staged or retired
+    alike, since a user can start a conversation under none of them."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "expert_not_found"
+
+
 # ── Projects ────────────────────────────────────────────────────────────────
 
 

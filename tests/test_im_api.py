@@ -243,6 +243,7 @@ def test_a_session_row_says_which_chat_platform_it_came_from() -> None:
         tier="STANDARD",
         agent_type="FULL",
         project_id=None,
+        expert_id=None,
         created_at=now,
         updated_at=now,
         pinned_at=None,

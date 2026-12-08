@@ -1,0 +1,115 @@
+"""Load official experts from ``EXPERT.md`` files.
+
+    uv run python -m scripts.upload_expert path/to/data-analyst/EXPERT.md
+    uv run python -m scripts.upload_expert experts/*/EXPERT.md --publish
+
+Idempotent by ``name``: loading a name that exists replaces its text,
+skills and starters in place, keeping its id (conversations point at it)
+and its status. A new expert lands ``STAGED`` — reaching nobody — unless
+``--publish`` is given. Experts list in the order they were first loaded,
+so load a set in the order it should read.
+
+Every file is parsed and every skill it names checked before anything is
+written, and all of them go in one transaction: a typo in a skill name
+would otherwise leave an expert silently without that skill, since a turn
+drops names it cannot resolve (``filter_invokable_skills``).
+
+The file format is ``app.services.expert_definition``.
+"""
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import AsyncSessionLocal
+from app.models.expert import Expert, ExpertStatus
+from app.models.skill import Skill, SkillOrigin, SkillStatus
+from app.services.expert_definition import ExpertDefinitionError, ParsedExpert, parse_expert_md
+
+
+async def _live_platform_skills(db: AsyncSession) -> set[str]:
+    """Names an expert may carry: live SYSTEM and OFFICIAL skills."""
+    rows = await db.scalars(
+        select(Skill.name).where(
+            Skill.origin.in_((SkillOrigin.SYSTEM, SkillOrigin.OFFICIAL)),
+            Skill.status == SkillStatus.PUBLISHED,
+        )
+    )
+    return set(rows)
+
+
+def _apply(expert: Expert, parsed: ParsedExpert) -> None:
+    expert.display_name = parsed.display_name
+    expert.display_name_i18n = parsed.display_name_i18n
+    expert.title = parsed.title
+    expert.title_i18n = parsed.title_i18n
+    expert.description = parsed.description
+    expert.description_i18n = parsed.description_i18n
+    expert.icon = parsed.icon
+    expert.instructions = parsed.instructions
+    expert.skills = parsed.skills
+    expert.starters_i18n = parsed.starters_i18n
+
+
+async def main(args: argparse.Namespace) -> int:
+    try:
+        parsed = [parse_expert_md(Path(path).read_text(encoding="utf-8")) for path in args.paths]
+    except (OSError, ExpertDefinitionError) as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+    if len({expert.name for expert in parsed}) != len(parsed):
+        print("❌ two files share a name", file=sys.stderr)
+        return 1
+
+    async with AsyncSessionLocal() as db:
+        live = await _live_platform_skills(db)
+        missing = {
+            expert.name: sorted(set(expert.skills) - live)
+            for expert in parsed
+            if set(expert.skills) - live
+        }
+        if missing:
+            for name, skills in missing.items():
+                print(f"❌ {name}: no live skill named {', '.join(skills)}", file=sys.stderr)
+            return 1
+
+        existing = {
+            expert.name: expert
+            for expert in await db.scalars(
+                select(Expert).where(Expert.name.in_([p.name for p in parsed]))
+            )
+        }
+        for definition in parsed:
+            expert = existing.get(definition.name)
+            if expert is None:
+                expert = Expert(name=definition.name, status=ExpertStatus.STAGED)
+                db.add(expert)
+                verb = "created"
+            else:
+                verb = "replaced"
+            _apply(expert, definition)
+            if args.publish:
+                expert.status = ExpertStatus.PUBLISHED
+            # Flushed one by one, so ids follow the files' order.
+            await db.flush()
+            print(f"  {verb} {definition.name} (id={expert.id}, {expert.status.value})")
+        await db.commit()
+    print("Done.")
+    return 0
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paths", nargs="+", help="EXPERT.md files, in listing order")
+    parser.add_argument(
+        "--publish", action="store_true", help="Publish them (a new expert is STAGED otherwise)."
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main(_parse_args())))

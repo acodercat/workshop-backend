@@ -19,6 +19,7 @@ from app.models.email_draft_outcome import (
     EmailDraftOutcome,
     EmailDraftOutcomeStatus,
 )
+from app.models.expert import Expert, ExpertStatus
 from app.models.identity_session import IdentitySession
 from app.models.im_account import ImAccount, ImAccountStatus
 from app.models.im_conversation import ImConversation
@@ -67,6 +68,8 @@ __all__ = [
     "EmailDraftAction",
     "EmailDraftOutcome",
     "EmailDraftOutcomeStatus",
+    "Expert",
+    "ExpertStatus",
     "FeedbackStatus",
     "IdentitySession",
     "ImAccount",
