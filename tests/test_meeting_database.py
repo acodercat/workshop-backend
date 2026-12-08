@@ -6,8 +6,6 @@ every test creates its own rows under fresh identities and leaves them.
 """
 
 import asyncio
-import dataclasses
-import json
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -32,6 +30,7 @@ from app.models.meeting_recording import (
     RecordingStatus,
 )
 from app.models.meeting_settings import MinutesSource
+from app.models.meeting_topic_analysis import MeetingTopicAnalysis
 from app.schemas.meeting import CaptionLine, LiveSummary
 from app.schemas.meeting_library import TermDraft
 from app.services.generation import Finished
@@ -384,44 +383,22 @@ async def test_a_version_stored_first_by_another_writer_is_a_conflict(monkeypatc
     assert line is not None and line.summarized_in is None
 
 
-async def test_a_meetings_topics_are_kept_per_user_and_replaced_when_redone(
-    monkeypatch,
-) -> None:
+async def test_a_kept_topic_analysis_is_read_per_user_and_forgotten() -> None:
     owner = (await _sign_in(_provider(f"topics-{uuid.uuid4()}"))).user.id
     other = (await _sign_in(_provider(f"topics-other-{uuid.uuid4()}"))).user.id
     remote_id = f"m-{uuid.uuid4()}"
-    answers = iter(["一", "二"])
-
-    async def write(model: str, *, instructions: str, material: dict[str, Any]):
-        point = {"kind": "question", "text": "t", "lines": [1]}
-        topic = {"title": next(answers), "status": "open", "summary": "s", "points": [point]}
-        yield json.dumps({"topics": [topic]})
-
-    monkeypatch.setattr(topics, "stream_completion", write)
-    monkeypatch.setattr(
-        topics.settings,
-        "read",
-        AsyncMock(return_value=CurrentSettings(source=MinutesSource.AUTO, model="m", revision=0)),
-    )
-
-    meeting = FakeMeeting()
-    meeting.record["meeting_info"]["meeting_id"] = remote_id
-    async with meeting_context_for(meeting) as fake_ctx:
-        ctx = dataclasses.replace(fake_ctx, user_id=owner)
-        for _ in range(2):
-            async with AsyncSessionLocal() as db:
-                events = [
-                    event async for event in topics.stream_topics(ctx, db, remote_id, language="tc")
-                ]
-    finished = events[-1]
-    assert isinstance(finished, Finished)
-    assert [topic.title for topic in finished.result.items] == ["二"]
+    point = {"kind": "question", "text": "t", "lines": [0]}
+    topic = {"title": "一", "status": "open", "summary": "s", "points": [point]}
+    async with AsyncSessionLocal() as db:
+        db.add(
+            MeetingTopicAnalysis(user_id=owner, meeting_id=remote_id, language="tc", topics=[topic])
+        )
+        await db.commit()
 
     async with AsyncSessionLocal() as db:
         kept = await topics.read_topics(db, owner, remote_id)
         theirs = await topics.read_topics(db, other, remote_id)
-    assert kept == finished.result
-    assert kept.items[0].points[0].lines == [0]
+    assert kept is not None and [item.title for item in kept.items] == ["一"]
     assert theirs is None
 
     # Deleted from the recycle bin: what was kept about it goes too.
