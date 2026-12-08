@@ -245,8 +245,14 @@ async def update_project(
     # ``None`` leaves a field alone, so a field sent as ``null`` is as if
     # not sent: it needs no role and is no change.
     fields = {name for name in body.model_fields_set if getattr(body, name) is not None}
+    # Locked: editors save at once, and replacing the skills or Connectors
+    # reads what the project has before it writes.
     project, member = await project_access.require_project(
-        db, user_id=current_user.id, project_id=project_id, role=_needed_role(fields)
+        db,
+        user_id=current_user.id,
+        project_id=project_id,
+        role=_needed_role(fields),
+        for_update=True,
     )
     archived = project.archived_at is not None if body.archived is None else body.archived
     if body.pinned and archived:

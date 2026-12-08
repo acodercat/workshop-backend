@@ -139,9 +139,9 @@ class TestStartingASessionFromOne:
         with pytest.raises(ProjectWorkItemNotFoundError):
             await self._create(monkeypatch, body, found=False)
 
-    async def test_a_to_do_needs_a_project(self, monkeypatch) -> None:
-        with pytest.raises(ProjectWorkItemNotFoundError):
-            await self._create(monkeypatch, SessionCreate(work_item_id=uuid.uuid4()))
+    def test_a_to_do_needs_a_project(self) -> None:
+        with pytest.raises(ValidationError):
+            SessionCreate(work_item_id=uuid.uuid4())
 
 
 class TestEndpoint:

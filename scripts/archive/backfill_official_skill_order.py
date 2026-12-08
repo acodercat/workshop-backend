@@ -15,8 +15,8 @@ Positions step by 10, so one can go between two without renumbering. A
 name not in the catalogue is reported and skipped. Idempotent; dry-run by
 default, ``--apply`` to write.
 
-    uv run python -m scripts.backfill_official_skill_order           # preview
-    uv run python -m scripts.backfill_official_skill_order --apply   # commit
+    uv run python -m scripts.archive.backfill_official_skill_order           # preview
+    uv run python -m scripts.archive.backfill_official_skill_order --apply   # commit
 """
 
 from __future__ import annotations

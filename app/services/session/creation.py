@@ -86,7 +86,7 @@ async def build_session(
 
     ``connector_ids`` and ``mail_account_ids`` must already be
     ownership-filtered, and ``project_id``
-    must name a project the caller owns and has locked, and ``expert_id``
+    must name an open project the caller is an editor in, locked, and ``expert_id``
     a published expert — these checks read a request's untrusted input and
     belong to whoever accepted it.
 

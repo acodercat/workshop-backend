@@ -51,7 +51,6 @@ from app.errors import (
     GenerationInProgressError,
     MessageNotFoundError,
     NotAssistantMessageError,
-    ProjectWorkItemNotFoundError,
     QueuedMessageLimitError,
     QueuedMessageNotFoundError,
     SessionHasExpertError,
@@ -414,9 +413,7 @@ async def create_session(
         if body.project_id is not None
         else None
     )
-    if body.work_item_id is not None:
-        if project is None:
-            raise ProjectWorkItemNotFoundError("A to-do belongs to a project.")
+    if body.work_item_id is not None and project is not None:
         # Safe to point at once read: deleting a to-do locks the project
         # first, and this request holds that lock to its commit. The to-do
         # itself is locked as an edit locks it, since starting may move it
