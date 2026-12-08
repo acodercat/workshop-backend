@@ -177,10 +177,10 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     replaced = await _take_name(db, user_id, file.filename, replace=body.replace)
     db.add(file)
     await _flush_name(db, file.filename)
-    if parsed:
+    if parsed is not None:
         await glossary.store(db, file, parsed)
     if replaced:
-        if parsed:
+        if parsed is not None:
             await glossary.move_defaults(db, replaced.id, file)
         await glossary.forget(db, [replaced.id])
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
