@@ -89,10 +89,12 @@ def _fields(expert: Expert, skills: dict[str, Skill], locale: str) -> dict[str, 
 
 
 def _search_text(expert: Expert, skills: dict[str, Skill]) -> str:
-    """The expert's name, title and skills' names, in every language."""
+    """The expert's name, title, description and skills' names, in every
+    language."""
     texts = [
         *_every_language(expert.display_name, expert.display_name_i18n),
         *_every_language(expert.title, expert.title_i18n),
+        *_every_language(expert.description, expert.description_i18n),
         *(
             text
             for name in expert.skills

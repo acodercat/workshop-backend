@@ -196,11 +196,7 @@ async def copy(db: AsyncSession, user_id: int, template_id: str) -> SummaryTempl
             }
         )
     taken = set(
-        (
-            await db.scalars(
-                select(MeetingTemplate.title).where(MeetingTemplate.user_id == user_id)
-            )
-        ).all()
+        await db.scalars(select(MeetingTemplate.title).where(MeetingTemplate.user_id == user_id))
     )
     return await create(
         db, user_id, source.model_copy(update={"title": copy_title(source.title, taken)})

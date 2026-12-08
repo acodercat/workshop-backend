@@ -9,7 +9,6 @@ the file had been deleted.
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
 
 from app.api.public import session as session_endpoint
 from app.api.public.session import _get_or_404
@@ -40,16 +39,15 @@ async def test_a_dead_share_is_share_not_found() -> None:
     assert excinfo.value.error_type == "share_not_found"
 
 
-async def test_an_unshared_session_is_a_plain_not_found(monkeypatch) -> None:
+async def test_an_unshared_session_has_no_share(monkeypatch) -> None:
     # The owner asking for a share that was never made is a normal state,
-    # not a dead link, so it keeps the generic type.
+    # not a dead link: no share, not an error.
     monkeypatch.setattr(session_endpoint, "_get_or_404", AsyncMock())
 
-    with pytest.raises(HTTPException) as excinfo:
-        await session_endpoint.get_session_share(
-            "00000000-0000-0000-0000-000000000000",
-            db=_db_finding_nothing(),
-            current_user=MagicMock(id=42),
-        )
+    share = await session_endpoint.get_session_share(
+        "00000000-0000-0000-0000-000000000000",
+        db=_db_finding_nothing(),
+        current_user=MagicMock(id=42),
+    )
 
-    assert excinfo.value.status_code == 404
+    assert share is None
