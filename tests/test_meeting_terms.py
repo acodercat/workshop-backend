@@ -19,6 +19,7 @@ from app.models.user import User
 from app.schemas.meeting_library import (
     MAX_TERMS,
     MAX_VARIANTS,
+    SkippedTermLine,
     Term,
     TermDraft,
     TermImportResult,
@@ -108,6 +109,26 @@ async def test_changes_to_terms_take_an_advisory_lock_not_the_user_row() -> None
     assert params["user_id"] == 7
 
 
+def test_each_pasted_line_is_read_by_its_number() -> None:
+    lines = "\n".join(
+        [
+            "港科大",
+            "",
+            "HK GI | HKG AI => HKGAI",
+            "=> 沒有變體",
+            "x" * 65,
+            " | ".join(f"v{i}" for i in range(MAX_VARIANTS + 1)) + " => 多",
+        ]
+    )
+    assert list(terms._parse_lines(lines)) == [
+        (1, ("港科大", [])),
+        (3, ("HKGAI", ["HK GI", "HKG AI"])),
+        (4, "invalid"),
+        (5, "too_long"),
+        (6, "too_many_variants"),
+    ]
+
+
 def test_a_drafts_variants_are_kept_once_without_the_spelling() -> None:
     draft = TermDraft(text="HKGAI", variants=["HK GI", "HKGAI", " HK GI ", "HKG AI"])
     assert draft.variants == ["HK GI", "HKG AI"]
@@ -160,7 +181,9 @@ async def test_a_term_may_not_share_a_word_with_another() -> None:
         listed = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
 
     # ``hkgai`` is the kept HKGAI and adds nothing to it.
-    assert result == TermImportResult(added=0, updated=2, skipped=1)
+    assert result == TermImportResult(
+        added=0, updated=2, skipped=[SkippedTermLine(line=1, reason="clash")]
+    )
     assert listed == {"港科大": ["港可大", "港科"], "HKGAI": ["HK GI"]}
 
 
@@ -224,7 +247,12 @@ async def test_pasting_adds_terms_and_variants_to_those_kept() -> None:
         )
         kept = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
 
-    assert (result.added, result.updated, result.skipped) == (1, 1, 3)
+    assert (result.added, result.updated) == (1, 1)
+    assert [(skip.line, skip.reason) for skip in result.skipped] == [
+        (4, "invalid"),
+        (5, "invalid"),
+        (6, "too_long"),
+    ]
     assert kept == {"港科大": [], "HKGAI": ["HK GI", "HKG AI"]}
 
 

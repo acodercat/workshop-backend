@@ -152,8 +152,19 @@ class TermImport(BaseModel):
     text: Annotated[str, StringConstraints(min_length=1, max_length=50_000)]
 
 
+# Why a pasted line was not kept: it says no term, a word is too long, it
+# has (or would leave its term with) too many variants, or it clashes with
+# another term.
+TermImportSkipReason = Literal["invalid", "too_long", "too_many_variants", "clash"]
+
+
+class SkippedTermLine(BaseModel):
+    # 1-based, counting blank lines, as the user sees the pasted text.
+    line: int
+    reason: TermImportSkipReason
+
+
 class TermImportResult(BaseModel):
     added: int
     updated: int
-    # Lines that say no term, or one too long to keep.
-    skipped: int
+    skipped: list[SkippedTermLine]

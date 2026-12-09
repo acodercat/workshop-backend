@@ -29,9 +29,11 @@ from app.schemas.meeting_library import (
     MAX_TERM_LENGTH,
     MAX_TERMS,
     MAX_VARIANTS,
+    SkippedTermLine,
     Term,
     TermDraft,
     TermImportResult,
+    TermImportSkipReason,
     TermList,
     distinct_variants,
 )
@@ -116,16 +118,17 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
     await _lock_terms(db, user_id)
     rows = await _rows(db, user_id)
     owners = _owners((row.text, row.variants) for row in rows.values())
-    added = updated = skipped = 0
-    for parsed in _parse_lines(text):
-        if parsed is None:
-            skipped += 1
+    added = updated = 0
+    skipped: list[SkippedTermLine] = []
+    for line, parsed in _parse_lines(text):
+        if isinstance(parsed, str):
+            skipped.append(SkippedTermLine(line=line, reason=parsed))
             continue
         spelling, variants = parsed
         row = rows.get(match_key(spelling))
         if row is None:
             if _clash(owners, spelling, variants) is not None:
-                skipped += 1
+                skipped.append(SkippedTermLine(line=line, reason="clash"))
                 continue
             if len(rows) >= MAX_TERMS:
                 raise MeetingTermsFullError("The user keeps as many terms as one may.")
@@ -136,10 +139,10 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
             added += 1
             continue
         merged = distinct_variants(row.text, (*row.variants, *variants))
-        if len(merged) > MAX_VARIANTS or any(
-            owners.get(match_key(variant), row.text) != row.text for variant in variants
-        ):
-            skipped += 1
+        if len(merged) > MAX_VARIANTS:
+            skipped.append(SkippedTermLine(line=line, reason="too_many_variants"))
+        elif any(owners.get(match_key(variant), row.text) != row.text for variant in variants):
+            skipped.append(SkippedTermLine(line=line, reason="clash"))
         elif merged != row.variants:
             owners.update(_owners([(row.text, variants)]))
             row.variants = merged
@@ -149,25 +152,26 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
     return TermImportResult(added=added, updated=updated, skipped=skipped)
 
 
-def _parse_lines(text: str) -> Iterator[tuple[str, list[str]] | None]:
-    """Each non-blank line as a spelling and its variants, or ``None`` for
-    a line that says no term or one too long to keep."""
-    for line in text.splitlines():
+def _parse_lines(
+    text: str,
+) -> Iterator[tuple[int, tuple[str, list[str]] | TermImportSkipReason]]:
+    """Each non-blank line, numbered from 1, as a spelling and its variants
+    — or why it cannot be one."""
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
         heard, arrow, spelling = line.rpartition(_IMPORT_ARROW)
         spelling = spelling.strip()
         variants = [variant.strip() for variant in heard.split(_IMPORT_VARIANTS)]
         variants = [variant for variant in variants if variant]
-        if (
-            not spelling
-            or (arrow and not variants)
-            or len(variants) > MAX_VARIANTS
-            or any(len(word) > MAX_TERM_LENGTH for word in [spelling, *variants])
-        ):
-            yield None
+        if not spelling or (arrow and not variants):
+            yield number, "invalid"
+        elif any(len(word) > MAX_TERM_LENGTH for word in [spelling, *variants]):
+            yield number, "too_long"
+        elif len(variants) > MAX_VARIANTS:
+            yield number, "too_many_variants"
         else:
-            yield spelling, TermDraft(text=spelling, variants=variants).variants
+            yield number, (spelling, TermDraft(text=spelling, variants=variants).variants)
 
 
 async def corrector(db: AsyncSession, user_id: int) -> Corrector:
