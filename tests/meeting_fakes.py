@@ -56,7 +56,13 @@ class FakeMeeting:
 
     def __init__(self) -> None:
         self.record = {
-            "meeting_info": {"meeting_id": "m1", "meeting_name": "Board", "remark": "r"},
+            "meeting_info": {
+                "meeting_id": "m1",
+                "meeting_name": "Board",
+                "remark": "r",
+                "favorite": 0,
+                "trash": 0,
+            },
             "list": [
                 {
                     "recognition_id": "r1",
@@ -107,6 +113,16 @@ class FakeMeeting:
             return httpx.Response(
                 200, json={"code": 0, "data": self.list_pages.get(body["offset"], {"total": 0})}
             )
+        if path == "/meeting/api/v1/trash" and request.method == "POST":
+            self.writes.append((path, body))
+            if not self.drop_writes:
+                self.record["meeting_info"]["trash"] = 1 if body.get("trash") else 0
+            return httpx.Response(200, json={"code": 0})
+        if path == "/meeting/api/v1/favorite" and request.method == "POST":
+            self.writes.append((path, body))
+            if not self.drop_writes:
+                self.record["meeting_info"]["favorite"] = 1 if body.get("favorite") else 0
+            return httpx.Response(200, json={"code": 0})
         return httpx.Response(404)
 
 

@@ -5,6 +5,7 @@
   application errors.
 - :mod:`.delegation` — acting at Meeting as the signed-in user.
 - :mod:`.hosted` — meetings hosted by Meeting: list, read, flag, delete, edit.
+- :mod:`.trash_favorite` — a favorite taken off while a meeting is in the bin.
 - :mod:`.minutes` — minutes: read, generate, translate, draft.
 - :mod:`.topics` — a meeting's topics, analysed by the model.
 - :mod:`.transcript` — a transcript as the model features read it.

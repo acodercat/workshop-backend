@@ -36,6 +36,7 @@ from app.schemas.meeting import (
     to_remote_id,
 )
 from app.services.library import files as library_files
+from app.services.meeting import trash_favorite
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.redis import LockHeld, short_lock
 from config import settings
@@ -125,14 +126,41 @@ async def meeting_detail(ctx: MeetingContext, db: AsyncSession, remote_id: str) 
     return _detail(record, saved_to_library=remote_id in saved)
 
 
-async def set_favorite(ctx: MeetingContext, remote_id: str, enabled: bool) -> None:
+async def set_favorite(
+    ctx: MeetingContext, db: AsyncSession, remote_id: str, enabled: bool
+) -> None:
     async with meeting_errors(ctx):
         await ctx.meetings.set_favorite(ctx.actor, remote_id, enabled)
+    # Taken off by hand, including from the bin, so restore does not put it back.
+    if not enabled:
+        await trash_favorite.forget(db, ctx.user_id, [remote_id])
 
 
-async def set_trashed(ctx: MeetingContext, remote_id: str, enabled: bool) -> None:
+async def set_trashed(ctx: MeetingContext, db: AsyncSession, remote_id: str, enabled: bool) -> None:
+    """Move the meeting into or out of the recycle bin.
+
+    A trashed meeting stays in Meeting's favorites list, so a favorite is
+    taken off on the way in and put back on the way out. The caller commits.
+    """
+    if enabled:
+        favorited = (await read(ctx, remote_id)).favorite
+        async with meeting_errors(ctx):
+            await ctx.meetings.set_trash(ctx.actor, remote_id, True)
+            if favorited:
+                await ctx.meetings.set_favorite(ctx.actor, remote_id, False)
+        # The row follows Meeting, so a refused trash leaves nothing to restore.
+        if favorited:
+            await trash_favorite.keep(db, ctx.user_id, remote_id)
+        else:
+            await trash_favorite.forget(db, ctx.user_id, [remote_id])
+        return
+    favorited = await trash_favorite.kept(db, ctx.user_id, remote_id)
     async with meeting_errors(ctx):
-        await ctx.meetings.set_trash(ctx.actor, remote_id, enabled)
+        await ctx.meetings.set_trash(ctx.actor, remote_id, False)
+        if favorited:
+            await ctx.meetings.set_favorite(ctx.actor, remote_id, True)
+    if favorited:
+        await trash_favorite.forget(db, ctx.user_id, [remote_id])
 
 
 async def delete_from_recycle_bin(

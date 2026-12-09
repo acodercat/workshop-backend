@@ -70,6 +70,7 @@ from app.services.meeting import (
     recordings,
     terms,
     topics,
+    trash_favorite,
 )
 from app.services.meeting.clients import MeetingClients
 from app.services.meeting.context import MeetingContext
@@ -136,6 +137,7 @@ async def delete_from_recycle_bin(
             await topics.forget(db, ctx.user_id, deleted)
             await matters.forget(db, ctx.user_id, deleted)
             await minutes_backup.forget(db, ctx.user_id, deleted)
+            await trash_favorite.forget(db, ctx.user_id, deleted)
             await db.commit()
     return RecycleBinDeletionResult(deleted=len(deleted))
 
@@ -166,8 +168,10 @@ async def set_favorite(
     body: FlagUpdate,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
-    await hosted.set_favorite(ctx, remote_id, body.enabled)
+    await hosted.set_favorite(ctx, db, remote_id, body.enabled)
+    await db.commit()
 
 
 @router.put("/meetings/{meeting_id}/trashed", status_code=status.HTTP_204_NO_CONTENT)
@@ -175,8 +179,10 @@ async def set_trashed(
     body: FlagUpdate,
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
-    await hosted.set_trashed(ctx, remote_id, body.enabled)
+    await hosted.set_trashed(ctx, db, remote_id, body.enabled)
+    await db.commit()
 
 
 @router.get("/meetings/{meeting_id}/audio")
