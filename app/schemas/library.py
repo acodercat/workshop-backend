@@ -17,15 +17,23 @@ class LibraryFileCreate(FileSource):
     source. ``meeting_id`` (``meeting-<id>``) marks an upload as that one of
     the caller's meetings, written out by the meeting pages, so the library
     lists it as a meeting and the meeting shows as saved. ``replace`` is the
-    user's word that a file of the same name may go."""
+    user's word that a file of the same name may go; ``keep_both``, that
+    this one is kept beside it under a numbered name."""
 
     meeting_id: HostedMeetingId | None = None
     replace: bool = False
+    keep_both: bool = False
 
     @model_validator(mode="after")
     def _meeting_is_an_upload(self) -> "LibraryFileCreate":
         if self.meeting_id is not None and self.upload is None:
             raise ValueError("A meeting is saved as an upload")
+        return self
+
+    @model_validator(mode="after")
+    def _one_answer_to_a_taken_name(self) -> "LibraryFileCreate":
+        if self.replace and self.keep_both:
+            raise ValueError("Either replace the file of the same name or keep both")
         return self
 
 

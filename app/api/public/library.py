@@ -129,8 +129,9 @@ async def add_library_file(
 ) -> LibraryFileResponse:
     """Save an upload or one of the caller's session files to their library.
 
-    A name the library already has is refused unless ``replace`` is set;
-    a published file is never replaced.
+    A name the library already has is refused unless ``replace`` is set,
+    or ``keep_both`` keeps the new file beside it under a numbered name; a
+    published file is never replaced.
     """
     file = await library_files.add(db, current_user.id, body)
     await db.commit()

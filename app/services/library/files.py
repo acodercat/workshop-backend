@@ -26,7 +26,7 @@ from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.filenames import fit_filename
+from app.common.filenames import fit_filename, numbered_name
 from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import (
@@ -163,7 +163,8 @@ def set_published(file: LibraryFile, published: bool) -> None:
 
 async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> LibraryFile:
     """Save a file to the user's library — in place of the one it has by
-    that name when ``body.replace`` says so.
+    that name when ``body.replace`` says so, or beside it, numbered, when
+    ``body.keep_both`` does.
 
     An e-Glossary export becomes a glossary as it is saved
     (:func:`app.services.library.glossary.read`), read before the name is
@@ -195,6 +196,8 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
     parsed = await glossary.read(file)
+    if body.keep_both:
+        file.filename = await _name_beside(db, user_id, file.filename)
     replaced = await _take_name(db, user_id, file.filename, replace=body.replace)
     db.add(file)
     await _flush_name(db, file.filename)
@@ -206,6 +209,23 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         await glossary.forget(db, [replaced.id])
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
+
+
+async def _name_beside(db: AsyncSession, user_id: int, filename: str) -> str:
+    """The name a file kept beside the user's file of ``filename`` takes
+    (:func:`numbered_name`). Two saves at once may pick the same one; the
+    later is refused as a conflict (:func:`_flush_name`)."""
+    stem = filename.removesuffix(PurePosixPath(filename).suffix)
+    taken = set(
+        await db.scalars(
+            select(LibraryFile.filename).where(
+                LibraryFile.user_id == user_id,
+                LibraryFile.filename.startswith(stem, autoescape=True),
+                LibraryFile.deleted_at.is_(None),
+            )
+        )
+    )
+    return numbered_name(filename, taken)
 
 
 async def _take_name(

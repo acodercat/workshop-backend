@@ -3,7 +3,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
-from app.common.filenames import InvalidFilenameError, fit_filename, validate_input_filename
+from app.common.filenames import (
+    InvalidFilenameError,
+    fit_filename,
+    numbered_name,
+    validate_input_filename,
+)
 from app.schemas.session import FileRef, MessageCreate
 from app.services import file_storage
 from config import settings
@@ -45,6 +50,22 @@ def test_validate_input_filename_accepts_basename():
 def test_fit_filename_keeps_the_extension(filename, fitted):
     assert fit_filename(filename) == fitted
     assert len(fit_filename(filename)) <= 255
+
+
+@pytest.mark.parametrize(
+    ("filename", "taken", "named"),
+    [
+        ("a.md", set(), "a.md"),
+        ("a.md", {"a.md"}, "a (2).md"),
+        ("a.md", {"a.md", "a (2).md"}, "a (3).md"),
+        ("README", {"README"}, "README (2)"),
+        ("a.tar.gz", {"a.tar.gz"}, "a.tar (2).gz"),
+        ("a" * 250 + ".md", {"a" * 250 + ".md"}, "a" * 248 + " (2).md"),
+    ],
+)
+def test_numbered_name_numbers_before_the_extension(filename, taken, named):
+    assert numbered_name(filename, taken) == named
+    assert len(named) <= 255
 
 
 @pytest.mark.parametrize(

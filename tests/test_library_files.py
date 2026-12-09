@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
@@ -48,6 +49,10 @@ class _Db:
         self.statements.append(compiled_sql(statement))
         return self.answers.pop(0)
 
+    async def scalars(self, statement):
+        self.statements.append(compiled_sql(statement))
+        return self.answers.pop(0)
+
     async def execute(self, statement):
         self.statements.append(compiled_sql(statement))
         return self.result
@@ -62,12 +67,17 @@ class _Db:
 
 
 def _upload(
-    filename: str = "report.pdf", *, meeting_id: str | None = None, replace: bool = False
+    filename: str = "report.pdf",
+    *,
+    meeting_id: str | None = None,
+    replace: bool = False,
+    keep_both: bool = False,
 ) -> LibraryFileCreate:
     return LibraryFileCreate(
         upload={"file_key": "documents/u/report.pdf", "filename": filename},
         meeting_id=meeting_id,
         replace=replace,
+        keep_both=keep_both,
     )
 
 
@@ -243,6 +253,22 @@ class TestAdd:
         assert (
             steps.db.statements[-1] == "DELETE FROM glossary WHERE glossary.library_file_id IN (4)"
         )
+
+    async def test_the_user_may_keep_both(self, steps) -> None:
+        # The names beside it, then which file has the one picked: none.
+        steps.db.answers = [["a.md", "a (2).md"], None]
+        file = await library_files.add(steps.db, 7, _upload("a.md", keep_both=True))
+
+        assert file.filename == "a (3).md"
+        assert steps.db.added == [file]
+        names = steps.db.statements[0]
+        assert "library_file.user_id = 7" in names
+        assert "library_file.filename LIKE 'a' || '%%' ESCAPE '/'" in names
+        assert "library_file.deleted_at IS NULL" in names
+
+    def test_replacing_and_keeping_both_are_one_answer(self) -> None:
+        with pytest.raises(ValidationError):
+            _upload("a.md", replace=True, keep_both=True)
 
     async def test_a_published_file_is_never_replaced(self, steps) -> None:
         # The user does not see it among their files; others use it.
