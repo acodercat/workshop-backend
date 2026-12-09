@@ -1,5 +1,6 @@
 """Wire shapes for the meeting library: summary templates and terms."""
 
+from collections.abc import Iterable
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -110,6 +111,15 @@ TermText = Annotated[
 ]
 
 
+def distinct_variants(text: str, variants: Iterable[str]) -> list[str]:
+    """``variants`` once each, in order, without the spelling ``text``."""
+    kept: list[str] = []
+    for variant in variants:
+        if variant != text and variant not in kept:
+            kept.append(variant)
+    return kept
+
+
 class TermDraft(BaseModel):
     """A spelling and the variants recognition hears instead. Variants are
     kept once each, without the spelling itself."""
@@ -120,11 +130,7 @@ class TermDraft(BaseModel):
 
     @model_validator(mode="after")
     def _distinct_variants(self) -> "TermDraft":
-        self.variants = [
-            variant
-            for position, variant in enumerate(self.variants)
-            if variant != self.text and variant not in self.variants[:position]
-        ]
+        self.variants = distinct_variants(self.text, self.variants)
         return self
 
 

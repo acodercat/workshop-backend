@@ -29,10 +29,11 @@ sessions. Code lives in `app/services/user/hub.py` (the fan-out),
   reaches whichever process holds the connection, so **no sticky
   sessions**.
 - Delivery is **at-most-once** (Redis Pub/Sub, fire-and-forget). That's
-  fine because `session.status_changed` is **idempotent state sync** (it
-  sets the current status, not a delta): a dropped event self-heals on
-  the next status change, or when the client reconnects and re-fetches
-  `GET /sessions`.
+  fine because `session.status_changed` and `session.updated` (a row
+  renamed, pinned or moved, without its status) are **idempotent state
+  sync** (each sets the current value, not a delta): a dropped event
+  self-heals on the next change, or when the client reconnects and
+  re-fetches `GET /sessions`.
 
 This is the same architecture as the Socket.IO Redis adapter / Phoenix
 PubSub / Django Channels — a deliberately minimal, hand-rolled version

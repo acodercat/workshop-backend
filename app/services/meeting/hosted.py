@@ -2,8 +2,9 @@
 
 Meeting is the record of truth for these: nothing about them is stored
 here but whether the user's library holds one, which the library's own
-files say. Every read goes to Meeting, and every edit is a compare-and-swap
-against the record's *revision* — a fingerprint of the fields an edit can
+files say, and the favorite a trashed one had (:mod:`trash_favorite`).
+Every read goes to Meeting, and every edit is a compare-and-swap against
+the record's *revision* — a fingerprint of the fields an edit can
 touch — followed by a read-back that confirms the change landed. Meeting
 has no conditional write of its own, so the check-then-write is guarded by
 a short lock per meeting to keep two of our own requests from interleaving

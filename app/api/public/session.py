@@ -461,11 +461,11 @@ async def create_session(
 
 @router.get("/sessions")
 async def list_sessions(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    search: str | None = Query(None),
-    project_id: uuid.UUID | None = Query(None),
-    source: Literal["work_item", "direct"] | None = Query(None),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    search: Annotated[str | None, Query()] = None,
+    project_id: Annotated[uuid.UUID | None, Query()] = None,
+    source: Annotated[Literal["work_item", "direct"] | None, Query()] = None,
     mail_conversation: Annotated[bool | None, Query()] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),

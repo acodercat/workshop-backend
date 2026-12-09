@@ -35,6 +35,14 @@ def language_name(language: MinutesLanguage) -> str:
     return _LANGUAGE_NAMES[language]
 
 
+def _extra_body() -> dict[str, Any]:
+    """What the meeting endpoint takes beyond the OpenAI shape: the
+    backend's own, unless meetings have an endpoint of their own."""
+    if settings.meeting_llm_base_url:
+        return settings.meeting_llm_extra_body
+    return settings.llm_extra_body
+
+
 @cache
 def _client() -> AsyncOpenAI:
     return AsyncOpenAI(
@@ -66,7 +74,7 @@ async def complete(model: str, *, instructions: str, material: dict[str, Any]) -
             model=model,
             temperature=_TEMPERATURE,
             messages=_messages(instructions, material),
-            extra_body=settings.llm_extra_body,
+            extra_body=_extra_body(),
         )
     except OpenAIError as exc:
         logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
@@ -92,7 +100,7 @@ async def stream_completion(
             temperature=_TEMPERATURE,
             messages=_messages(instructions, material),
             stream=True,
-            extra_body=settings.llm_extra_body,
+            extra_body=_extra_body(),
         )
         # Closed when the reader stops early too, so the model stops writing
         # and the connection goes back to the pool.

@@ -9,7 +9,9 @@ backend the transitions it writes itself — ``RUNNING`` at enqueue, and the
 
 :func:`publish_session_update` is ``session.updated``: a session's row as
 the list reads it, after it was renamed, pinned or moved — so the user's
-other tabs and devices show it without reading the list again.
+other tabs and devices show it without reading the list again. Its status
+is left out: ``session.status_changed`` carries that, and a row read before
+a turn ended could arrive after the event saying it did.
 
 :func:`stream_user_events` is a long-lived async generator that runs
 until the HTTP client disconnects: sse-starlette observes the ASGI
@@ -66,13 +68,10 @@ async def publish_session_update(
     redis: aioredis.Redis, *, user_id: int, session: SessionResponse
 ) -> None:
     """Tell every open client of ``user_id`` that ``session``'s row changed,
-    and how it reads now. Same contract as :func:`publish_session_status`:
-    after the commit, and never raises."""
-    await _publish(
-        redis,
-        user_id,
-        {"type": "session.updated", "session": session.model_dump(mode="json")},
-    )
+    and how it reads now, status aside. Same contract as
+    :func:`publish_session_status`: after the commit, and never raises."""
+    row = session.model_dump(mode="json", exclude={"status"})
+    await _publish(redis, user_id, {"type": "session.updated", "session": row})
 
 
 async def _publish(redis: aioredis.Redis, user_id: int, event: dict[str, object]) -> None:

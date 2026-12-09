@@ -25,7 +25,12 @@ from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import AppError, MeetingGenerationFailedError, MeetingNoTranscriptError
+from app.errors import (
+    AppError,
+    MeetingGenerationFailedError,
+    MeetingNoTranscriptError,
+    MeetingSessionExpiredError,
+)
 from app.integrations.meeting.meetings import TranslationTarget
 from app.integrations.meeting.output import OutputEmpty, OutputError, OutputIncomplete
 from app.integrations.meeting.records import MeetingRecord
@@ -243,11 +248,14 @@ async def _store_minutes(ctx: MeetingContext, remote_id: str, written: Minutes) 
     """Store minutes written for a meeting that had none, and answer them at
     the record's revision after storing. They replace nothing, so nothing is
     kept to restore. If Meeting will not store them — the meeting changed
-    meanwhile, or Meeting failed — they are answered unsaved."""
+    meanwhile, or Meeting failed — they are answered unsaved. A session
+    Meeting ended is not that: the user is signed out, and is told so."""
     try:
         await hosted.save_minutes(
             ctx, remote_id, content=written.content, revision=written.revision
         )
+    except MeetingSessionExpiredError:
+        raise
     except AppError as exc:
         logger.warning("written minutes not stored: %s", type(exc).__name__)
         return written

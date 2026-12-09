@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
+from app.errors import (
+    MeetingGenerationFailedError,
+    MeetingNoTranscriptError,
+    MeetingSessionExpiredError,
+)
 from app.models.meeting_settings import MinutesSource
 from app.schemas.meeting import GeneratedText
 from app.services.generation import (
@@ -278,6 +282,22 @@ async def test_minutes_meeting_refuses_to_store_are_answered_unsaved(monkeypatch
     assert result.result.content == "from the model"
     # Unsaved: still at the revision read before writing, for the user to save.
     assert result.result.revision == before.revision
+
+
+async def test_a_session_meeting_ended_while_storing_signs_the_user_out(monkeypatch) -> None:
+    # Not an unsaved draft: every later request would fail the same way.
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    _model_writes(monkeypatch, "from the model")
+    monkeypatch.setattr(
+        minutes.hosted,
+        "save_minutes",
+        AsyncMock(side_effect=MeetingSessionExpiredError("Meeting ended this session.")),
+    )
+    fake = FakeMeeting()
+    fake.record["list"][0]["overview_tc"] = ""
+    async with meeting_context_for(fake) as ctx:
+        with pytest.raises(MeetingSessionExpiredError):
+            await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
 
 async def test_a_client_leaving_mid_way_releases_the_lock(monkeypatch) -> None:

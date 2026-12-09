@@ -13,10 +13,10 @@ session): whichever process holds a user's SSE connection also receives
 the event and delivers it. Multi-process / multi-node is the native
 shape, not a special case.
 
-``session.status_changed`` is **idempotent** state sync (it sets the
-current status, not a delta), so Pub/Sub's at-most-once delivery is
-acceptable: a dropped event self-heals on the next status change, or
-when the client reconnects and re-fetches its session list.
+``session.status_changed`` and ``session.updated`` are **idempotent**
+state sync (each sets the current status or row, not a delta), so Pub/Sub's
+at-most-once delivery is acceptable: a dropped event self-heals on the next
+change, or when the client reconnects and re-fetches its session list.
 """
 
 import asyncio

@@ -88,9 +88,22 @@ async def test_a_reader_stopping_early_closes_the_models_stream(monkeypatch) -> 
 
 async def test_the_request_carries_the_configured_extra_fields(monkeypatch) -> None:
     thinking_off = {"chat_template_kwargs": {"thinking": False}}
+    monkeypatch.setattr(model.settings, "meeting_llm_base_url", "")
     monkeypatch.setattr(model.settings, "llm_extra_body", thinking_off)
     stream = _answering(monkeypatch, _chunk("會議", "stop"))
 
     await _streamed()
 
     assert stream.request["extra_body"] == thinking_off
+
+
+async def test_a_meeting_endpoint_of_its_own_takes_its_own_extra_fields(monkeypatch) -> None:
+    # The backend's fields are for its endpoint; another may refuse them.
+    monkeypatch.setattr(model.settings, "meeting_llm_base_url", "https://meeting.example/v1")
+    monkeypatch.setattr(model.settings, "llm_extra_body", {"chat_template_kwargs": {}})
+    monkeypatch.setattr(model.settings, "meeting_llm_extra_body", {"top_k": 20})
+    stream = _answering(monkeypatch, _chunk("會議", "stop"))
+
+    await _streamed()
+
+    assert stream.request["extra_body"] == {"top_k": 20}

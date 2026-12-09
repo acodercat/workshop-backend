@@ -33,6 +33,7 @@ from app.schemas.meeting_library import (
     TermDraft,
     TermImportResult,
     TermList,
+    distinct_variants,
 )
 from app.services.meeting import hosted
 from app.services.meeting.context import MeetingContext
@@ -72,14 +73,12 @@ async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
     if row is None and len(others) >= MAX_TERMS:
         raise MeetingTermsFullError("The user keeps as many terms as one may.")
     text = draft.text if row is None else row.text
-    variants = draft.variants if row is None else _merged(row, draft.variants)
+    variants = (
+        draft.variants if row is None else distinct_variants(text, (*row.variants, *draft.variants))
+    )
     if len(variants) > MAX_VARIANTS:
         raise MeetingTermVariantsFullError("The term would have too many variants.")
-    error = _clash(
-        _owners((other.text, other.variants) for other in others.values()), text, variants
-    )
-    if error is not None:
-        raise error
+    _require_distinct(others.values(), text, variants)
     if row is None:
         row = MeetingTerm(user_id=user_id, text=text)
         db.add(row)
@@ -94,7 +93,8 @@ async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
 async def update(db: AsyncSession, user_id: int, term_id: int, draft: TermDraft) -> Term:
     await _lock_terms(db, user_id)
     row = await _owned(db, user_id, term_id)
-    await _require_distinct(db, user_id, draft, term_id=term_id)
+    others = [other for other in (await _rows(db, user_id)).values() if other.id != row.id]
+    _require_distinct(others, draft.text, draft.variants)
     row.text = draft.text
     row.variants = draft.variants
     row.enabled = draft.enabled
@@ -135,7 +135,7 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
             owners.update(_owners([(spelling, variants)]))
             added += 1
             continue
-        merged = _merged(row, variants)
+        merged = distinct_variants(row.text, (*row.variants, *variants))
         if len(merged) > MAX_VARIANTS or any(
             owners.get(match_key(variant), row.text) != row.text for variant in variants
         ):
@@ -241,26 +241,11 @@ async def _rows(db: AsyncSession, user_id: int) -> dict[str, MeetingTerm]:
     return {match_key(row.text): row for row in rows}
 
 
-def _merged(row: MeetingTerm, variants: Sequence[str]) -> list[str]:
-    """``row``'s variants and then ``variants``, each once, without its
-    spelling — as :class:`TermDraft` keeps them."""
-    merged: list[str] = []
-    for variant in (*row.variants, *variants):
-        if variant != row.text and variant not in merged:
-            merged.append(variant)
-    return merged
-
-
-async def _require_distinct(
-    db: AsyncSession, user_id: int, draft: TermDraft, *, term_id: int | None = None
-) -> None:
-    """Refuse ``draft`` if it clashes with the user's other terms — all of
-    them, on or off, so turning one on never makes a clash."""
-    query = select(MeetingTerm.text, MeetingTerm.variants).where(MeetingTerm.user_id == user_id)
-    if term_id is not None:
-        query = query.where(MeetingTerm.id != term_id)
-    others = (await db.execute(query)).tuples()
-    error = _clash(_owners(others), draft.text, draft.variants)
+def _require_distinct(others: Iterable[MeetingTerm], text: str, variants: Sequence[str]) -> None:
+    """Refuse a term of ``text`` and ``variants`` if it clashes with the
+    user's other terms — all of them, on or off, so turning one on never
+    makes a clash."""
+    error = _clash(_owners((other.text, other.variants) for other in others), text, variants)
     if error is not None:
         raise error
 

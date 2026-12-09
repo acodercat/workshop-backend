@@ -1,5 +1,6 @@
 """``session.updated``: a session's row, as the list reads it, for the
-user's other tabs and devices once it was renamed, pinned or moved."""
+user's other tabs and devices once it was renamed, pinned or moved —
+without its status, which ``session.status_changed`` owns."""
 
 import json
 import uuid
@@ -32,7 +33,7 @@ def _session() -> SessionResponse:
     )
 
 
-async def test_the_payload_is_the_row_as_the_list_reads_it() -> None:
+async def test_the_payload_is_the_row_as_the_list_reads_it_but_its_status() -> None:
     redis = AsyncMock()
     session = _session()
 
@@ -43,7 +44,9 @@ async def test_the_payload_is_the_row_as_the_list_reads_it() -> None:
     payload = json.loads(raw)
     assert payload["user_id"] == 7
     assert payload["event"]["type"] == "session.updated"
-    assert payload["event"]["session"] == session.model_dump(mode="json")
+    # A rename read RUNNING just before the turn ended must not put a
+    # spinner back on a finished session in the user's other tabs.
+    assert payload["event"]["session"] == session.model_dump(mode="json", exclude={"status"})
     assert isinstance(payload["event"]["ts"], float)
 
 
