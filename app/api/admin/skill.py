@@ -35,6 +35,7 @@ from sqlalchemy import func, select
 from app.api.admin.dependencies import StaffContext
 from app.api.uploads import form_field, multipart, read_capped, upload_request_body, uploaded_file
 from app.common.pagination import paginate
+from app.common.search import ilike_contains
 from app.errors import (
     CategoryNotFoundError,
     PrivateSkillBundleError,
@@ -109,8 +110,7 @@ async def list_skills(
     if origin is not None:
         filters.append(Skill.origin == origin)
     if q is not None:
-        pattern = f"%{q}%"
-        filters.append(sa.or_(Skill.name.ilike(pattern), Skill.display_name.ilike(pattern)))
+        filters.append(sa.or_(ilike_contains(Skill.name, q), ilike_contains(Skill.display_name, q)))
 
     total = await ctx.db.scalar(select(func.count()).select_from(Skill).where(*filters))
     rows = (

@@ -403,10 +403,10 @@ class Settings(BaseSettings):
         description="Allowed origins for CORS on the admin app",
     )
 
-    # Rate limits. A limit on an authenticated route, and the global floor
-    # for a request with an access token, keys on the user; the sign-in and
-    # account routes' on the account they name; anonymous requests and the
-    # limits marked per IP on the client IP (see ``app/rate_limit.py``).
+    # Rate limits. A limit on an authenticated route keys on the user; the
+    # sign-in and account routes' on the account they name; anonymous
+    # requests and the limits marked per IP on the client IP (see
+    # ``app/rate_limit.py``).
     # Sized for human use.
     #
     # ``trust_proxy_headers``: when the API sits behind a reverse proxy,
@@ -419,23 +419,14 @@ class Settings(BaseSettings):
         default=False,
         description="Key rate limits on the first X-Forwarded-For hop (only behind a trusted proxy).",
     )
-    rate_limit_default: str = Field(
-        default="200/minute",
-        description=(
-            "Global floor for routes without their own limit, per user "
-            "(read from the access token), per client IP when anonymous"
-        ),
-    )
     # The sign-in and account limits count per account (the email the
     # request names — see ``app/api/public/auth.py``), so a school behind
     # one address does not share a bucket.
     rate_limit_login: str = Field(default="5/minute", description="Login attempts per account")
     # ...and, each wider, per address: what one address may ask across every
     # account it names — guessing at many accounts, or mailing codes to them
-    # — which no per-account count sees. ``rate_limit_default`` cannot be
-    # that bound, since slowapi's middleware skips every route with a limit
-    # of its own. Wide enough for a school signing in or registering together
-    # from behind one address.
+    # — which no per-account count sees. Wide enough for a school signing in
+    # or registering together from behind one address.
     rate_limit_login_per_address: str = Field(
         default="60/minute", description="Login attempts per IP, across accounts"
     )
@@ -498,7 +489,6 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
-        "rate_limit_default",
         "rate_limit_login",
         "rate_limit_login_per_address",
         "rate_limit_admin_login",

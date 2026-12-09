@@ -1,5 +1,6 @@
 """Schemas for the /api/connectors surface (user-created MCP Connectors)."""
 
+import re
 from datetime import datetime
 from typing import Annotated
 
@@ -8,26 +9,48 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from app.models.mcp_server import MCPServerAuthType
 from app.services.connector.url_identity import normalize_connector_url
 
+# A field name is a token (RFC 9110 §5.6.2).
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+
+# Fields that frame or route the request rather than authenticate it. The HTTP
+# client sets them; a Connector that overrode them would be speaking for it.
+_RESERVED_HEADER_NAMES = frozenset(
+    {"host", "connection", "content-length", "transfer-encoding", "te", "upgrade", "keep-alive"}
+)
+
 
 def _require_auth_credentials(
     auth_type: MCPServerAuthType,
     credential: str | None,
     header_name: str | None,
 ) -> None:
-    """Enforce the credential a given auth type needs.
+    """Enforce the credential a given auth type needs, in a form it can be sent in.
 
     BEARER needs a ``credential`` (the token); HEADER needs both ``header_name``
     and ``credential`` (the value); NONE / OAUTH need neither. COMPOSIO is
     not the client's to choose: such a Connector is added from its catalog
     entry, and an existing one cannot become one. Shared by the create and
     update validators so the two can't drift.
+
+    Either way the credential goes out in a header, so it must be one the HTTP
+    client can send: printable ASCII, no surrounding spaces. It refuses anything
+    else only when it sends — a line break with the secret quoted in its error,
+    which put it in our logs; a zero-width space pasted along with a key as an
+    encoding error that reads as an unreachable server.
     """
     if auth_type == MCPServerAuthType.COMPOSIO:
         raise ValueError("COMPOSIO Connectors are added from the catalog only.")
     if auth_type == MCPServerAuthType.BEARER and not credential:
         raise ValueError("BEARER auth requires a credential (token).")
-    if auth_type == MCPServerAuthType.HEADER and not (credential and header_name):
-        raise ValueError("HEADER auth requires header_name and credential.")
+    if auth_type == MCPServerAuthType.HEADER:
+        if not (credential and header_name):
+            raise ValueError("HEADER auth requires header_name and credential.")
+        if not _HEADER_NAME.fullmatch(header_name) or header_name.lower() in _RESERVED_HEADER_NAMES:
+            raise ValueError("header_name is not a header a Connector may set.")
+    if credential and (
+        credential != credential.strip() or not all(" " <= c <= "~" for c in credential)
+    ):
+        raise ValueError("credential must be printable ASCII with no surrounding spaces.")
 
 
 # What the user can switch off — MCP caps tool names at 128 characters, and the

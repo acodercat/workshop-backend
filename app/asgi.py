@@ -31,7 +31,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIASGIMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Lifespan
@@ -104,23 +103,6 @@ def create_app(
     # an unexpected error, which must run inside CORS and the request id.
     install_error_handlers(app)
 
-    # The middleware makes ``limiter.default_limits`` an actual global
-    # floor. Without it slowapi only enforces limits on endpoints carrying
-    # an explicit ``@limiter.limit`` decorator — every other route is
-    # completely unthrottled (the default 200/min is inert). It runs before
-    # any route dependency, so the floor keys on the client IP: the
-    # authenticated principal is stamped later, by the auth dependency, and
-    # only decorated limits see it.
-    #
-    # The ASGI variant, not ``SlowAPIMiddleware``: that one checks limits
-    # synchronously and, finding our async 429 handler, falls back to
-    # slowapi's own flat body without ``Retry-After``. This one awaits it,
-    # so a floor 429 carries the same envelope as every other error. Added
-    # BEFORE CORS so CORS wraps it: a 429 response still gets its
-    # ``Access-Control-Allow-Origin`` headers, otherwise the browser would
-    # surface an opaque network error instead of the rate-limit JSON.
-    app.add_middleware(SlowAPIASGIMiddleware)
-
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -143,21 +125,14 @@ def create_app(
 
 
 def _install_health_routes(app: FastAPI, readiness_probes: Mapping[str, ReadinessProbe]) -> None:
-    """Register ``/health/live`` and ``/health/ready``.
-
-    Both are rate-limit exempt: K8s polls them every few seconds per
-    node, so a per-IP 200/min cap would 429 the probe, K8s would mark the
-    pod unhealthy, and it would be killed for being healthy.
-    """
+    """Register ``/health/live`` and ``/health/ready``."""
 
     @app.get("/health/live")
-    @limiter.exempt
     async def health_live():
         """Liveness — process is up. Always 200 unless the loop is dead."""
         return {"status": "ok"}
 
     @app.get("/health/ready")
-    @limiter.exempt
     async def health_ready():
         """Readiness — every configured dependency is reachable.
 

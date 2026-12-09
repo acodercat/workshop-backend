@@ -39,6 +39,28 @@ class TestCreateAuthValidation:
         )
         assert ok.header_name == "X-Api-Key"
 
+    @pytest.mark.parametrize("header_name", ["Host", "content-length", "X Api Key", "X-Key:"])
+    def test_header_name_must_be_one_a_connector_may_set(self, header_name):
+        with pytest.raises(ValidationError):
+            ConnectorCreate(
+                name="gh",
+                url="https://x/y",
+                auth_type="HEADER",
+                credential="k",
+                header_name=header_name,
+            )
+
+    @pytest.mark.parametrize(
+        "credential", ["sk-secret\n", " sk-secret", "sk-\r\nX-Evil: 1", "sk-secret\u200b"]
+    )
+    def test_a_credential_that_cannot_be_sent_is_refused(self, credential):
+        # The HTTP client would refuse it only at send time: a line break with
+        # the secret quoted in an error that reached our logs, a zero-width
+        # space as an "unreachable server". The 422 names no value.
+        with pytest.raises(ValidationError) as info:
+            ConnectorCreate(name="gh", url="https://x/y", auth_type="BEARER", credential=credential)
+        assert "sk-" not in info.value.errors()[0]["msg"]
+
 
 class TestCreateSourceValidation:
     """A Connector comes from exactly one source: the catalog or a custom URL."""

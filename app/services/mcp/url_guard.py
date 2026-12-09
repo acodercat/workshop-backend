@@ -76,7 +76,7 @@ def _not_public(host: str) -> str:
 
 
 # IPv6 prefixes that carry an IPv4 address inside them and that ``is_global``
-# answers ``True`` for — it judges the *outer* address, and these two are
+# answers ``True`` for — it judges the *outer* address, and these are
 # globally assigned, so the private address embedded in the low 32 bits is never
 # looked at. On a network running NAT64/DNS64 the translator then forwards to
 # that address: ``64:ff9b::7f00:1`` is ``127.0.0.1`` and would pass.
@@ -93,7 +93,14 @@ def _not_public(host: str) -> str:
 _EMBEDDED_IPV4_PREFIXES = (
     ipaddress.ip_network("64:ff9b::/96"),  # NAT64 well-known (RFC 6052 §2.1)
     ipaddress.ip_network("::/96"),  # IPv4-compatible, deprecated (RFC 4291)
+    ipaddress.ip_network("::ffff:0:0:0/96"),  # IPv4-translated, SIIT (RFC 2765)
 )
+
+# The local-use NAT64 prefix (RFC 8215). The registry marks it not globally
+# reachable, and newer stdlibs say so; older ones (3.11 among them) still call
+# it global. Refused whole rather than unwrapped: the operator picks where in
+# it the IPv4 address sits (RFC 6052 §2.2), so there are no fixed bits to ask.
+_LOCAL_USE_NAT64 = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -111,7 +118,7 @@ def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     question is about the inner one, so every address this one carries is
     asked too. See :func:`_carried_ipv4`.
     """
-    if not ip.is_global:
+    if not ip.is_global or ip in _LOCAL_USE_NAT64:
         return False
     return all(carried.is_global for carried in _carried_ipv4(ip))
 

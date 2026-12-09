@@ -2,10 +2,9 @@
 
 Each endpoint counts twice: per account (the email the request names) and,
 wider, per address — the bound on one address working through many
-accounts, which the global floor cannot be: slowapi's middleware skips every
-route with a limit of its own. Driven through a real app and router, so a
-limit that is declared but never applied fails here. Counted in memory, never
-in the deployment's Redis.
+accounts, which no per-account count sees. Driven through a real app and
+router, so a limit that is declared but never applied fails here. Counted in
+memory, never in the deployment's Redis.
 """
 
 from unittest.mock import AsyncMock, MagicMock

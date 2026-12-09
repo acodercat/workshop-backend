@@ -41,7 +41,6 @@ logger = logging.getLogger(__name__)
 from app.api.public.router import public_router
 from app.asgi import create_app, probe_database
 from app.database import engine
-from app.rate_limit import limiter
 from app.services.identity.provider import MeetingIdentityProvider
 from app.services.meeting.clients import open_meeting_clients
 from app.services.user import UserEventHub
@@ -267,6 +266,5 @@ app.include_router(public_router)
 
 
 @app.get("/")
-@limiter.exempt
 async def root():
     return {"message": "Welcome to HKGAI Office API"}

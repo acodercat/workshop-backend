@@ -10,7 +10,10 @@ surfaces as a behavior change in a named test.
 import codecs
 import io
 import time
+import tracemalloc
+import warnings
 import zipfile
+import zlib
 
 import pytest
 
@@ -108,7 +111,6 @@ class TestHappyPath:
             script.external_attr = 0o100755 << 16
             zf.writestr(script, "#!/bin/sh\n")
         flattened = normalize_bundle(buf.getvalue())
-        assert flattened is not None
         with zipfile.ZipFile(io.BytesIO(flattened)) as zf:
             assert zf.getinfo("scripts/run.sh").external_attr >> 16 == 0o100755
             assert zf.getinfo("scripts/run.sh").compress_type == zipfile.ZIP_DEFLATED
@@ -125,7 +127,6 @@ class TestHappyPath:
 
         assert parse_bundle(data).name == "finder"
         flattened = normalize_bundle(data)
-        assert flattened is not None
         with zipfile.ZipFile(io.BytesIO(flattened)) as zf:
             assert zf.namelist() == ["SKILL.md"]
 
@@ -138,7 +139,6 @@ class TestHappyPath:
         )
 
         flattened = normalize_bundle(data)
-        assert flattened is not None
         with zipfile.ZipFile(io.BytesIO(flattened)) as zf:
             assert zf.namelist() == ["SKILL.md"]
 
@@ -259,6 +259,19 @@ class TestSafetyRejections:
         with pytest.raises(InvalidSkillBundleError, match="symlink"):
             validate_zip_structure(data)
 
+    def test_a_name_used_twice_is_rejected(self):
+        # The size checks read every header, but reading by name finds only
+        # the last entry of that name: two empty files and a large one, all
+        # named alike, would pass as one and repack as three copies of it.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf, warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # zipfile warns on the duplicate
+            zf.writestr("SKILL.md", _skill_md({"name": "n"}, "body"))
+            for content in (b"", b"", b"x" * 1000):
+                zf.writestr("dup.bin", content)
+        with pytest.raises(InvalidSkillBundleError, match="duplicate"):
+            validate_zip_structure(buf.getvalue())
+
     def test_encrypted_entry_rejected(self):
         data = bytearray(_zip({"SKILL.md": _skill_md({"name": "n"}, "body")}))
         # The general-purpose flag's encryption bit, in the central directory.
@@ -333,6 +346,51 @@ class TestZipBombRejections:
             zf.writestr("SKILL.md", _skill_md({"name": "n"}, "body"))
             zf.writestr("bomb.bin", b"\x00" * (1 * 1024 * 1024))
         with pytest.raises(InvalidSkillBundleError, match="compression ratio"):
+            validate_zip_structure(buf.getvalue())
+
+    def test_an_understated_entry_is_stored_as_declared_not_inflated(self):
+        # The header checks trust each entry's declared size, and the CRC is
+        # the uploader's too: forged to match the bytes the header declares,
+        # nothing that reads only that far can tell. So the bundle is never
+        # stored as sent — the repack reads each entry up to its declared
+        # size, holding no more than that, and writes what it read.
+        real_size = 32 * 1024 * 1024
+        declared = 1000
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("SKILL.md", _skill_md({"name": "n"}, "body"))
+            zf.writestr("bomb.bin", b"\x00" * real_size)
+        # Size and CRC in both the local header and the central directory.
+        data = (
+            buf.getvalue()
+            .replace(real_size.to_bytes(4, "little"), declared.to_bytes(4, "little"))
+            .replace(
+                zlib.crc32(b"\x00" * real_size).to_bytes(4, "little"),
+                zlib.crc32(b"\x00" * declared).to_bytes(4, "little"),
+            )
+        )
+        validate_zip_structure(data)
+
+        tracemalloc.start()
+        try:
+            stored = normalize_bundle(data)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert peak < real_size // 8
+        with zipfile.ZipFile(io.BytesIO(stored)) as zf:
+            assert zf.read("bomb.bin") == b"\x00" * declared
+
+    @pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+    def test_compression_other_than_deflate_is_rejected(self, method):
+        # zipfile inflates a bzip2 / lzma block whole before cutting it to the
+        # declared size, so reading only that far does not bound memory.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("SKILL.md", _skill_md({"name": "n"}, "body"))
+            zf.writestr("data.bin", b"x" * 100, compress_type=method)
+        with pytest.raises(InvalidSkillBundleError, match="compression"):
             validate_zip_structure(buf.getvalue())
 
     def test_normal_compressible_bundle_accepted(self):

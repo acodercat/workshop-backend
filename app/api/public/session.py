@@ -1453,7 +1453,6 @@ async def cancel_session(
 
 
 @router.get("/sessions/{session_id}/stream")
-@limiter.exempt
 async def stream_session(
     session_id: uuid.UUID,
     redis: aioredis.Redis = Depends(get_redis_streaming),
@@ -1671,11 +1670,11 @@ async def get_download_url(
 async def get_preview_url(
     request: Request,
     session_id: uuid.UUID,
-    file_key: Annotated[str, Query(description="OSS file key of the HTML deliverable to preview")],
+    file_key: Annotated[str, Query(description="OSS file key of the HTML file to preview")],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ):
-    """Mint a presigned GET URL that renders an HTML deliverable inline.
+    """Mint a presigned GET URL that renders one of the session's HTML files inline.
 
     Parallel to :func:`get_download_url`, but the minted URL carries
     ``inline`` disposition so it loads as a page inside an ``<iframe
@@ -1686,7 +1685,11 @@ async def get_preview_url(
 
     ``preview-url`` is the resource being minted; ``file_key`` is a
     parameter to it (same path-vs-bytes reasoning as ``download-url``).
-    Same two-step authorization as the download variant.
+    Same two-step authorization as the download variant, and like it any
+    file of the session — an upload as much as a deliverable, since the
+    agent can be asked to deliver any HTML verbatim. What keeps a page from
+    acting as the app is the origin it renders on (``oss_document_domain``),
+    not who wrote it.
     """
     session = await _readable_or_404(db, session_id, current_user.id)
     await assert_file_belongs_to_session(

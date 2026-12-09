@@ -16,13 +16,11 @@ codes is aimed at, so it is what those limits count. All are stamped by
 :func:`set_rate_limit_principal`.
 
 Decorated limits are checked inside the endpoint, after the auth
-dependency has stamped the principal. The global floor (``default_limits``,
-applied by the middleware in :mod:`app.asgi`) runs before any dependency,
-so for it the key reads the user from the request's access token
-(signature and expiry only — it limits, it does not authenticate), and
-only an anonymous request keys on its IP. The middleware skips every
-decorated route, so the floor covers exactly the undecorated ones. A limit
-meant per address whoever asks says so: ``key_func=address_key``.
+dependency has stamped the principal. Only a decorated endpoint is
+limited: there is no global default. A per-IP floor over every route would
+put everyone behind one NAT in a single bucket; if one is ever wanted, the
+gateway is the place for it. A limit meant per address whoever asks says
+so: ``key_func=address_key``.
 
 Counters are stored in **Redis** (``settings.redis_url``), not in
 process memory. With multiple uvicorn workers / hosts an in-memory
@@ -40,12 +38,10 @@ from typing import Literal
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from jwt.exceptions import InvalidTokenError
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.services.identity.tokens import read_access_token
 from config import settings
 
 
@@ -82,13 +78,12 @@ def set_rate_limit_principal(request: Request, kind: PrincipalKind, id_: object)
     Bearer token is validated, and by the sign-in and account endpoints
     (:mod:`app.api.public.auth`) with the account the request names.
     ``kind`` namespaces the id — ``"user"`` for customers (by username, the
-    one id their token carries, so the floor that reads it counts the same
-    user), ``"staff"`` for console operators, ``"account"`` for an email not
-    yet signed in — so
-    the id spaces cannot collide in the shared Redis keyspace, and none can
-    collide with the ``ip:`` fallback. The ``Literal`` is the registry of
-    principal kinds: a new surface extends it here, visibly, rather than
-    minting an ad-hoc prefix at its call site.
+    one id their token carries), ``"staff"`` for console operators,
+    ``"account"`` for an email not yet signed in — so the id spaces cannot
+    collide in the shared Redis keyspace, and none can collide with the
+    ``ip:`` fallback. The ``Literal`` is the registry of principal kinds: a
+    new surface extends it here, visibly, rather than minting an ad-hoc
+    prefix at its call site.
 
     Namespacing happens **here**, once. Callers pass their kind and their
     raw id and never pre-format the key themselves; two places building
@@ -103,42 +98,34 @@ def address_key(request: Request) -> str:
     return f"ip:{_client_ip(request)}"
 
 
-def _token_user(request: Request) -> str | None:
-    """The username a request's Bearer access token was signed for, if it
-    carries a valid one."""
-    scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
-    try:
-        return read_access_token(token).username
-    except InvalidTokenError:
-        return None
-
-
 def _rate_limit_key(request: Request) -> str:
     """Rate-limit key: the principal if known, else the IP.
 
     :func:`set_rate_limit_principal` stamps the principal in a dependency,
     and FastAPI resolves dependencies before a decorated limit evaluates
     this key — so such a request keys on ``user:{username}`` /
-    ``staff:{id}`` / ``account:{email}``. The middleware's global floor runs
-    before any dependency, so there the user comes from the access token
-    itself. Either way NAT-shared addresses do not share a bucket; only an
-    anonymous request keys on ``ip:{addr}``.
+    ``staff:{id}`` / ``account:{email}`` and NAT-shared addresses do not
+    share a bucket; only an anonymous request keys on ``ip:{addr}``.
     """
     principal = getattr(request.state, "rate_limit_principal", None)
     if principal is not None:
         return principal
-    username = _token_user(request)
-    if username is not None:
-        return _principal("user", username)
     return address_key(request)
 
 
+# Limits are checked synchronously, on the event loop.
+# redis-py waits forever by default, so a Redis that stops answering (rather
+# than refusing) would freeze the whole process; bounded, the check fails,
+# and the in-memory fallback below takes over. A healthy round trip is a few
+# milliseconds.
+_STORAGE_OPTIONS = {"socket_connect_timeout": 0.5, "socket_timeout": 0.5}
+
 limiter = Limiter(
     key_func=_rate_limit_key,
-    default_limits=[settings.rate_limit_default],
     storage_uri=settings.redis_url,
+    # slowapi annotates the values as ``str``; ``limits`` hands them to
+    # redis-py, which needs numbers.
+    storage_options=_STORAGE_OPTIONS,  # type: ignore[arg-type]
     in_memory_fallback_enabled=True,
     swallow_errors=True,
 )

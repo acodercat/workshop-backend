@@ -291,8 +291,8 @@ async def parse_payload(filename: str, data: bytes) -> tuple[bytes, ParsedSkill,
     hostile archive, no ``SKILL.md`` — leaves nothing to clean up, which
     also makes it what a script's dry run calls.
 
-    The parse is CPU-bound (zip header inspection, an in-memory repack
-    for wrapper bundles, a UTF-8 decode) on a worst-case
+    The parse is CPU-bound (zip header inspection, an in-memory repack,
+    a UTF-8 decode) on a worst-case
     ``SKILL_POLICY.max_bytes`` input, so it goes through
     :func:`asyncio.to_thread`: run inline, one large bundle would stall
     the event loop, and with it every SSE stream and enqueue on this
@@ -327,12 +327,13 @@ def _canonical_ext(filename: str) -> str:
 def _validate_and_parse(data: bytes, *, is_zip: bool) -> tuple[bytes, ParsedSkill]:
     """Structural validation + SKILL.md parse, off the event loop.
 
-    Returns the (possibly repacked) bundle bytes and the parsed
-    metadata. For a zip: validate structure FIRST — ``validate_zip_structure``
-    is header-only and rejects zip-bombs / traversal / symlinks before
-    ``normalize_bundle`` repacks or ``parse_bundle`` reads any entry, so an
-    unvalidated archive never reaches a path that allocates decompressed
-    bytes. For a bare ``.md`` the bytes are the SKILL.md content directly.
+    Returns the bundle bytes to store and the parsed metadata. For a zip:
+    validate structure FIRST — ``validate_zip_structure`` is header-only and
+    rejects zip-bombs / traversal / symlinks before ``normalize_bundle``
+    repacks any entry, so an unvalidated archive never reaches a path that
+    allocates decompressed bytes. What is stored and parsed is the repack,
+    never the upload. For a bare ``.md`` the bytes are the SKILL.md content
+    directly.
 
     Synchronous by design (CPU-bound) — the caller runs it via
     :func:`asyncio.to_thread`. Structural and parse failures raise their
@@ -341,9 +342,7 @@ def _validate_and_parse(data: bytes, *, is_zip: bool) -> tuple[bytes, ParsedSkil
     """
     if is_zip:
         validate_zip_structure(data)
-        normalized = normalize_bundle(data)
-        if normalized is not None:
-            data = normalized
+        data = normalize_bundle(data)
         return data, parse_bundle(data)
     return data, parse_skill_md(data)
 

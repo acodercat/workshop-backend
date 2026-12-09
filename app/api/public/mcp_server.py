@@ -91,12 +91,11 @@ async def create_connection_test(
 
 
 @router.get("/connectors/client-metadata")
-@limiter.exempt
 async def get_client_metadata() -> dict:
     """Our OAuth client metadata document, fetched by authorization servers (CIMD).
 
     Public by nature — the caller is a third-party authorization server
-    resolving our ``client_id``, which *is* this URL. Rate-limit exempt because
+    resolving our ``client_id``, which *is* this URL. Not rate limited because
     every user authorizing a Connector drives a fetch from the same provider IP.
     404 when unconfigured, so a half-configured deploy can't publish an identity
     naming a redirect URI it doesn't serve.

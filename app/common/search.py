@@ -3,7 +3,7 @@ r"""Substring matching for the paginated list endpoints' ``search`` filter.
 Every list endpoint with a ``search`` parameter — ``GET /sessions``,
 ``/sessions/files``, ``/sessions/sites`` and ``/library/files`` — must
 answer identically for the same input, so the matching is built here
-rather than per endpoint.
+rather than per endpoint. The console's ``q`` filters match through it too.
 """
 
 from sqlalchemy import ColumnElement

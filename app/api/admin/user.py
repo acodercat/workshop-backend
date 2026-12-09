@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from app.api.admin.dependencies import StaffContext
 from app.api.admin.session_rows import session_responses
 from app.common.pagination import paginate
+from app.common.search import ilike_contains
 from app.errors import AdjustmentAlreadyAppliedError, UserNotFoundError
 from app.models.session import Session
 from app.models.user import User, UserStatus
@@ -85,11 +86,10 @@ async def list_users(
     """
     filters = []
     if q is not None:
-        pattern = f"%{q}%"
         filters.append(
             sa.or_(
-                User.username.ilike(pattern),
-                User.email.ilike(pattern),
+                ilike_contains(User.username, q),
+                ilike_contains(User.email, q),
             )
         )
     if status_ is not None:

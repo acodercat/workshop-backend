@@ -154,38 +154,40 @@ def parse_bundle(data: bytes) -> ParsedSkill:
         raise SkillBundleUnreadableError(f"not a valid zip file: {exc}") from exc
 
     with zf:
-        raw = _decode_skill_md(_read_entry(zf, _locate_skill_md(zf)))
+        raw = _decode_skill_md(_read_entry(zf, zf.getinfo(_locate_skill_md(zf))))
     return _parse_skill_md_text(raw)
 
 
-def normalize_bundle(data: bytes) -> bytes | None:
+def normalize_bundle(data: bytes) -> bytes:
     """Repack the zip into its canonical layout: SKILL.md at root, no macOS metadata.
 
-    Pre-condition: caller has already run :func:`validate_zip_structure`.
-    This function decompresses every entry to repack it; calling it on
-    an unvalidated archive would let a zip bomb inflate memory before
-    any size check ran.
+    Pre-condition: caller has already run :func:`validate_zip_structure`,
+    which bounds every entry's declared size.
 
-    Returns the repacked bytes, or ``None`` if the bundle is already
-    canonical. This ensures all bundles in OSS have a consistent layout
-    regardless of how the user zipped them, so the worker and frontend
-    never need to handle wrapper dirs — or Finder's ``__MACOSX/`` tree,
-    which is the archiver's, not the skill's.
+    Always repacks, canonical or not, so the archive that is stored — and
+    that the worker unpacks — is one this function wrote. Each entry is read
+    only up to its declared size (see :func:`_read_entry`) and written with
+    headers that state what it holds. An upload kept as sent would carry its
+    own headers to the worker, and a header understating its entry — with a
+    CRC forged to match the part it declares — passes every check made here.
+
+    Also ensures all bundles in OSS share one layout regardless of how the
+    user zipped them, so the worker and frontend never need to handle
+    wrapper dirs — or Finder's ``__MACOSX/`` tree, which is the archiver's,
+    not the skill's.
     """
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        return None
+    except zipfile.BadZipFile as exc:
+        raise SkillBundleUnreadableError(f"not a valid zip file: {exc}") from exc
 
     with zf:
         names = zf.namelist()
         wrapper = None if _SKILL_FILENAME in names else _wrapper_dir(names)
-        if wrapper is None and not any(_is_macos_metadata(entry_name) for entry_name in names):
-            return None
         prefix = f"{wrapper}/" if wrapper else ""
 
-        # Repack: strip the wrapper prefix from all entries, each keeping its
-        # mode — a script staged without its executable bit cannot be run.
+        # Strip the wrapper prefix from all entries, each keeping its mode —
+        # a script staged without its executable bit cannot be run.
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as out:
             for info in zf.infolist():
@@ -195,7 +197,7 @@ def normalize_bundle(data: bytes) -> bytes | None:
                 moved.create_system = info.create_system
                 moved.external_attr = info.external_attr
                 moved.compress_type = zipfile.ZIP_DEFLATED
-                out.writestr(moved, _read_entry(zf, info.filename))
+                out.writestr(moved, _read_entry(zf, info))
 
     return buf.getvalue()
 
@@ -218,6 +220,11 @@ def _reject_zip_bomb(zf: zipfile.ZipFile) -> None:
     Skills distribution limits), plus a compression-ratio guard that catches
     many small entries each under the per-entry cap but cumulatively
     explosive.
+
+    They hold only if an entry is never inflated past its declared size, so
+    only stored and deflated entries are accepted: zipfile inflates a bzip2 or
+    lzma block whole before cutting it to that size, and one block of zeros is
+    gigabytes. No common archiver writes either.
     """
     total_compressed = 0
     total_uncompressed = 0
@@ -225,6 +232,8 @@ def _reject_zip_bomb(zf: zipfile.ZipFile) -> None:
     for info in zf.infolist():
         if info.is_dir():
             continue
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise InvalidSkillBundleError(f"refused unsupported compression: {info.filename!r}")
         file_count += 1
         if file_count > _MAX_ENTRY_COUNT:
             raise SkillBundleTooLargeError(f"bundle has too many files (max {_MAX_ENTRY_COUNT})")
@@ -252,17 +261,26 @@ def _reject_zip_bomb(zf: zipfile.ZipFile) -> None:
 
 
 def _reject_unsafe_entries(zf: zipfile.ZipFile) -> None:
-    """Guard against path traversal, symlinks and encrypted entries.
+    """Guard against path traversal, symlinks, encrypted and duplicate entries.
 
     Symlinks are encoded in zip's external attrs (Unix file type bits);
     Python's ``zipfile`` extracts them as regular files but downstream
     consumers (the worker's staging step) may invoke an unzip CLI that
     DOES follow them — reject defensively here so the contract is
     consistent regardless of who does the actual extraction later.
+
+    A name may appear once. Every check here reads each entry's own header,
+    but a lookup by name finds only the last entry of that name: fifty empty
+    files and one large one, all named alike, pass as one large file and
+    unpack as fifty of them. Which of them an extractor keeps is its own call.
     """
+    seen: set[str] = set()
     for info in zf.infolist():
-        # Path traversal: ``..`` segments or absolute paths
         name = info.filename
+        if name in seen:
+            raise InvalidSkillBundleError(f"refused duplicate entry in bundle: {name!r}")
+        seen.add(name)
+        # Path traversal: ``..`` segments or absolute paths
         if not name or name.startswith("/") or "\\" in name:
             raise InvalidSkillBundleError(
                 f"refused unsafe path in bundle: {name!r}",
@@ -286,13 +304,21 @@ def _reject_unsafe_entries(zf: zipfile.ZipFile) -> None:
             )
 
 
-def _read_entry(zf: zipfile.ZipFile, name: str) -> bytes:
-    """*name*'s bytes. An entry that does not decompress to what its header
-    promised is a broken upload, not a server error."""
+def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """The bytes of the entry *info* describes. An entry that does not
+    decompress to what its header promised is a broken upload, not a server
+    error.
+
+    Reads no more than the declared size: ``zf.read`` inflates the whole
+    stream before it checks anything, so an entry whose header understates
+    its size would expand in memory unbounded. The CRC is still checked, over
+    what the header declares.
+    """
     try:
-        return zf.read(name)
+        with zf.open(info) as entry:
+            return entry.read(info.file_size)
     except _UNREADABLE as exc:
-        raise SkillBundleUnreadableError(f"could not read {name!r}: {exc}") from exc
+        raise SkillBundleUnreadableError(f"could not read {info.filename!r}: {exc}") from exc
 
 
 def _locate_skill_md(zf: zipfile.ZipFile) -> str:

@@ -3,28 +3,19 @@
 Two layers:
 
 - :func:`_rate_limit_key` — the public key. Authenticated requests key on
-  their principal (``user:{username}``, ``staff:{id}``), and so does a
-  request carrying a valid access token before any dependency has run (the
-  global floor); sign-in and account requests key on the account they name
-  (``account:{email}``). All are NAT-immune; anonymous ones fall back to
-  ``ip:{addr}``.
+  their principal (``user:{username}``, ``staff:{id}``); sign-in and account
+  requests key on the account they name (``account:{email}``). All are
+  NAT-immune; anonymous ones fall back to ``ip:{addr}``.
 - :func:`_client_ip` — the IP fallback. Its ``X-Forwarded-For`` handling
   is security-relevant: trusting XFF when not behind a proxy lets a client
   spoof the key, so the default must be the socket peer.
 """
 
-import uuid
-from datetime import UTC, datetime, timedelta
-
-import jwt
-import pytest
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app import rate_limit
 from app.api.public import auth as public_auth
-from app.auth import create_share_view_token
 from app.schemas.auth import PasswordResetRequest, RegisterRequest, VerificationCodeRequest
-from app.services.identity.tokens import create_access_token
 
 
 class _FakeClient:
@@ -112,52 +103,6 @@ def test_account_requests_count_against_the_email_they_name() -> None:
     )
 
     assert {rate_limit._rate_limit_key(request) for request in requests} == {"account:a@x.com"}
-
-
-def _bearer(token: str) -> dict:
-    return {"authorization": f"Bearer {token}"}
-
-
-def _user_token(username: str = "axon_7", *, expires_in: timedelta = timedelta(hours=1)) -> str:
-    return create_access_token(
-        username=username, session_id=uuid.uuid4(), expires_at=datetime.now(UTC) + expires_in
-    )
-
-
-def test_before_authentication_keys_on_the_user_the_token_was_signed_for() -> None:
-    # The middleware's floor runs before any dependency has stamped a
-    # principal; it reads the user from the token, so an office behind one
-    # address does not share it.
-    req = _FakeRequest("10.0.0.1", _bearer(_user_token("axon_7")))
-
-    assert rate_limit._rate_limit_key(req) == "user:axon_7"
-
-
-def test_the_token_and_the_authenticated_user_count_the_same_user() -> None:
-    from_token = _FakeRequest("10.0.0.1", _bearer(_user_token("axon_7")))
-    authenticated = _FakeRequest("10.0.0.1")
-    rate_limit.set_rate_limit_principal(authenticated, "user", "axon_7")
-
-    assert rate_limit._rate_limit_key(from_token) == rate_limit._rate_limit_key(authenticated)
-
-
-@pytest.mark.parametrize(
-    "headers",
-    [
-        {"authorization": "Bearer not-a-token"},
-        _bearer(_user_token(expires_in=timedelta(seconds=-1))),
-        # Signed by someone else: a forged token must not buy its own bucket.
-        _bearer(jwt.encode({"sub": "axon_7", "sid": str(uuid.uuid4())}, "k" * 32)),
-        # A share-view token names no user.
-        _bearer(create_share_view_token("share-token")[0]),
-        {"authorization": "Basic dXNlcjpwYXNz"},
-    ],
-)
-def test_a_request_without_a_valid_user_token_keys_on_its_address(monkeypatch, headers) -> None:
-    monkeypatch.setattr(rate_limit.settings, "trust_proxy_headers", False)
-    req = _FakeRequest("10.0.0.1", headers)
-
-    assert rate_limit._rate_limit_key(req) == "ip:10.0.0.1"
 
 
 def test_keys_on_ip_when_anonymous(monkeypatch) -> None:

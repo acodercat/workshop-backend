@@ -23,6 +23,7 @@ from sqlalchemy.orm import aliased
 
 from app.api.admin.dependencies import StaffContext
 from app.common.pagination import paginate
+from app.common.search import ilike_contains
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.user import User
@@ -70,8 +71,9 @@ async def list_invite_codes(
     if origin is not None:
         filters.append(InviteCode.origin == origin)
     if q is not None:
-        pattern = f"%{q}%"
-        filters.append(sa.or_(InviteCode.code.ilike(pattern), InviteCode.note.ilike(pattern)))
+        filters.append(
+            sa.or_(ilike_contains(InviteCode.code, q), ilike_contains(InviteCode.note, q))
+        )
 
     total = await ctx.db.scalar(select(func.count()).select_from(InviteCode).where(*filters))
     rows = (

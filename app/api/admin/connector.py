@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 
 from app.api.admin.dependencies import StaffContext
 from app.common.pagination import paginate
+from app.common.search import ilike_contains
 from app.errors import (
     ConnectorCatalogEntryNotFoundError,
 )
@@ -181,12 +182,11 @@ async def list_connectors(
     if connected is not None:
         filters.append(MCPServer.connected.is_(connected))
     if q is not None:
-        pattern = f"%{q}%"
         filters.append(
             sa.or_(
-                MCPServer.name.ilike(pattern),
-                MCPServer.url.ilike(pattern),
-                MCPServer.composio_toolkit.ilike(pattern),
+                ilike_contains(MCPServer.name, q),
+                ilike_contains(MCPServer.url, q),
+                ilike_contains(MCPServer.composio_toolkit, q),
             )
         )
 

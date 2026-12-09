@@ -37,6 +37,9 @@ class TestValidatePublicUrl:
             # translator then dials the inner one, which here is 127.0.0.1.
             "https://[64:ff9b::7f00:1]/x",  # NAT64 well-known (RFC 6052)
             "https://[::7f00:1]/x",  # IPv4-compatible, deprecated (RFC 4291)
+            "https://[::ffff:0:7f00:1]/x",  # IPv4-translated, SIIT (RFC 2765)
+            "https://[64:ff9b:1::7f00:1]/x",  # local-use NAT64 (RFC 8215)
+            "https://[64:ff9b:1::808:808]/x",  # refused whole, inner address or not
         ],
     )
     def test_rejects_unsafe(self, url):
@@ -114,6 +117,7 @@ class TestEmbeddedIPv4Prefixes:
             ("64:ff9b::a00:5", "10.0.0.5"),
             ("64:ff9b::a9fe:a9fe", "169.254.169.254"),  # cloud metadata
             ("::7f00:1", "127.0.0.1"),
+            ("::ffff:0:7f00:1", "127.0.0.1"),
         ],
     )
     def test_a_wrapped_internal_address_is_refused(self, address, dialled):
