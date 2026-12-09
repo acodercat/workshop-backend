@@ -54,6 +54,16 @@ class MeetingReference(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
 
 
+class SkillReference(BaseModel):
+    """A skill the user picked for a message, kept on the message for the
+    conversation to show in place of the ``/name`` its text carries.
+    Written by the backend from the skill's row, never taken from the
+    client."""
+
+    name: str
+    display_name: str
+
+
 class ExpertReference(BaseModel):
     """The expert a message brought in, kept on the message for the
     conversation to show. Written by the backend from the expert's row,

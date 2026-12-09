@@ -14,7 +14,7 @@ from app.errors import ConnectorNotOwnedError, ExpertNotFoundError
 from app.models.project import Project
 from app.models.project_member import ProjectRole
 from app.schemas.project import EXPERTS_MAX, ProjectCreate, ProjectUpdate
-from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
+from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX, SkillReference
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
 from tests.project_fakes import access_db, member_of, project_row
@@ -195,6 +195,22 @@ class TestTurnSkills:
         sql = compiled_sql(db.scalar.await_args.args[0])
         assert "JOIN project_member ON project_member.project_id = project.id" in sql
         assert "project_member.user_id = 7" in sql
+
+    async def test_the_message_names_only_its_own_picks(self) -> None:
+        # Shown in the conversation in place of their ``/name``: the
+        # project's skills ride along unseen, as before.
+        rows = MagicMock(tuples=MagicMock(return_value=[(2, "deck", "簡報"), (1, "pdf", "PDF")]))
+        db = MagicMock(execute=AsyncMock(return_value=rows))
+        snapshots: list[dict[str, str | int]] = [
+            {"id": 1, "name": "pdf", "bundle_key": "a"},
+            {"id": 2, "name": "deck", "bundle_key": "b"},
+            {"id": 3, "name": "sheet", "bundle_key": "c"},
+        ]
+
+        assert await enqueue._skill_references(db, snapshots, ["deck", "pdf"]) == [
+            SkillReference(name="pdf", display_name="PDF"),
+            SkillReference(name="deck", display_name="簡報"),
+        ]
 
     async def test_they_follow_the_turns_own_picks_through_the_same_filter(
         self, monkeypatch, run_enqueue

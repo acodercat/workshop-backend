@@ -72,6 +72,7 @@ from app.schemas.session import (
     FileRef,
     MailMessageReference,
     MeetingReference,
+    SkillReference,
 )
 from app.services import credits, file_storage
 from app.services.expert import require_ready_expert
@@ -98,14 +99,17 @@ def user_text_block(
     meetings: list[MeetingReference] | None = None,
     mail_messages: list[MailMessageReference] | None = None,
     expert: ExpertReference | None = None,
+    skills: list[SkillReference] | None = None,
 ) -> dict[str, Any]:
     """The user message's one text block: its text and files, and what the
     conversation draws besides — the answers it replies with, the meetings
-    and emails it points at, the expert it brought in — each only when there
-    are some."""
+    and emails it points at, the expert it brought in, the skills it picked
+    — each only when there are some."""
     block: dict[str, Any] = {"type": "text", "content": content, "files": files}
     if expert is not None:
         block["expert"] = expert.model_dump()
+    if skills:
+        block["skills"] = [skill.model_dump() for skill in skills]
     if answers:
         block["answers"] = [answer.model_dump() for answer in answers]
     if meetings:
@@ -323,6 +327,7 @@ async def queue_user_message(
                 meetings=meetings,
                 mail_messages=mail_messages,
                 expert=expert,
+                skills=await _skill_references(db, picked_skills, skills or []),
             )
         ],
     )
@@ -619,6 +624,25 @@ async def filter_invokable_skills(
         if existing is None or row_user_id is not None:
             by_name[name] = snapshot
     return [by_name[name] for name in requested_unique if name in by_name]
+
+
+async def _skill_references(
+    db: AsyncSession, snapshots: list[dict[str, str | int]], picked: list[str]
+) -> list[SkillReference]:
+    """The skills of ``snapshots`` the message itself picked (``picked``,
+    not the project's), named as the rows the snapshots pinned."""
+    ids = [int(snapshot["id"]) for snapshot in snapshots if snapshot["name"] in picked]
+    if not ids:
+        return []
+    rows = await db.execute(
+        select(Skill.id, Skill.name, Skill.display_name).where(Skill.id.in_(ids))
+    )
+    named = {skill_id: (name, display_name) for skill_id, name, display_name in rows.tuples()}
+    return [
+        SkillReference(name=named[skill_id][0], display_name=named[skill_id][1])
+        for skill_id in ids
+        if skill_id in named
+    ]
 
 
 async def _project_skills(db: AsyncSession, session: Session) -> list[str]:

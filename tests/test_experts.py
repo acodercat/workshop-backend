@@ -275,7 +275,9 @@ class TestTurnSkills:
         monkeypatch.setattr(enqueue, "filter_invokable_skills", resolve)
         monkeypatch.setattr(enqueue, "_project_skills", AsyncMock(return_value=[]))
         monkeypatch.setattr(enqueue, "_expert_skills", AsyncMock(return_value=["data-analysis"]))
-        db = MagicMock(flush=AsyncMock(), commit=AsyncMock())
+        db = MagicMock(
+            flush=AsyncMock(), commit=AsyncMock(), execute=AsyncMock(return_value=MagicMock())
+        )
 
         await run_enqueue(AsyncMock(), db, skills=["data-analysis", "pdf"], expert_skills=["sheet"])
 
