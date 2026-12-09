@@ -45,6 +45,10 @@ def to_remote_id(meeting_id: str) -> str:
     return meeting_id.removeprefix(HOSTED_PREFIX)
 
 
+# A meeting's id in a request body.
+HostedMeetingId = Annotated[str, StringConstraints(pattern=f"^{HOSTED_PREFIX}.+", max_length=520)]
+
+
 MeetingView = Literal["meetings", "favorites", "recycleBin"]
 # The three languages minutes are kept in: Traditional, Simplified, English.
 MinutesLanguage = Literal["tc", "sc", "en"]
@@ -126,7 +130,7 @@ class RecycleBinDeletion(BaseModel):
     in the bin, or nothing is deleted."""
 
     ids: Annotated[
-        list[Annotated[str, StringConstraints(pattern=f"^{HOSTED_PREFIX}.+", max_length=520)]],
+        list[HostedMeetingId],
         Field(min_length=1, max_length=20),
         AfterValidator(_distinct),
     ]

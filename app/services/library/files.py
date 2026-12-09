@@ -109,6 +109,21 @@ async def counts(db: AsyncSession, user_id: int) -> dict[LibraryFileOrigin, int]
     return {origin: count for origin, count in rows.tuples()}
 
 
+async def saved_meetings(db: AsyncSession, user_id: int, remote_ids: Collection[str]) -> set[str]:
+    """Which of ``remote_ids`` — meetings by Meeting's own id — the user's
+    library holds a live file of."""
+    if not remote_ids:
+        return set()
+    held = await db.scalars(
+        select(LibraryFile.origin_meeting_id).where(
+            LibraryFile.user_id == user_id,
+            LibraryFile.origin_meeting_id.in_(remote_ids),
+            LibraryFile.deleted_at.is_(None),
+        )
+    )
+    return {remote_id for remote_id in held if remote_id is not None}
+
+
 async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
     """A live file in the user's library, public or not — one they may
     change — or :class:`~app.errors.LibraryFileNotFoundError`."""
@@ -189,21 +204,6 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         await glossary.forget(db, [replaced.id])
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
-
-
-async def saved_meetings(db: AsyncSession, user_id: int, remote_ids: Collection[str]) -> set[str]:
-    """Which of ``remote_ids`` — meetings by Meeting's own id — the user's
-    library holds a live file of."""
-    if not remote_ids:
-        return set()
-    held = await db.scalars(
-        select(LibraryFile.origin_meeting_id).where(
-            LibraryFile.user_id == user_id,
-            LibraryFile.origin_meeting_id.in_(remote_ids),
-            LibraryFile.deleted_at.is_(None),
-        )
-    )
-    return {remote_id for remote_id in held if remote_id is not None}
 
 
 async def _take_name(

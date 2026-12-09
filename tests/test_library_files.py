@@ -364,5 +364,5 @@ class TestCreateBody:
             )
 
     def test_a_meeting_is_named_by_its_hosted_id(self) -> None:
-        with pytest.raises(ValueError, match="Not a meeting id"):
+        with pytest.raises(ValueError, match="should match pattern"):
             _upload("周会.md", meeting_id="m1")
