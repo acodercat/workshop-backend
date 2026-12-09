@@ -512,6 +512,7 @@ async def _enqueue(
         project_id=await _project_to_run_in(db, schedule),
         # A schedule names no expert; its prompt is the whole brief.
         expert_id=None,
+        mail_conversation=False,
     )
     _settle(db, schedule, occurrence, session_id=session.id)
     await queue_user_message(

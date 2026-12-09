@@ -446,6 +446,7 @@ async def create_session(
         mail_account_ids=mailboxes,
         project_id=body.project_id,
         expert_id=body.expert_id,
+        mail_conversation=body.mail_conversation,
     )
     if project is not None:
         session.work_item_id = body.work_item_id
@@ -465,6 +466,7 @@ async def list_sessions(
     search: str | None = Query(None),
     project_id: uuid.UUID | None = Query(None),
     source: Literal["work_item", "direct"] | None = Query(None),
+    mail_conversation: Annotated[bool | None, Query()] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[SessionResponse]:
@@ -484,6 +486,9 @@ async def list_sessions(
     the caller's, so the caller must be a member (404 otherwise). There
     ``source`` narrows them to the ones started from a to-do
     (``work_item``) or not (``direct``).
+
+    ``mail_conversation`` narrows the list to the sessions started on the
+    mail page (``true``) or the rest (``false``).
     """
     conditions: list[ColumnElement[bool]] = [Session.deleted_at.is_(None)]
     # A project's list is every member's, so another's pin cannot sort it.
@@ -498,6 +503,8 @@ async def list_sessions(
             conditions.append(Session.work_item_id.is_not(None))
         elif source == "direct":
             conditions.append(Session.work_item_id.is_(None))
+    if mail_conversation is not None:
+        conditions.append(Session.mail_conversation.is_(mail_conversation))
     if search:
         conditions.append(ilike_contains(Session.title, search))
     filter_clause = sa.and_(*conditions)

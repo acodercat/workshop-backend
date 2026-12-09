@@ -81,6 +81,7 @@ async def build_session(
     mail_account_ids: list[int],
     project_id: uuid.UUID | None,
     expert_id: int | None,
+    mail_conversation: bool,
 ) -> Session:
     """Add a new session to *db* and flush it, without committing.
 
@@ -104,6 +105,7 @@ async def build_session(
         status=SessionStatus.IDLE,
         project_id=project_id,
         expert_id=expert_id,
+        mail_conversation=mail_conversation,
     )
     db.add(session)
     # The Connector rows key off ``session.id``, which a Python-side default

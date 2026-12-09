@@ -214,6 +214,7 @@ class TestAnotherMembersSession:
             updated_at=NOW,
             pinned_at=NOW,
             im_platform=None,
+            mail_conversation=False,
             thinking_effort="high",
         )
 

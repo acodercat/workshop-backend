@@ -29,6 +29,7 @@ def _session(*, pinned: bool) -> Session:
         created_at=now,
         updated_at=now,
         pinned_at=now if pinned else None,
+        mail_conversation=False,
     )
 
 

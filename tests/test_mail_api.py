@@ -20,6 +20,7 @@ from app.integrations.mail.protocol import MailProvider
 from app.schemas.mail import MailAccountCreate
 from app.schemas.session import MessageCreate, SessionCreate
 from app.services import composio_grants
+from tests.compiled_sql import compiled_sql
 
 USER = SimpleNamespace(id=7, name="Owner")
 
@@ -207,6 +208,43 @@ async def test_a_new_session_starts_with_the_vetted_mailboxes(monkeypatch) -> No
 
     require_owned.assert_awaited_once_with(db, USER.id, [3, 2])
     assert build.await_args.kwargs["mail_account_ids"] == [2, 3]
+    assert build.await_args.kwargs["mail_conversation"] is False
+
+
+async def test_a_session_started_on_the_mail_page_is_marked(monkeypatch) -> None:
+    monkeypatch.setattr(
+        session_endpoint.connector_ownership, "require_owned_connectors", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(session_endpoint.mail_accounts, "require_owned", AsyncMock(return_value=[]))
+    build = AsyncMock(return_value=SimpleNamespace())
+    monkeypatch.setattr(session_endpoint, "build_session", build)
+    monkeypatch.setattr(
+        session_endpoint, "_response", lambda session, _owner_name, _viewer_id: session
+    )
+    db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
+
+    await session_endpoint.create_session.__wrapped__(
+        request=None, body=SessionCreate(mail_conversation=True), db=db, current_user=USER
+    )
+
+    assert build.await_args.kwargs["mail_conversation"] is True
+
+
+async def test_the_mail_page_lists_only_its_own_conversations() -> None:
+    db = MagicMock(execute=AsyncMock(return_value=MagicMock()))
+
+    await session_endpoint.list_sessions(
+        page=1,
+        page_size=20,
+        search=None,
+        project_id=None,
+        mail_conversation=True,
+        db=db,
+        current_user=USER,
+    )
+
+    page_sql = compiled_sql(db.execute.await_args.args[0])
+    assert "session.mail_conversation IS true" in page_sql
 
 
 class TestMessageAboutEmails:

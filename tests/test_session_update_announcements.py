@@ -27,6 +27,7 @@ def _session() -> SessionResponse:
         updated_at=now,
         pinned_at=None,
         im_platform=None,
+        mail_conversation=False,
         thinking_effort=None,
     )
 

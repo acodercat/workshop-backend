@@ -5,6 +5,7 @@ from typing import Final, Literal, get_args
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
@@ -238,6 +239,11 @@ class Session(Base):
     # it says where the session came from, not where it is answered.
     im_platform: Mapped[Platform | None] = mapped_column(
         SAEnum(Platform, name="im_platform", create_type=False), nullable=True
+    )
+    # Started on the mail page, so it lists among that page's conversations
+    # and opens there. Written once, at creation.
+    mail_conversation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
     )
     # Soft-delete tombstone. NULL = live; non-NULL = deleted (row kept
     # for billing/audit, invisible to the user). Only ever tested

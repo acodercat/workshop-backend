@@ -109,6 +109,8 @@ class SessionCreate(BaseModel):
     # Start the session under this expert, for its whole life (see
     # ``app/models/expert.py``). Checked to be ready in the endpoint.
     expert_id: int | None = None
+    # Started on the mail page: it lists among that page's conversations.
+    mail_conversation: bool = False
 
     @model_validator(mode="after")
     def _sandbox_sessions_are_full(self) -> "SessionCreate":
@@ -166,6 +168,8 @@ class SessionResponse(BaseModel):
     pinned_at: datetime | None
     # The chat platform the session was opened from; ``None`` = the page.
     im_platform: Platform | None
+    # Started on the mail page, and opened there.
+    mail_conversation: bool
     # The session's latest thinking choice (``null`` = off).
     thinking_effort: ThinkingEffort | None
     # The to-do in its project the session was started from, if any.

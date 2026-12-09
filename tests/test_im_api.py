@@ -248,6 +248,7 @@ def test_a_session_row_says_which_chat_platform_it_came_from() -> None:
         updated_at=now,
         pinned_at=None,
         im_platform=Platform.WEIXIN,
+        mail_conversation=False,
         thinking_effort="high",
     )
 

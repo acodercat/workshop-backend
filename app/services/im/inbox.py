@@ -306,6 +306,7 @@ async def _open_session(db: AsyncSession, account: ImAccount, first_message: str
         mail_account_ids=[],
         project_id=None,
         expert_id=None,
+        mail_conversation=False,
     )
     session.im_platform = account.platform
     return session
