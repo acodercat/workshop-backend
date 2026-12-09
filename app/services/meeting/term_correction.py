@@ -38,7 +38,7 @@ class Corrector:
         # Spellings are matched too, and kept: a variant inside one ("Office"
         # in "HKGAI Office") would otherwise correct text already right.
         # Longest first, so where they overlap the longer one is used.
-        keys = self._spellings.keys() | spellings.keys()
+        keys = dict.fromkeys([*self._spellings, *spellings])
         self._pattern = (
             re.compile(
                 "|".join(_pattern(key) for key in sorted(keys, key=len, reverse=True)),
