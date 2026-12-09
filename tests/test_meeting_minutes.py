@@ -295,6 +295,19 @@ async def test_the_model_is_told_the_meetings_title_and_time(monkeypatch) -> Non
     assert meeting == {"title": "Board", "time": "2026-12-09 09:30"}
 
 
+async def test_a_meeting_time_without_a_zone_is_told_as_it_reads(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    writer = _model_writes(monkeypatch, "from the model")
+    fake = FakeMeeting()
+    fake.record["meeting_info"].pop("meeting_time_sec", None)
+    fake.record["meeting_info"]["meeting_time"] = "2026-12-09T10:00:00"
+    async with meeting_context_for(fake) as ctx:
+        await _events(minutes.stream_draft(ctx, AsyncMock(), "m1", template=None))
+
+    # Not shifted by the server's own zone.
+    assert writer.call_args.kwargs["material"]["meeting"]["time"] == "2026-12-09 10:00"
+
+
 async def test_minutes_meeting_wrote_but_did_not_store_are_stored(monkeypatch) -> None:
     _source(monkeypatch, MinutesSource.MEETING)
     fake = _WritingMeeting(_WRITTEN)

@@ -129,6 +129,14 @@ def test_each_pasted_line_is_read_by_its_number() -> None:
     ]
 
 
+def test_lines_are_numbered_as_the_textarea_shows_them() -> None:
+    # A line separator pasted from a PDF is not a line break there.
+    assert list(terms._parse_lines("甲\u2028乙\n\n=> x")) == [
+        (1, ("甲\u2028乙", [])),
+        (3, "invalid"),
+    ]
+
+
 def test_a_drafts_variants_are_kept_once_without_the_spelling() -> None:
     draft = TermDraft(text="HKGAI", variants=["HK GI", "HKGAI", " HK GI ", "HKG AI"])
     assert draft.variants == ["HK GI", "HKG AI"]

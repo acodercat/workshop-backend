@@ -19,7 +19,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -289,20 +289,29 @@ class TranscriptEditUnsafe(MeetingError):
     """The edit could not be applied without changing more than one segment."""
 
 
-def edit_transcript(value: Any, *, index: int, content: str, speaker_name: str) -> Any:
-    """Return ``value`` with segment ``index`` replaced, in its own shape.
+@dataclass(frozen=True)
+class TranscriptLineEdit:
+    """What one transcript line becomes."""
+
+    content: str
+    speaker_name: str
+
+
+def edit_transcript(value: Any, edits: Mapping[int, TranscriptLineEdit]) -> Any:
+    """Return ``value`` with each segment in ``edits``, by index, replaced
+    — in one pass, however many — in its own shape.
 
     Patches the original structure rather than rebuilding it from the
     parsed segments: Meeting stores fields this module does not read, and
     a rebuild would drop them. The result must parse to as many segments
-    as the input — anything else means the edit landed somewhere it should
-    not have, and is refused.
+    as the input, every edit applied — anything else means an edit landed
+    somewhere it should not have, or nowhere, and is refused.
     """
     position = 0
-    changed = False
+    applied = 0
 
     def visit(source: Any, depth: int) -> Any:
-        nonlocal position, changed
+        nonlocal position, applied
         if depth > _MAX_DEPTH:
             raise TranscriptEditUnsafe
         if isinstance(source, str) and source.strip().startswith("["):
@@ -322,11 +331,12 @@ def edit_transcript(value: Any, *, index: int, content: str, speaker_name: str) 
             (candidate for candidate in _CONTENT_KEYS if first_text(row, candidate)), None
         )
         if is_text or content_key or first_text(row, *_TRANSLATION_KEYS):
-            current = position
+            edit = edits.get(position)
             position += 1
-            if current != index:
+            if edit is None:
                 return source
-            changed = True
+            applied += 1
+            content, speaker_name = edit.content, edit.speaker_name
             if is_text:
                 return {"content": content, "speaker_name": speaker_name}
             patched = {**row, content_key or "content": content}
@@ -356,7 +366,7 @@ def edit_transcript(value: Any, *, index: int, content: str, speaker_name: str) 
         same_length = len(parse_transcript(value)) == len(parse_transcript(result))
     except RecordInvalid as exc:
         raise TranscriptEditUnsafe from exc
-    if not changed or not same_length:
+    if not edits or applied != len(edits) or not same_length:
         raise TranscriptEditUnsafe
     return result
 

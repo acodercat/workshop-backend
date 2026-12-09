@@ -12,6 +12,7 @@ import pytest
 from app.integrations.meeting.records import (
     RecordInvalid,
     TranscriptEditUnsafe,
+    TranscriptLineEdit,
     edit_transcript,
     parse_transcript,
     to_wire,
@@ -95,7 +96,7 @@ def test_an_edit_changes_one_segment_and_keeps_the_shape() -> None:
         ]
     )
 
-    edited = edit_transcript(raw, index=0, content="ONE", speaker_name="Ann")
+    edited = edit_transcript(raw, {0: TranscriptLineEdit("ONE", "Ann")})
 
     # Still a JSON string, as Meeting stored it.
     rows = json.loads(edited)
@@ -106,9 +107,26 @@ def test_an_edit_changes_one_segment_and_keeps_the_shape() -> None:
     assert rows[1] == {"content": "two", "speaker": {"name": "B"}, "extra": "kept"}
 
 
+def test_several_edits_are_made_in_one_pass() -> None:
+    raw = [{"content": "one", "speaker": "A"}, {"content": "two"}, {"content": "three"}]
+
+    edited = edit_transcript(
+        raw, {0: TranscriptLineEdit("1", "Ann"), 2: TranscriptLineEdit("3", "Ann")}
+    )
+
+    assert [row["content"] for row in edited] == ["1", "two", "3"]
+    assert edited[0]["speaker"] == "Ann" and edited[2]["speaker_name"] == "Ann"
+
+
 def test_an_edit_past_the_end_is_refused() -> None:
     with pytest.raises(TranscriptEditUnsafe):
-        edit_transcript([{"content": "only"}], index=3, content="x", speaker_name="y")
+        edit_transcript([{"content": "only"}], {3: TranscriptLineEdit("x", "y")})
+    # Applied with others, it is still refused.
+    with pytest.raises(TranscriptEditUnsafe):
+        edit_transcript(
+            [{"content": "only"}],
+            {0: TranscriptLineEdit("x", "y"), 3: TranscriptLineEdit("x", "y")},
+        )
 
 
 def test_keys_go_back_to_meeting_in_snake_case() -> None:

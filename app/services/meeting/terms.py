@@ -157,7 +157,9 @@ def _parse_lines(
 ) -> Iterator[tuple[int, tuple[str, list[str]] | TermImportSkipReason]]:
     """Each non-blank line, numbered from 1, as a spelling and its variants
     — or why it cannot be one."""
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Split as the textarea shows it: ``splitlines`` also breaks at form
+    # feeds and Unicode line separators, which would shift the numbers.
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         heard, arrow, spelling = line.rpartition(_IMPORT_ARROW)

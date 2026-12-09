@@ -16,6 +16,7 @@ from app.integrations.meeting.records import (
     MeetingListPage,
     MeetingRecord,
     Overviews,
+    TranscriptLineEdit,
     edit_transcript,
     read_audio_url,
     read_created_id,
@@ -186,16 +187,13 @@ class MeetingMeetings:
         and with ``rename_speaker``, give every other line of its speaker
         the new name too, their text kept."""
         speaker = record.transcript[index].speaker
-        edited = record.raw_transcript
-        for position, line in enumerate(record.transcript):
-            if position == index:
-                edited = edit_transcript(
-                    edited, index=position, content=content, speaker_name=speaker_name
-                )
-            elif rename_speaker and line.speaker == speaker:
-                edited = edit_transcript(
-                    edited, index=position, content=line.text, speaker_name=speaker_name
-                )
+        edits = {
+            position: TranscriptLineEdit(line.text, speaker_name)
+            for position, line in enumerate(record.transcript)
+            if rename_speaker and line.speaker == speaker
+        }
+        edits[index] = TranscriptLineEdit(content, speaker_name)
+        edited = edit_transcript(record.raw_transcript, edits)
         await self.update_recognition(actor, record, transcript=edited)
 
     async def update_transcript_text(
@@ -203,14 +201,13 @@ class MeetingMeetings:
     ) -> None:
         """Replace the text of transcript lines, by index, keeping their
         speakers and the transcript's own shape."""
-        edited = record.raw_transcript
-        for index, content in contents.items():
-            edited = edit_transcript(
-                edited,
-                index=index,
-                content=content,
-                speaker_name=record.transcript[index].speaker,
-            )
+        edited = edit_transcript(
+            record.raw_transcript,
+            {
+                index: TranscriptLineEdit(content, record.transcript[index].speaker)
+                for index, content in contents.items()
+            },
+        )
         await self.update_recognition(actor, record, transcript=edited)
 
     async def stream_overview(

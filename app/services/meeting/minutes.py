@@ -100,6 +100,15 @@ def _unsaved_minutes(content: str, revision: str) -> Minutes:
     return _minutes("tc", content, revision)
 
 
+def _meeting_time(record: MeetingRecord) -> str | None:
+    """When the meeting was, as the minutes say it: business time. A time
+    Meeting gave without a zone is taken as it reads, not as the server's."""
+    if record.time is None:
+        return None
+    time = record.time if record.time.tzinfo is None else record.time.astimezone(business_tz())
+    return time.strftime("%Y-%m-%d %H:%M")
+
+
 def _minutes(language: MinutesLanguage, content: str, revision: str) -> Minutes:
     return Minutes(
         language=language,
@@ -171,11 +180,7 @@ def _stream_with_model(
         material={
             "meeting": {
                 "title": record.title,
-                "time": (
-                    record.time.astimezone(business_tz()).strftime("%Y-%m-%d %H:%M")
-                    if record.time
-                    else None
-                ),
+                "time": _meeting_time(record),
             },
             "template": template.model_dump(exclude_none=True),
             "extracted_notes": format_transcript(record),
