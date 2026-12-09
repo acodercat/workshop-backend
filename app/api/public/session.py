@@ -567,6 +567,7 @@ async def list_files(
     origin: Literal["all", "upload", "deliverable"] = Query("all"),
     kind: str | None = Depends(file_kind_filter),
     search: str | None = Query(None),
+    file_key: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[SessionFileResponse]:
@@ -582,7 +583,8 @@ async def list_files(
     paging stays correct: ``origin`` (``all`` / ``upload`` /
     ``deliverable``), ``kind`` (a file-type bucket classified from
     ``mime_type`` / ``filename`` via :func:`file_kind_case`), and
-    ``search`` (substring match on filename or session title). ``filename``
+    ``search`` (substring match on filename or session title), and
+    ``file_key`` (that one file, for its own page). ``filename``
     falls back to a key-derived name for any row not yet backfilled. Each row
     says whether the caller has saved that file to their library.
     """
@@ -604,6 +606,8 @@ async def list_files(
     ]
     if kind is not None:
         conditions.append(kind_expr == kind)
+    if file_key is not None:
+        conditions.append(SessionFile.file_key == file_key)
     if search:
         conditions.append(
             sa.or_(

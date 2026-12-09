@@ -43,13 +43,14 @@ def _row(file_key: str, library_file_id: int | None) -> SimpleNamespace:
     )
 
 
-async def _list(db: _Db):
+async def _list(db: _Db, file_key: str | None = None):
     return await endpoint.list_files(
         page=1,
         page_size=20,
         origin="all",
         kind="all",
         search=None,
+        file_key=file_key,
         db=db,
         current_user=SimpleNamespace(id=7),
     )
@@ -73,3 +74,14 @@ async def test_only_the_callers_live_library_rows_count() -> None:
     assert "library_file.user_id = 7" in listing
     assert "library_file.file_key = anon_1.file_key" in listing
     assert "library_file.deleted_at IS NULL" in listing
+
+
+async def test_a_key_reads_that_one_file_of_the_callers() -> None:
+    db = _Db()
+
+    await _list(db, file_key="u/7/a.pdf")
+
+    for statement in db.statements:
+        sql = compiled_sql(statement)
+        assert "session_files.file_key = 'u/7/a.pdf'" in sql
+        assert "session.user_id = 7" in sql
