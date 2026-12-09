@@ -344,6 +344,16 @@ class TestRename:
         await library_files.rename(_Db(), file, "b.md")
         assert file.filename == "b.md"
 
+    async def test_a_name_without_an_extension_keeps_the_files(self) -> None:
+        file = LibraryFile(id=5, filename="a.md")
+        await library_files.rename(_Db(), file, "b")
+        assert file.filename == "b.md"
+
+    async def test_a_name_with_another_extension_takes_it(self) -> None:
+        file = LibraryFile(id=5, filename="a.md")
+        await library_files.rename(_Db(), file, "b.txt")
+        assert file.filename == "b.txt"
+
     async def test_a_name_another_file_has_is_a_conflict(self) -> None:
         db = _Db(refusal=refusal("uq_library_file_user_id_filename_live"))
         with pytest.raises(LibraryFileNameConflictError):

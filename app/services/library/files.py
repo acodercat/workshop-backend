@@ -20,6 +20,7 @@ back.
 """
 
 from collections.abc import Collection
+from pathlib import PurePosixPath
 
 from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
@@ -254,7 +255,11 @@ def _origin(body: LibraryFileCreate) -> LibraryFileOrigin:
 async def rename(db: AsyncSession, file: LibraryFile, filename: str) -> None:
     """Give the file another name, or raise
     :class:`~app.errors.LibraryFileNameConflictError` if the library has a
-    file of that name: a rename never replaces one."""
+    file of that name: a rename never replaces one. A name given without an
+    extension keeps the file's: dropping it would leave a file nothing can
+    open."""
+    if not PurePosixPath(filename).suffix:
+        filename += PurePosixPath(file.filename).suffix
     file.filename = filename
     await _flush_name(db, filename)
 
