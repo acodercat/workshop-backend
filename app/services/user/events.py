@@ -7,6 +7,10 @@ the SSE generator that tails it.
 backend the transitions it writes itself — ``RUNNING`` at enqueue, and the
 ``CANCELLED`` / ``FAILED`` of the two recovery paths.
 
+:func:`publish_session_update` is ``session.updated``: a session's row as
+the list reads it, after it was renamed, pinned or moved — so the user's
+other tabs and devices show it without reading the list again.
+
 :func:`stream_user_events` is a long-lived async generator that runs
 until the HTTP client disconnects: sse-starlette observes the ASGI
 ``http.disconnect``, cancels the generator's task, and the
@@ -16,7 +20,7 @@ until the HTTP client disconnects: sse-starlette observes the ASGI
 Events are fanned out in-process by
 :class:`~app.services.user.hub.UserEventHub` (one Redis SUBSCRIBE per
 process), not read per-connection from Redis. Carries cross-session
-``session.status_changed`` so the sidebar's RUNNING indicator stays in
+``session.status_changed`` and ``session.updated`` so the sidebar stays in
 sync regardless of which page the user is on.
 """
 
@@ -30,6 +34,7 @@ import redis.asyncio as aioredis
 
 from app.common.sse import SSEMessage, sse_event
 from app.models.session import SessionStatus
+from app.schemas.session import SessionResponse
 from app.services.redis import USER_EVENTS_CHANNEL
 from app.services.user.hub import UserEventHub
 
@@ -50,24 +55,32 @@ async def publish_session_status(
     next ``GET /sessions``, so a failed publish must not fail a write that
     already committed.
     """
-    payload = {
-        "user_id": user_id,
-        "event": {
-            "type": "session.status_changed",
-            "session_id": str(session_id),
-            "status": status.value,
-            "ts": time.time(),
-        },
-    }
+    await _publish(
+        redis,
+        user_id,
+        {"type": "session.status_changed", "session_id": str(session_id), "status": status.value},
+    )
+
+
+async def publish_session_update(
+    redis: aioredis.Redis, *, user_id: int, session: SessionResponse
+) -> None:
+    """Tell every open client of ``user_id`` that ``session``'s row changed,
+    and how it reads now. Same contract as :func:`publish_session_status`:
+    after the commit, and never raises."""
+    await _publish(
+        redis,
+        user_id,
+        {"type": "session.updated", "session": session.model_dump(mode="json")},
+    )
+
+
+async def _publish(redis: aioredis.Redis, user_id: int, event: dict[str, object]) -> None:
+    payload = {"user_id": user_id, "event": {**event, "ts": time.time()}}
     try:
         await redis.publish(USER_EVENTS_CHANNEL, orjson.dumps(payload).decode())
     except Exception:
-        logger.warning(
-            "session %s: status_changed(%s) publish failed",
-            session_id,
-            status.value,
-            exc_info=True,
-        )
+        logger.warning("user %s: %s publish failed", user_id, event["type"], exc_info=True)
 
 
 async def stream_user_events(

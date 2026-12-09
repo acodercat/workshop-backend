@@ -17,7 +17,11 @@ Submodule responsibilities:
   the console renders for a row's owner.
 """
 
-from app.services.user.events import publish_session_status, stream_user_events
+from app.services.user.events import (
+    publish_session_status,
+    publish_session_update,
+    stream_user_events,
+)
 from app.services.user.hub import UserEventHub
 from app.services.user.identity import owner_identity
 from app.services.user.stats import count_all, count_registered_since
@@ -28,5 +32,6 @@ __all__ = [
     "count_registered_since",
     "owner_identity",
     "publish_session_status",
+    "publish_session_update",
     "stream_user_events",
 ]

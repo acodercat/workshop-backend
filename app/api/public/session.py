@@ -141,7 +141,7 @@ from app.services.session.message_queue import (
     steer_open_turn,
     waiting,
 )
-from app.services.user import publish_session_status
+from app.services.user import publish_session_status, publish_session_update
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -847,12 +847,14 @@ async def update_session(
     session_id: uuid.UUID,
     body: SessionUpdate,
     db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> SessionResponse:
     """Rename a session, move it into a project or out of one, pin or unpin
     it (:mod:`app.services.session.pinning`; 403 past the pin cap), or set
     how hard the agent thinks from the next turn (``thinking_effort``,
-    ``null`` = off).
+    ``null`` = off). The user's other tabs and devices are told
+    (``session.updated``).
 
     A move into a project locks the project before the session — the order
     every write that changes what a project holds takes, so a move cannot
@@ -891,7 +893,9 @@ async def update_session(
         session.updated_at = Session.updated_at
     await db.commit()
     await db.refresh(session)
-    return _response(session, current_user.name, current_user.id)
+    response = _response(session, current_user.name, current_user.id)
+    await publish_session_update(redis, user_id=current_user.id, session=response)
+    return response
 
 
 @router.put(
