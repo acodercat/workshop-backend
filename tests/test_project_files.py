@@ -64,6 +64,16 @@ class TestLatest:
         assert "project_file.deleted_at IS NULL" in sql
 
 
+class TestCurrent:
+    async def test_the_names_highest_live_version(self) -> None:
+        db = _Db(None)
+        assert await project_files._current(db, PROJECT_ID, "a.md") is None
+        (sql,) = db.statements
+        assert "project_file.filename = 'a.md'" in sql
+        assert "project_file.deleted_at IS NULL" in sql
+        assert "ORDER BY project_file.version DESC" in sql
+
+
 class TestNextVersion:
     async def test_numbers_on_from_the_highest_ever_written(self) -> None:
         db = _Db(3)
@@ -108,7 +118,7 @@ class TestRemove:
 def steps(monkeypatch):
     """Everything ``add`` calls around its own logic, recording the order."""
     order: list[str] = []
-    state = SimpleNamespace(order=order, refuse_clear=False, at_cap=False)
+    state = SimpleNamespace(order=order, refuse_clear=False, at_cap=False, current=None)
 
     async def owned(_db, *, user_id, file_keys):
         order.append("owned")
@@ -130,20 +140,25 @@ def steps(monkeypatch):
     async def next_version(_db, _project_id, _filename):
         return 2
 
+    async def current(_db, _project_id, _filename):
+        return state.current
+
     monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(project_files, "_assert_headroom", headroom)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
     monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
     monkeypatch.setattr(project_files, "_next_version", next_version)
+    monkeypatch.setattr(project_files, "_current", current)
     return state
 
 
 class TestAdd:
     async def test_an_upload_is_checked_sized_and_kept_then_stored(self, steps) -> None:
         db = _Db()
-        file = await project_files.add(db, _project(), _upload(), user_id=ADDER)
+        file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
 
         assert steps.order == ["owned", "headroom", "sized", "cleared"]
+        assert added
         assert db.added == [file]
         assert file.origin is ProjectFileOrigin.UPLOAD
         assert file.origin_session_id is None
@@ -152,6 +167,23 @@ class TestAdd:
         assert (file.project_id, file.user_id) == (PROJECT_ID, ADDER)
         # OSS's size, never the client's.
         assert (file.size_bytes, file.version) == (123, 2)
+
+    async def test_the_same_file_again_is_the_version_it_is(self, steps) -> None:
+        steps.current = ProjectFile(id=5, file_key="documents/u/report.pdf", version=1)
+        db = _Db()
+        file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
+
+        assert (file, added) == (steps.current, False)
+        # Neither counted against the cap nor stored again.
+        assert steps.order == ["owned"]
+        assert db.added == []
+
+    async def test_a_new_object_under_the_name_is_its_next_version(self, steps) -> None:
+        steps.current = ProjectFile(id=5, file_key="documents/u/old.pdf", version=1)
+        db = _Db()
+        file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
+        assert added
+        assert db.added == [file]
 
     async def test_a_refusal_comes_before_the_tag_is_cleared(self, steps) -> None:
         # Clearing cannot be taken back, so nothing after it may refuse.
@@ -182,7 +214,7 @@ class TestAdd:
         body = ProjectFileSource(
             session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_chart.png"}
         )
-        file = await project_files.add(_Db(), _project(), body, user_id=ADDER)
+        file, _ = await project_files.add(_Db(), _project(), body, user_id=ADDER)
 
         assert file.origin is ProjectFileOrigin.SESSION_FILE
         assert file.origin_session_id == SESSION_ID
@@ -201,7 +233,7 @@ class TestAdd:
 
         monkeypatch.setattr(library_files, "get_readable", readable)
         body = ProjectFileSource(library_file={"id": 31})
-        file = await project_files.add(_Db(), _project(), body, user_id=ADDER)
+        file, _ = await project_files.add(_Db(), _project(), body, user_id=ADDER)
 
         assert opened == [(ADDER, 31)]
         assert file.origin is ProjectFileOrigin.LIBRARY

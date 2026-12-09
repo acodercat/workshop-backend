@@ -20,7 +20,7 @@ modules: ``project_members``, ``project_work_items``, ``project_activity``.
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy import Update, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -396,13 +396,15 @@ async def add_project_file(
     request: Request,
     project_id: uuid.UUID,
     body: ProjectFileSource,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectFileResponse:
     """Add an upload, one of the caller's session files or a library file
     they may open to the project. Editors only.
 
-    A name the project already has becomes its next version. The project
+    A name the project already has becomes its next version; the same file
+    again is answered with the version it is, 200, and no activity. The project
     is locked for the whole add, which includes two round trips to object
     storage; a concurrent add to the same project waits that long, which
     is the price of an exact version and cap.
@@ -415,10 +417,13 @@ async def add_project_file(
         open=True,
         for_update=True,
     )
-    file = await project_files.add(db, project, body, user_id=current_user.id)
-    project_activity.record(
-        db, project.id, current_user.id, ProjectActivityAction.FILE_ADDED, file.filename
-    )
+    file, added = await project_files.add(db, project, body, user_id=current_user.id)
+    if added:
+        project_activity.record(
+            db, project.id, current_user.id, ProjectActivityAction.FILE_ADDED, file.filename
+        )
+    else:
+        response.status_code = status.HTTP_200_OK
     await db.commit()
     await db.refresh(file)
     return ProjectFileResponse.model_validate(file)

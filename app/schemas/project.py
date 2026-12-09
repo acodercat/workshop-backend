@@ -128,6 +128,7 @@ class ProjectFileResponse(BaseModel):
     size_bytes: int
     origin: ProjectFileOrigin
     origin_session_id: UUID | None
+    origin_library_file_id: int | None
     created_at: datetime
 
 

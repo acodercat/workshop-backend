@@ -74,10 +74,13 @@ async def get(db: AsyncSession, project_id: uuid.UUID, file_id: int) -> ProjectF
 
 async def add(
     db: AsyncSession, project: Project, body: ProjectFileSource, *, user_id: int
-) -> ProjectFile:
+) -> tuple[ProjectFile, bool]:
     """Add a file to the project for ``user_id``, as a new name or the next
-    version of one. The source is checked against them, and the file counts
-    against their upload quota.
+    version of one, and say whether it was added. The source is checked
+    against them, and the file counts against their upload quota.
+
+    The same file again — the current version of its name already holds
+    its object — is not a new version: that version is returned, unadded.
 
     Raises the refusals of whichever source it came from —
     :class:`~app.errors.FileNotOwnedError` for an upload someone else
@@ -111,6 +114,9 @@ async def add(
         file.file_key = source.file_key
         file.filename = source.filename
         file.mime_type = source.mime_type
+    current = await _current(db, project.id, file.filename)
+    if current is not None and current.file_key == file.file_key:
+        return current, False
     await _assert_headroom(db, project.id, file.filename)
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
@@ -121,7 +127,7 @@ async def add(
     db.add(file)
     project.updated_at = func.now()
     await db.flush()
-    return file
+    return file, True
 
 
 async def remove(db: AsyncSession, project: Project, file: ProjectFile) -> None:
@@ -141,6 +147,20 @@ async def remove(db: AsyncSession, project: Project, file: ProjectFile) -> None:
         .values(deleted_at=func.now())
     )
     project.updated_at = func.now()
+
+
+async def _current(db: AsyncSession, project_id: uuid.UUID, filename: str) -> ProjectFile | None:
+    """The live version of this name the project shows, if it has one."""
+    return await db.scalar(
+        select(ProjectFile)
+        .where(
+            ProjectFile.project_id == project_id,
+            ProjectFile.filename == filename,
+            ProjectFile.deleted_at.is_(None),
+        )
+        .order_by(ProjectFile.version.desc())
+        .limit(1)
+    )
 
 
 async def _assert_headroom(db: AsyncSession, project_id: uuid.UUID, filename: str) -> None:
