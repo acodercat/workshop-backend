@@ -3,11 +3,13 @@
 A term is a correct spelling and the ways recognition gets it wrong — its
 variants. Correcting replaces each variant with its spelling: Chinese as
 written, Latin only as whole words and in any case, and a space inside a
-variant matching any run of whitespace. Nothing is guessed, so the same
-text and terms always correct the same way. Saving a term refuses one that
-clashes with another (:func:`app.services.meeting.terms.create`); should
-clashing terms meet here anyway, a variant two terms claim, or that is
-another term's spelling, is not used, since which is meant cannot be told.
+variant matching any run of whitespace. Text already spelled as a term is
+left as it is, even where a variant lies inside it. Nothing is guessed, so
+the same text and terms always correct the same way. Saving a term refuses
+one that clashes with another (:func:`app.services.meeting.terms.create`);
+should clashing terms meet here anyway, a variant two terms claim, or that
+is another term's spelling, is not used, since which is meant cannot be
+told.
 """
 
 import re
@@ -33,10 +35,13 @@ class Corrector:
         self._spellings = {
             key: claimed.pop() for key, claimed in claims.items() if len(claimed) == 1
         }
-        # Longest first, so where variants overlap the longer one is used.
+        # Spellings are matched too, and kept: a variant inside one ("Office"
+        # in "HKGAI Office") would otherwise correct text already right.
+        # Longest first, so where they overlap the longer one is used.
+        keys = self._spellings.keys() | spellings.keys()
         self._pattern = (
             re.compile(
-                "|".join(_pattern(key) for key in sorted(self._spellings, key=len, reverse=True)),
+                "|".join(_pattern(key) for key in sorted(keys, key=len, reverse=True)),
                 re.IGNORECASE,
             )
             if self._spellings
@@ -51,8 +56,8 @@ class Corrector:
         plain_from = 0
         for match in self._pattern.finditer(text):
             heard = match.group()
-            spelling = self._spellings[match_key(heard)]
-            if heard == spelling:
+            spelling = self._spellings.get(match_key(heard))
+            if spelling is None or heard == spelling:
                 continue
             if match.start() > plain_from:
                 parts.append(CorrectedPart(text=text[plain_from : match.start()]))

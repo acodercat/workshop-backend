@@ -54,6 +54,18 @@ def test_another_terms_spelling_is_not_corrected() -> None:
     assert corrector.correct("JavaScript") == "JavaScript"
 
 
+def test_text_already_spelled_right_is_left_alone() -> None:
+    # A variant inside a spelling would otherwise correct it again.
+    corrector = Corrector([("HKGAI Office", ["Office"]), ("备案表格", ["备案"])])
+    assert corrector.correct("HKGAI Office 和 Office") == "HKGAI Office 和 HKGAI Office"
+    assert corrector.correct("备案表格和备案") == "备案表格和备案表格"
+
+
+def test_a_variant_inside_another_terms_spelling_is_left_alone() -> None:
+    corrector = Corrector([("香港科大", []), ("科大讯飞", ["科大"])])
+    assert corrector.correct("香港科大与科大") == "香港科大与科大讯飞"
+
+
 def test_a_variant_is_used_as_the_user_wrote_it() -> None:
     # Words that look like meaning — numbers, 无, 未 — are a user's to map.
     corrector = Corrector([("无锡", ["乌西"]), ("未来", ["为来"]), ("第三季", ["第3季"])])
