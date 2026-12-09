@@ -7,6 +7,7 @@ from app.common.filenames import (
     InvalidFilenameError,
     fit_filename,
     numbered_name,
+    numbered_names_prefix,
     validate_input_filename,
 )
 from app.schemas.session import FileRef, MessageCreate
@@ -66,6 +67,17 @@ def test_fit_filename_keeps_the_extension(filename, fitted):
 def test_numbered_name_numbers_before_the_extension(filename, taken, named):
     assert numbered_name(filename, taken) == named
     assert len(named) <= 255
+
+
+@pytest.mark.parametrize("filename", ["a.md", "a" * 252 + ".md", "b" * 300])
+def test_every_numbered_name_starts_with_the_prefix_looked_among(filename):
+    # A long name's copies are cut: looking among names that start with the
+    # whole stem missed them, and the next copy took a name already taken.
+    prefix = numbered_names_prefix(filename)
+    taken = {filename}
+    for _ in range(12):
+        taken.add(numbered_name(filename, taken))
+    assert all(name.startswith(prefix) for name in taken)
 
 
 @pytest.mark.parametrize(

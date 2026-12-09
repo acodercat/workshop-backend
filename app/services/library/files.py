@@ -26,7 +26,7 @@ from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.filenames import fit_filename, numbered_name
+from app.common.filenames import fit_filename, numbered_name, numbered_names_prefix
 from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import (
@@ -215,12 +215,11 @@ async def _name_beside(db: AsyncSession, user_id: int, filename: str) -> str:
     """The name a file kept beside the user's file of ``filename`` takes
     (:func:`numbered_name`). Two saves at once may pick the same one; the
     later is refused as a conflict (:func:`_flush_name`)."""
-    stem = filename.removesuffix(PurePosixPath(filename).suffix)
     taken = set(
         await db.scalars(
             select(LibraryFile.filename).where(
                 LibraryFile.user_id == user_id,
-                LibraryFile.filename.startswith(stem, autoescape=True),
+                LibraryFile.filename.startswith(numbered_names_prefix(filename), autoescape=True),
                 LibraryFile.deleted_at.is_(None),
             )
         )

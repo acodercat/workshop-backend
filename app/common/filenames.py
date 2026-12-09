@@ -64,10 +64,7 @@ def numbered_name(filename: str, taken: Collection[str]) -> str:
     cuts it."""
     if filename not in taken:
         return filename
-    extension = PurePosixPath(filename).suffix
-    if len(extension) >= _MAX_FILENAME_LENGTH // 2:
-        extension = ""
-    stem = filename.removesuffix(extension)
+    stem, extension = _numbering_parts(filename)
     number = 2
     while True:
         suffix = f" ({number}){extension}"
@@ -75,6 +72,23 @@ def numbered_name(filename: str, taken: Collection[str]) -> str:
         if candidate not in taken:
             return candidate
         number += 1
+
+
+def numbered_names_prefix(filename: str) -> str:
+    """What :func:`numbered_name` names for ``filename`` start with — through
+    ``(9999)``, and ``filename`` itself — so the names taken are looked for
+    among those: a long stem is cut to fit the number."""
+    stem, extension = _numbering_parts(filename)
+    return stem[: _MAX_FILENAME_LENGTH - len(f" (9999){extension}")]
+
+
+def _numbering_parts(filename: str) -> tuple[str, str]:
+    """``filename``'s stem and the extension a number goes before; a
+    "extension" too long to be one is part of the stem."""
+    extension = PurePosixPath(filename).suffix
+    if len(extension) >= _MAX_FILENAME_LENGTH // 2:
+        extension = ""
+    return filename.removesuffix(extension), extension
 
 
 _OUTPUT_INDEX_PREFIX = re.compile(r"^\d+_")
