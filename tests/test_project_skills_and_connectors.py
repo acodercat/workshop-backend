@@ -199,8 +199,11 @@ class TestTurnSkills:
     async def test_the_message_names_only_its_own_picks(self) -> None:
         # Shown in the conversation in place of their ``/name``: the
         # project's skills ride along unseen, as before.
-        rows = MagicMock(tuples=MagicMock(return_value=[(2, "deck", "簡報"), (1, "pdf", "PDF")]))
-        db = MagicMock(execute=AsyncMock(return_value=rows))
+        rows = [
+            SimpleNamespace(id=2, name="deck", display_name="簡報"),
+            SimpleNamespace(id=1, name="pdf", display_name="PDF"),
+        ]
+        db = MagicMock(execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=rows))))
         snapshots: list[dict[str, str | int]] = [
             {"id": 1, "name": "pdf", "bundle_key": "a"},
             {"id": 2, "name": "deck", "bundle_key": "b"},

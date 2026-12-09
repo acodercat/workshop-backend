@@ -254,6 +254,7 @@ async def queue_user_message(
         *(snapshot for snapshot in picked_skills if snapshot["name"] not in carried),
         *expert_snapshots,
     ]
+    skill_references = await _skill_references(db, picked_skills, skills or [])
 
     # Snapshot what the session's standing configuration resolves to right now
     # — not a per-turn pick any more: the switch says "from now on", and this
@@ -327,7 +328,7 @@ async def queue_user_message(
                 meetings=meetings,
                 mail_messages=mail_messages,
                 expert=expert,
-                skills=await _skill_references(db, picked_skills, skills or []),
+                skills=skill_references,
             )
         ],
     )
@@ -634,14 +635,14 @@ async def _skill_references(
     ids = [int(snapshot["id"]) for snapshot in snapshots if snapshot["name"] in picked]
     if not ids:
         return []
-    rows = await db.execute(
+    result = await db.execute(
         select(Skill.id, Skill.name, Skill.display_name).where(Skill.id.in_(ids))
     )
-    named = {skill_id: (name, display_name) for skill_id, name, display_name in rows.tuples()}
+    rows = {row.id: row for row in result.all()}
     return [
-        SkillReference(name=named[skill_id][0], display_name=named[skill_id][1])
+        SkillReference(name=rows[skill_id].name, display_name=rows[skill_id].display_name)
         for skill_id in ids
-        if skill_id in named
+        if skill_id in rows
     ]
 
 
