@@ -11,7 +11,7 @@ from app.models.user import User
 from app.services.meeting import hosted, minutes_backup
 from app.services.meeting.context import MeetingContext
 from tests.conftest import requires_database
-from tests.meeting_fakes import FakeMeeting, meeting_context_for
+from tests.meeting_fakes import FakeMeeting, library_holding, meeting_context_for
 
 pytestmark = requires_database
 
@@ -26,7 +26,7 @@ async def _user() -> int:
 
 
 async def _revision(ctx: MeetingContext) -> str:
-    detail = await hosted.meeting_detail(ctx, "m1")
+    detail = await hosted.meeting_detail(ctx, library_holding(), "m1")
     assert detail.remote is not None
     return detail.remote.revision
 

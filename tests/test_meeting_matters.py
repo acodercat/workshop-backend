@@ -41,6 +41,7 @@ def _summary(
         status=status,
         favorite=False,
         trashed=False,
+        saved_to_library=False,
     )
 
 

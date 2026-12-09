@@ -9,20 +9,29 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.common.filenames import validate_input_filename
 from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.schemas.file import FileSource
+from app.schemas.meeting import is_hosted_id
 
 
 class LibraryFileCreate(FileSource):
     """Body of ``POST /api/library/files``: a file to keep, from exactly one
-    source. ``meeting`` marks an upload as one of the caller's meetings,
-    written out by the meeting pages, so the library lists it as one.
-    ``replace`` is the user's word that a file of the same name may go."""
+    source. ``meeting_id`` (``meeting-<id>``) marks an upload as that one of
+    the caller's meetings, written out by the meeting pages, so the library
+    lists it as a meeting and the meeting shows as saved. ``replace`` is the
+    user's word that a file of the same name may go."""
 
-    meeting: bool = False
+    meeting_id: str | None = Field(default=None, max_length=520)
     replace: bool = False
+
+    @field_validator("meeting_id")
+    @classmethod
+    def _meeting_id_is_hosted(cls, value: str | None) -> str | None:
+        if value is not None and not is_hosted_id(value):
+            raise ValueError("Not a meeting id")
+        return value
 
     @model_validator(mode="after")
     def _meeting_is_an_upload(self) -> "LibraryFileCreate":
-        if self.meeting and self.upload is None:
+        if self.meeting_id is not None and self.upload is None:
             raise ValueError("A meeting is saved as an upload")
         return self
 

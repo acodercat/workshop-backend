@@ -1,7 +1,8 @@
 """Meetings hosted by the Meeting service, read and edited as the user.
 
 Meeting is the record of truth for these: nothing about them is stored
-here. Every read goes to Meeting, and every edit is a compare-and-swap
+here but whether the user's library holds one, which the library's own
+files say. Every read goes to Meeting, and every edit is a compare-and-swap
 against the record's *revision* — a fingerprint of the fields an edit can
 touch — followed by a read-back that confirms the change landed. Meeting
 has no conditional write of its own, so the check-then-write is guarded by
@@ -13,6 +14,8 @@ is what the read-back is for).
 import math
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     MeetingChangedError,
@@ -32,6 +35,7 @@ from app.schemas.meeting import (
     to_hosted_id,
     to_remote_id,
 )
+from app.services.library import files as library_files
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.redis import LockHeld, short_lock
 from config import settings
@@ -51,7 +55,7 @@ def _variants(overviews: Overviews) -> MinutesVariants:
     return MinutesVariants(tc=overviews.tc, sc=overviews.sc, en=overviews.en)
 
 
-def _summary(listing: MeetingListing) -> MeetingSummary:
+def _summary(listing: MeetingListing, *, saved_to_library: bool) -> MeetingSummary:
     return MeetingSummary(
         id=to_hosted_id(listing.meeting_id),
         title=listing.title,
@@ -61,14 +65,15 @@ def _summary(listing: MeetingListing) -> MeetingSummary:
         status=listing.status,
         favorite=listing.favorite,
         trashed=listing.trashed,
+        saved_to_library=saved_to_library,
     )
 
 
-def _detail(record: MeetingRecord) -> MeetingDetail:
+def _detail(record: MeetingRecord, *, saved_to_library: bool) -> MeetingDetail:
     overviews = record.overviews
     return MeetingDetail(
         **{
-            **_summary(record).model_dump(),
+            **_summary(record, saved_to_library=saved_to_library).model_dump(),
             "summary": overviews.tc or overviews.en or overviews.sc,
         },
         transcript=[
@@ -88,7 +93,9 @@ def _detail(record: MeetingRecord) -> MeetingDetail:
     )
 
 
-async def list_meetings(ctx: MeetingContext, *, view: MeetingView, page: int) -> MeetingPage:
+async def list_meetings(
+    ctx: MeetingContext, db: AsyncSession, *, view: MeetingView, page: int
+) -> MeetingPage:
     """One page of the user's meetings. A page past the end answers with
     the last page, so a deletion that shortens the list does not strand
     the client on an empty one."""
@@ -96,9 +103,12 @@ async def list_meetings(ctx: MeetingContext, *, view: MeetingView, page: int) ->
         listed = await ctx.meetings.list_page(ctx.actor, which=_FILTERS[view], page_index=page - 1)
     last = max(1, math.ceil(listed.total / PAGE_SIZE))
     if page > last and listed.total > 0:
-        return await list_meetings(ctx, view=view, page=last)
+        return await list_meetings(ctx, db, view=view, page=last)
+    saved = await library_files.saved_meetings(
+        db, ctx.user_id, [item.meeting_id for item in listed.items]
+    )
     return MeetingPage(
-        items=[_summary(item) for item in listed.items],
+        items=[_summary(item, saved_to_library=item.meeting_id in saved) for item in listed.items],
         total=listed.total,
         page=min(last, page),
     )
@@ -109,8 +119,10 @@ async def read(ctx: MeetingContext, remote_id: str) -> MeetingRecord:
         return await ctx.meetings.info(ctx.actor, remote_id)
 
 
-async def meeting_detail(ctx: MeetingContext, remote_id: str) -> MeetingDetail:
-    return _detail(await read(ctx, remote_id))
+async def meeting_detail(ctx: MeetingContext, db: AsyncSession, remote_id: str) -> MeetingDetail:
+    record = await read(ctx, remote_id)
+    saved = await library_files.saved_meetings(db, ctx.user_id, [remote_id])
+    return _detail(record, saved_to_library=remote_id in saved)
 
 
 async def set_favorite(ctx: MeetingContext, remote_id: str, enabled: bool) -> None:
@@ -124,7 +136,7 @@ async def set_trashed(ctx: MeetingContext, remote_id: str, enabled: bool) -> Non
 
 
 async def delete_from_recycle_bin(
-    ctx: MeetingContext, *, ids: list[str], page: int
+    ctx: MeetingContext, db: AsyncSession, *, ids: list[str], page: int
 ) -> AsyncIterator[str]:
     """Permanently delete meetings the user picked from the recycle bin,
     yielding each one's remote id as it goes.
@@ -135,7 +147,7 @@ async def delete_from_recycle_bin(
     leaves the earlier ones deleted: what was yielded before the error is
     what is gone.
     """
-    trash = await list_meetings(ctx, view="recycleBin", page=page)
+    trash = await list_meetings(ctx, db, view="recycleBin", page=page)
     in_bin = {item.id for item in trash.items if item.trashed}
     if not set(ids) <= in_bin:
         raise MeetingChangedError("The recycle bin changed; reload and select again.")

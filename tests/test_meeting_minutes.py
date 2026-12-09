@@ -19,7 +19,7 @@ from app.services.generation import (
 )
 from app.services.meeting import minutes
 from app.services.meeting.settings import CurrentSettings
-from tests.meeting_fakes import FakeMeeting, meeting_context_for
+from tests.meeting_fakes import FakeMeeting, library_holding, meeting_context_for
 
 
 class _TranslatingMeeting(FakeMeeting):
@@ -263,7 +263,7 @@ async def test_a_concurrent_writer_is_waited_for_not_duplicated(monkeypatch) -> 
     fake = FakeMeeting()
     fake.record["list"][0]["overview_tc"] = ""
     async with meeting_context_for(fake) as ctx:
-        detail = await minutes.hosted.meeting_detail(ctx, "m1")
+        detail = await minutes.hosted.meeting_detail(ctx, library_holding(), "m1")
         key = f"meeting_minutes:{ctx.user_id}:m1:{detail.remote.revision}"
         ctx.redis.values[key] = "another request"  # type: ignore[attr-defined]
 

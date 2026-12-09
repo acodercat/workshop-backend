@@ -96,7 +96,7 @@ async def find_suggestions(
         for matter in (await read_matters(db, ctx.user_id, remote_id)).items
         for meeting in matter.meetings
     }
-    listed = await hosted.list_meetings(ctx, view="meetings", page=page)
+    listed = await hosted.list_meetings(ctx, db, view="meetings", page=page)
     more = listed.page * PAGE_SIZE < listed.total and listed.page < SCAN_PAGES
     items = suggest(seeds, listed.items, linked | {to_hosted_id(remote_id)})
     # Counts only, never the text: enough to tell where nothing was found.

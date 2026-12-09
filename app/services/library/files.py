@@ -19,6 +19,8 @@ after every refusal, because a refusal after it could not take the tag
 back.
 """
 
+from collections.abc import Collection
+
 from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +35,7 @@ from app.errors import (
 from app.models.library_file import ONE_LIVE_FILE_PER_NAME, LibraryFile, LibraryFileOrigin
 from app.models.user import User
 from app.schemas.library import LibraryFileCreate
+from app.schemas.meeting import to_remote_id
 from app.services import file_storage
 from app.services.library import glossary
 from app.services.session.files import resolve_source
@@ -169,6 +172,7 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         mime_type=source.mime_type,
         origin=_origin(body),
         origin_session_id=source.origin_session_id,
+        origin_meeting_id=None if body.meeting_id is None else to_remote_id(body.meeting_id),
     )
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
@@ -185,6 +189,21 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         await glossary.forget(db, [replaced.id])
     await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
+
+
+async def saved_meetings(db: AsyncSession, user_id: int, remote_ids: Collection[str]) -> set[str]:
+    """Which of ``remote_ids`` — meetings by Meeting's own id — the user's
+    library holds a live file of."""
+    if not remote_ids:
+        return set()
+    held = await db.scalars(
+        select(LibraryFile.origin_meeting_id).where(
+            LibraryFile.user_id == user_id,
+            LibraryFile.origin_meeting_id.in_(remote_ids),
+            LibraryFile.deleted_at.is_(None),
+        )
+    )
+    return {remote_id for remote_id in held if remote_id is not None}
 
 
 async def _take_name(
@@ -229,7 +248,7 @@ def _origin(body: LibraryFileCreate) -> LibraryFileOrigin:
     """Where the file ``body`` saves came from."""
     if body.session_file is not None:
         return LibraryFileOrigin.SESSION_FILE
-    return LibraryFileOrigin.MEETING if body.meeting else LibraryFileOrigin.UPLOAD
+    return LibraryFileOrigin.MEETING if body.meeting_id is not None else LibraryFileOrigin.UPLOAD
 
 
 async def rename(db: AsyncSession, file: LibraryFile, filename: str) -> None:

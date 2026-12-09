@@ -26,12 +26,12 @@ from app.integrations.meeting.transport import (
     open_meeting_http,
 )
 from app.services.meeting import context as meeting_context, hosted
-from tests.meeting_fakes import FakeMeeting, meeting_context_for
+from tests.meeting_fakes import FakeMeeting, library_holding, meeting_context_for
 
 
 async def test_detail_reads_transcript_and_minutes() -> None:
     async with meeting_context_for(FakeMeeting()) as ctx:
-        detail = await hosted.meeting_detail(ctx, "m1")
+        detail = await hosted.meeting_detail(ctx, library_holding(), "m1")
 
     assert detail.id == "meeting-m1"
     assert detail.title == "Board"
@@ -43,10 +43,10 @@ async def test_detail_reads_transcript_and_minutes() -> None:
 async def test_minutes_saved_at_the_read_revision_land() -> None:
     fake = FakeMeeting()
     async with meeting_context_for(fake) as ctx:
-        before = await hosted.meeting_detail(ctx, "m1")
+        before = await hosted.meeting_detail(ctx, library_holding(), "m1")
         assert before.remote is not None
         await hosted.save_minutes(ctx, "m1", content="新紀要", revision=before.remote.revision)
-        after = await hosted.meeting_detail(ctx, "m1")
+        after = await hosted.meeting_detail(ctx, library_holding(), "m1")
 
     assert after.summary == "新紀要"
     # The other languages were translations of the old minutes.
@@ -66,7 +66,7 @@ async def test_an_edit_against_a_stale_revision_is_refused() -> None:
 async def test_a_concurrent_edit_of_the_same_meeting_is_refused() -> None:
     fake = FakeMeeting()
     async with meeting_context_for(fake) as ctx:
-        revision = (await hosted.meeting_detail(ctx, "m1")).remote.revision
+        revision = (await hosted.meeting_detail(ctx, library_holding(), "m1")).remote.revision
         ctx.redis.values[f"meeting_edit:{ctx.user_id}:m1"] = "someone-else"  # type: ignore[attr-defined]
         with pytest.raises(MeetingChangedError):
             await hosted.rename(ctx, "m1", title="New", revision=revision)
@@ -78,7 +78,7 @@ async def test_a_write_meeting_does_not_show_is_unconfirmed() -> None:
     fake = FakeMeeting()
     fake.drop_writes = True
     async with meeting_context_for(fake) as ctx:
-        revision = (await hosted.meeting_detail(ctx, "m1")).remote.revision
+        revision = (await hosted.meeting_detail(ctx, library_holding(), "m1")).remote.revision
         with pytest.raises(MeetingSaveUnconfirmedError):
             await hosted.rename(ctx, "m1", title="New", revision=revision)
         # The lock is released either way.
@@ -88,11 +88,11 @@ async def test_a_write_meeting_does_not_show_is_unconfirmed() -> None:
 async def test_a_transcript_edit_lands_on_its_line() -> None:
     fake = FakeMeeting()
     async with meeting_context_for(fake) as ctx:
-        revision = (await hosted.meeting_detail(ctx, "m1")).remote.revision
+        revision = (await hosted.meeting_detail(ctx, library_holding(), "m1")).remote.revision
         await hosted.save_transcript_line(
             ctx, "m1", index=0, content="hello", speaker_name="Ann", revision=revision
         )
-        detail = await hosted.meeting_detail(ctx, "m1")
+        detail = await hosted.meeting_detail(ctx, library_holding(), "m1")
 
     assert [(line.speaker, line.text) for line in detail.transcript] == [("Ann", "hello")]
 
@@ -109,7 +109,7 @@ async def test_meeting_denying_the_session_ends_it_here(monkeypatch) -> None:
     fake.deny = True
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingSessionExpiredError):
-            await hosted.meeting_detail(ctx, "m1")
+            await hosted.meeting_detail(ctx, library_holding(), "m1")
 
     assert ended == [ctx.session_id]
 
@@ -125,7 +125,7 @@ async def test_meeting_forbidding_a_request_leaves_the_session(monkeypatch) -> N
     fake.forbid = True
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingRefusedError) as caught:
-            await hosted.meeting_detail(ctx, "m1")
+            await hosted.meeting_detail(ctx, library_holding(), "m1")
 
     assert caught.value.details == {"code": "403"}
 
@@ -141,7 +141,7 @@ async def test_a_deleted_meeting_is_not_found() -> None:
 
     async with meeting_context_for(Gone()) as ctx:
         with pytest.raises(MeetingNotFoundError):
-            await hosted.meeting_detail(ctx, "m1")
+            await hosted.meeting_detail(ctx, library_holding(), "m1")
 
 
 async def test_a_page_past_the_end_answers_with_the_last_page() -> None:
@@ -151,7 +151,7 @@ async def test_a_page_past_the_end_answers_with_the_last_page() -> None:
         4: {"total": 1, "meeting_infos": []},
     }
     async with meeting_context_for(fake) as ctx:
-        page = await hosted.list_meetings(ctx, view="meetings", page=5)
+        page = await hosted.list_meetings(ctx, library_holding(), view="meetings", page=5)
 
     assert page.page == 1
     assert [(item.id, item.status) for item in page.items] == [("meeting-a", "complete")]
@@ -161,9 +161,23 @@ async def test_flags_default_to_the_list_they_came_from() -> None:
     fake = FakeMeeting()
     fake.list_pages = {0: {"total": 1, "meeting_infos": [{"meeting_id": "a"}]}}
     async with meeting_context_for(fake) as ctx:
-        page = await hosted.list_meetings(ctx, view="recycleBin", page=1)
+        page = await hosted.list_meetings(ctx, library_holding(), view="recycleBin", page=1)
 
     assert page.items[0].trashed and not page.items[0].favorite
+
+
+async def test_the_meetings_the_library_holds_show_as_saved() -> None:
+    fake = FakeMeeting()
+    fake.list_pages = {0: {"total": 2, "meeting_infos": [{"meeting_id": "a"}, {"meeting_id": "b"}]}}
+    async with meeting_context_for(fake) as ctx:
+        page = await hosted.list_meetings(ctx, library_holding("b"), view="meetings", page=1)
+        detail = await hosted.meeting_detail(ctx, library_holding("m1"), "m1")
+
+    assert [(item.id, item.saved_to_library) for item in page.items] == [
+        ("meeting-a", False),
+        ("meeting-b", True),
+    ]
+    assert detail.saved_to_library
 
 
 async def test_an_unreadable_list_is_not_shown_as_empty() -> None:
@@ -171,7 +185,7 @@ async def test_an_unreadable_list_is_not_shown_as_empty() -> None:
     fake.list_pages = {0: {"total": 3, "meeting_infos": []}}
     async with meeting_context_for(fake) as ctx:
         with pytest.raises(MeetingRecordUnreadableError):
-            await hosted.list_meetings(ctx, view="meetings", page=1)
+            await hosted.list_meetings(ctx, library_holding(), view="meetings", page=1)
 
 
 async def test_recycle_bin_deletion_needs_every_id_still_in_the_bin() -> None:
@@ -187,7 +201,12 @@ async def test_recycle_bin_deletion_needs_every_id_still_in_the_bin() -> None:
 
 
 async def _deleted(ctx, ids: list[str]) -> list[str]:
-    return [remote_id async for remote_id in hosted.delete_from_recycle_bin(ctx, ids=ids, page=1)]
+    return [
+        remote_id
+        async for remote_id in hosted.delete_from_recycle_bin(
+            ctx, library_holding(), ids=ids, page=1
+        )
+    ]
 
 
 async def test_a_rotated_passport_is_handed_to_the_owner() -> None:

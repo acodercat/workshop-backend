@@ -99,6 +99,11 @@ class LibraryFile(Base):
     # session, and ``SET NULL`` would break
     # ``ck_library_file_origin_session_consistent``.
     origin_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # The meeting a ``MEETING`` file was written out from, by Meeting's own
+    # id, as the meeting tables keep it: what tells the meeting pages a
+    # meeting is in the library. Provenance, like ``origin_session_id``.
+    # Null on the meeting files saved before it was kept.
+    origin_meeting_id: Mapped[str | None] = mapped_column(String(520), nullable=True)
     # The file's type bucket, classified from its mime type and name in
     # SQL (``file_kind_case``), as the session files' list does: loaded
     # with every row, and what the list's ``kind`` filter compares.
@@ -125,10 +130,21 @@ class LibraryFile(Base):
             "(origin = 'SESSION_FILE') = (origin_session_id IS NOT NULL)",
             name="ck_library_file_origin_session_consistent",
         ),
+        CheckConstraint(
+            "origin_meeting_id IS NULL OR origin = 'MEETING'",
+            name="ck_library_file_origin_meeting",
+        ),
         # The list, newest first; leading with ``user_id``, it also serves
         # the quota's read by owner and the reference check that deleting a
         # ``user`` row runs.
         Index("ix_library_file_user_id_created_at", "user_id", text("created_at DESC")),
+        # Which of a page of meetings the owner's library holds.
+        Index(
+            "ix_library_file_user_id_origin_meeting_id",
+            "user_id",
+            "origin_meeting_id",
+            postgresql_where=text("origin_meeting_id IS NOT NULL AND deleted_at IS NULL"),
+        ),
         # ``assert_files_owned_by`` looks keys up with no owner filter.
         Index("ix_library_file_file_key", "file_key"),
         # The public library, newest first.

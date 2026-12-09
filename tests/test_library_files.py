@@ -62,11 +62,11 @@ class _Db:
 
 
 def _upload(
-    filename: str = "report.pdf", *, meeting: bool = False, replace: bool = False
+    filename: str = "report.pdf", *, meeting_id: str | None = None, replace: bool = False
 ) -> LibraryFileCreate:
     return LibraryFileCreate(
         upload={"file_key": "documents/u/report.pdf", "filename": filename},
-        meeting=meeting,
+        meeting_id=meeting_id,
         replace=replace,
     )
 
@@ -209,9 +209,11 @@ class TestAdd:
         assert (file.user_id, file.size_bytes) == (7, 123)
 
     async def test_a_meeting_is_an_upload_listed_as_a_meeting(self, steps) -> None:
-        file = await library_files.add(steps.db, 7, _upload("周会.md", meeting=True))
+        file = await library_files.add(steps.db, 7, _upload("周会.md", meeting_id="meeting-m1"))
         assert file.origin is LibraryFileOrigin.MEETING
         assert file.origin_session_id is None
+        # By Meeting's own id, as the meeting tables keep it.
+        assert file.origin_meeting_id == "m1"
 
     async def test_a_name_the_library_has_is_a_conflict(self, steps) -> None:
         held = LibraryFile(id=4, filename="a.md", published_at=None)
@@ -358,5 +360,9 @@ class TestCreateBody:
         with pytest.raises(ValueError, match="meeting is saved as an upload"):
             LibraryFileCreate(
                 session_file={"session_id": SESSION_ID, "file_key": "outputs/s/t/0_a.md"},
-                meeting=True,
+                meeting_id="meeting-m1",
             )
+
+    def test_a_meeting_is_named_by_its_hosted_id(self) -> None:
+        with pytest.raises(ValueError, match="Not a meeting id"):
+            _upload("周会.md", meeting_id="m1")

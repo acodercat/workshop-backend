@@ -69,6 +69,10 @@ class MeetingSummary(BaseModel):
     status: MeetingStatus
     favorite: bool
     trashed: bool
+    # Whether the user's library holds the meeting, written out to a file
+    # (``library_file.origin_meeting_id``) — the one fact here not read
+    # from Meeting.
+    saved_to_library: bool
 
 
 class MeetingConversation(BaseModel):

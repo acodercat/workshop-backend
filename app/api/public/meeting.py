@@ -110,8 +110,9 @@ async def list_meetings(
     view: MeetingView = "meetings",
     page: int = Query(default=1, ge=1),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> MeetingPage:
-    return await hosted.list_meetings(ctx, view=view, page=page)
+    return await hosted.list_meetings(ctx, db, view=view, page=page)
 
 
 @router.post("/meetings/recycle-bin/deletions")
@@ -125,7 +126,9 @@ async def delete_from_recycle_bin(
     it fails part-way."""
     deleted: list[str] = []
     try:
-        async for remote_id in hosted.delete_from_recycle_bin(ctx, ids=body.ids, page=body.page):
+        async for remote_id in hosted.delete_from_recycle_bin(
+            ctx, db, ids=body.ids, page=body.page
+        ):
             deleted.append(remote_id)
     finally:
         if deleted:
@@ -140,8 +143,9 @@ async def delete_from_recycle_bin(
 async def get_meeting(
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
+    db: AsyncSession = Depends(get_db),
 ) -> MeetingDetail:
-    return await hosted.meeting_detail(ctx, remote_id)
+    return await hosted.meeting_detail(ctx, db, remote_id)
 
 
 @router.patch("/meetings/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)

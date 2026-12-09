@@ -5,8 +5,10 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.meeting.meetings import MeetingMeetings
 from app.integrations.meeting.transport import (
@@ -131,3 +133,11 @@ async def meeting_context_for(
             user_id=user_id,
             redis=FakeRedis(),  # type: ignore[arg-type]
         )
+
+
+def library_holding(*remote_ids: str) -> AsyncSession:
+    """A database session whose library holds the meetings ``remote_ids``:
+    all that reading a meeting asks of the database."""
+    db = AsyncMock(spec=AsyncSession)
+    db.scalars.return_value = list(remote_ids)
+    return db
