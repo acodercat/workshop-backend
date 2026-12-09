@@ -11,7 +11,7 @@ and saves the lines they choose. The caller commits.
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, text as sql_text
+from sqlalchemy import select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
@@ -21,6 +21,7 @@ from app.errors import (
     MeetingTermExistsError,
     MeetingTermNotFoundError,
     MeetingTermsFullError,
+    MeetingTermVariantsFullError,
 )
 from app.models.meeting_library import MeetingTerm
 from app.schemas.meeting import TermCorrection, TermCorrections
@@ -61,14 +62,31 @@ async def list_terms(db: AsyncSession, user_id: int) -> TermList:
 
 
 async def create(db: AsyncSession, user_id: int, draft: TermDraft) -> Term:
+    """Add a term. A spelling the user already keeps, in this case or
+    another, is the same term: the draft's variants are added to it, as
+    pasting such a line adds them, and it is turned on or off as the draft
+    says."""
     await _lock_terms(db, user_id)
-    if await _count(db, user_id) >= MAX_TERMS:
+    others = await _rows(db, user_id)
+    row = others.pop(match_key(draft.text), None)
+    if row is None and len(others) >= MAX_TERMS:
         raise MeetingTermsFullError("The user keeps as many terms as one may.")
-    await _require_distinct(db, user_id, draft)
-    row = MeetingTerm(
-        user_id=user_id, text=draft.text, variants=draft.variants, enabled=draft.enabled
+    text = draft.text if row is None else row.text
+    variants = draft.variants if row is None else _merged(row, draft.variants)
+    if len(variants) > MAX_VARIANTS:
+        raise MeetingTermVariantsFullError("The term would have too many variants.")
+    error = _clash(
+        _owners((other.text, other.variants) for other in others.values()), text, variants
     )
-    db.add(row)
+    if error is not None:
+        raise error
+    if row is None:
+        row = MeetingTerm(user_id=user_id, text=text)
+        db.add(row)
+    else:
+        row.updated_at = datetime.now(UTC)
+    row.variants = variants
+    row.enabled = draft.enabled
     await db.flush()
     return _term(row)
 
@@ -92,16 +110,11 @@ async def remove(db: AsyncSession, user_id: int, term_id: int) -> None:
 
 async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportResult:
     """Add pasted terms: a spelling not yet kept becomes a term, and the
-    variants of one already kept are added to it. A line that would clash
-    with another term is skipped. All or nothing — more terms than a user
-    may keep refuses the whole paste."""
+    variants of one already kept, in this case or another, are added to it.
+    A line that would clash with another term is skipped. All or nothing —
+    more terms than a user may keep refuses the whole paste."""
     await _lock_terms(db, user_id)
-    rows = {
-        row.text: row
-        for row in (
-            await db.execute(select(MeetingTerm).where(MeetingTerm.user_id == user_id))
-        ).scalars()
-    }
+    rows = await _rows(db, user_id)
     owners = _owners((row.text, row.variants) for row in rows.values())
     added = updated = skipped = 0
     for parsed in _parse_lines(text):
@@ -109,7 +122,7 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
             skipped += 1
             continue
         spelling, variants = parsed
-        row = rows.get(spelling)
+        row = rows.get(match_key(spelling))
         if row is None:
             if _clash(owners, spelling, variants) is not None:
                 skipped += 1
@@ -118,17 +131,17 @@ async def import_lines(db: AsyncSession, user_id: int, text: str) -> TermImportR
                 raise MeetingTermsFullError("The user keeps as many terms as one may.")
             row = MeetingTerm(user_id=user_id, text=spelling, variants=variants, enabled=True)
             db.add(row)
-            rows[spelling] = row
+            rows[match_key(spelling)] = row
             owners.update(_owners([(spelling, variants)]))
             added += 1
             continue
-        merged = TermDraft(text=spelling, variants=[*row.variants, *variants]).variants
+        merged = _merged(row, variants)
         if len(merged) > MAX_VARIANTS or any(
-            owners.get(match_key(variant), spelling) != spelling for variant in variants
+            owners.get(match_key(variant), row.text) != row.text for variant in variants
         ):
             skipped += 1
         elif merged != row.variants:
-            owners.update(_owners([(spelling, variants)]))
+            owners.update(_owners([(row.text, variants)]))
             row.variants = merged
             row.updated_at = datetime.now(UTC)
             updated += 1
@@ -221,12 +234,21 @@ async def _lock_terms(db: AsyncSession, user_id: int) -> None:
     )
 
 
-async def _count(db: AsyncSession, user_id: int) -> int:
-    return (
-        await db.execute(
-            select(func.count()).select_from(MeetingTerm).where(MeetingTerm.user_id == user_id)
-        )
-    ).scalar_one()
+async def _rows(db: AsyncSession, user_id: int) -> dict[str, MeetingTerm]:
+    """The user's terms by the match key of their spelling — one each, as
+    :func:`_clash` keeps them."""
+    rows = (await db.execute(select(MeetingTerm).where(MeetingTerm.user_id == user_id))).scalars()
+    return {match_key(row.text): row for row in rows}
+
+
+def _merged(row: MeetingTerm, variants: Sequence[str]) -> list[str]:
+    """``row``'s variants and then ``variants``, each once, without its
+    spelling — as :class:`TermDraft` keeps them."""
+    merged: list[str] = []
+    for variant in (*row.variants, *variants):
+        if variant != row.text and variant not in merged:
+            merged.append(variant)
+    return merged
 
 
 async def _require_distinct(

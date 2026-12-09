@@ -12,10 +12,17 @@ from app.errors import (
     MeetingTermClashError,
     MeetingTermExistsError,
     MeetingTermsFullError,
+    MeetingTermVariantsFullError,
 )
 from app.models.meeting_library import MeetingTerm
 from app.models.user import User
-from app.schemas.meeting_library import MAX_TERMS, TermDraft, TermImportResult
+from app.schemas.meeting_library import (
+    MAX_TERMS,
+    MAX_VARIANTS,
+    Term,
+    TermDraft,
+    TermImportResult,
+)
 from app.services.meeting import hosted, terms
 from app.services.meeting.term_correction import Corrector
 from tests.conftest import requires_database
@@ -125,8 +132,6 @@ async def test_a_spelling_is_kept_once() -> None:
         first = await terms.create(db, user_id, TermDraft(text="HKGAI"))
         other = await terms.create(db, user_id, TermDraft(text="港科大"))
         with pytest.raises(MeetingTermExistsError):
-            await terms.create(db, user_id, TermDraft(text="HKGAI"))
-        with pytest.raises(MeetingTermExistsError):
             await terms.update(db, user_id, other.id, TermDraft(text="HKGAI"))
         # Keeping its own spelling is no clash.
         updated = await terms.update(
@@ -142,9 +147,6 @@ async def test_a_term_may_not_share_a_word_with_another() -> None:
     async with AsyncSessionLocal() as db:
         await terms.create(db, user_id, TermDraft(text="港科大", variants=["港可大"]))
         off = await terms.create(db, user_id, TermDraft(text="HKGAI", enabled=False))
-        # Spelled the same in another case or spacing is the same term.
-        with pytest.raises(MeetingTermExistsError):
-            await terms.create(db, user_id, TermDraft(text="hkgai"))
         # Another's variant, or another's spelling as a variant — off or on.
         with pytest.raises(MeetingTermClashError):
             await terms.create(db, user_id, TermDraft(text="港大", variants=["港可大"]))
@@ -157,8 +159,36 @@ async def test_a_term_may_not_share_a_word_with_another() -> None:
         )
         listed = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
 
-    assert result == TermImportResult(added=0, updated=2, skipped=2)
+    # ``hkgai`` is the kept HKGAI and adds nothing to it.
+    assert result == TermImportResult(added=0, updated=2, skipped=1)
     assert listed == {"港科大": ["港可大", "港科"], "HKGAI": ["HK GI"]}
+
+
+@requires_database
+async def test_adding_a_kept_spelling_adds_to_that_term() -> None:
+    user_id = await _user()
+    async with AsyncSessionLocal() as db:
+        kept = await terms.create(
+            db, user_id, TermDraft(text="HKGAI", variants=["HK GI"], enabled=False)
+        )
+        await terms.create(db, user_id, TermDraft(text="港科大", variants=["港可大"]))
+        # In another case it is the same term, kept as first spelt.
+        again = await terms.create(db, user_id, TermDraft(text="hkgai", variants=["HKG AI"]))
+        # A variant of another term is still refused, as are too many; the
+        # term stays as it was.
+        with pytest.raises(MeetingTermClashError):
+            await terms.create(db, user_id, TermDraft(text="HKGAI", variants=["港可大"]))
+        with pytest.raises(MeetingTermVariantsFullError):
+            await terms.create(
+                db,
+                user_id,
+                TermDraft(text="HKGAI", variants=[f"v{i}" for i in range(MAX_VARIANTS - 1)]),
+            )
+        listed = (await terms.list_terms(db, user_id)).items
+
+    assert again == Term(id=kept.id, text="HKGAI", variants=["HK GI", "HKG AI"], enabled=True)
+    assert listed[0] == again
+    assert [term.text for term in listed] == ["HKGAI", "港科大"]
 
 
 @requires_database

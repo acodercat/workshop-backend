@@ -1700,6 +1700,14 @@ class MeetingTermClashError(AppError):
     error_type = "meeting_term_clash"
 
 
+class MeetingTermVariantsFullError(AppError):
+    """Adding the variants to the term of that spelling would give it more
+    than a term may have (:data:`app.schemas.meeting_library.MAX_VARIANTS`)."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "meeting_term_variants_full"
+
+
 class MeetingTermsFullError(AppError):
     """The user keeps as many terms as one may
     (:data:`app.schemas.meeting_library.MAX_TERMS`)."""
