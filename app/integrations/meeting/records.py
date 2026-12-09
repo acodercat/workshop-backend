@@ -286,7 +286,7 @@ def validate_detail(value: Any, expected_id: str) -> _RecordParts:
 
 
 class TranscriptEditUnsafe(MeetingError):
-    """The edit could not be applied without changing more than one segment."""
+    """The edits could not be applied to exactly the segments they name."""
 
 
 @dataclass(frozen=True)
