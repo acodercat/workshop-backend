@@ -6,7 +6,8 @@ Single entry: :func:`reserve_for_turn`. Sequence per call:
 2. Snapshot the rate-card for the model.
 3. Compute ``reserve_micro`` from the rate snapshot + the model's p50
    input estimate — an entry gate near a typical turn, not a bound.
-4. If balance < reserve_micro: raise
+4. If use is limited (``usage_limits_enabled``) and
+   balance < reserve_micro: raise
    :class:`~app.errors.InsufficientCreditsError`.
 5. Otherwise: insert the ``credit_reservation`` row with the
    rate_snapshot frozen on it, then the ``RESERVE`` ledger row that
@@ -84,7 +85,7 @@ async def reserve_for_turn(
         rate,
         max_input_tokens=reserve_est_input_tokens(model_id),
     )
-    if balance < reserved:
+    if settings.usage_limits_enabled and balance < reserved:
         # The exception message is dev-facing only; the wire payload
         # surfaces ``error.type='insufficient_credits'`` and the
         # frontend renders localized copy.

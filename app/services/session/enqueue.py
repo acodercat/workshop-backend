@@ -309,7 +309,8 @@ async def queue_user_message(
         turn_id=session_turn.id,
         model_id=session.model_id,
     )
-    await _enforce_concurrent_task_limit(db, session.user_id)
+    if settings.usage_limits_enabled:
+        await _enforce_concurrent_task_limit(db, session.user_id)
 
     user_msg = Message(
         session_id=session.id,

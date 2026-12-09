@@ -102,11 +102,11 @@ async def _run() -> None:
             tg.create_task(schedule_dispatcher.run_forever(redis))
             tg.create_task(message_queue_dispatcher.run_forever(redis))
             tg.create_task(meeting_archiver.run_forever())
-            # Flag-gated (on by default; set False to fall back to the
-            # reserve gate alone). Log the resolved state either way so a
-            # restart makes it unambiguous whether enforcement is live — the
-            # enforcer is otherwise silent until it actually stops a turn.
-            if settings.budget_enforcer_enabled:
+            # Only while use is limited (``usage_limits_enabled``, off on
+            # this deployment). Log the resolved state either way so a restart
+            # makes it unambiguous whether enforcement is live — the enforcer
+            # is otherwise silent until it actually stops a turn.
+            if _budget_enforced():
                 logger.info(
                     "budget enforcer: ENABLED (interval=%ds buffer=%d credits)",
                     settings.budget_enforcer_interval_seconds,
@@ -126,12 +126,16 @@ async def _run() -> None:
         await redis.aclose()
 
 
+def _budget_enforced() -> bool:
+    return settings.usage_limits_enabled and settings.budget_enforcer_enabled
+
+
 def main() -> None:
     setup_logging(log_dir="logs", level="INFO")
     logger.info(
         "background process starting (settle sweeper + subscriber"
         " + schedule dispatcher + message queue dispatcher + meeting archiver%s%s)",
-        " + budget enforcer" if settings.budget_enforcer_enabled else "",
+        " + budget enforcer" if _budget_enforced() else "",
         " + im gateway" if settings.im_gateway_enabled else "",
     )
     try:

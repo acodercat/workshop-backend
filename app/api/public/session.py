@@ -393,6 +393,11 @@ async def _load_messages(
     return messages, has_more
 
 
+def _usage_unlimited() -> bool:
+    """The message rate limit is off with the rest of the usage limits."""
+    return not settings.usage_limits_enabled
+
+
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
 @limiter.limit("30/minute")
 async def create_session(
@@ -528,14 +533,16 @@ async def create_session_upload_url(
 
     Validates filename extension (whitelist in
     :mod:`app.services.file_storage`) and rejects oversize requests
-    before the URL is issued. Also enforces a per-user upload quota
+    before the URL is issued. While use is limited
+    (``usage_limits_enabled``), also enforces a per-user upload quota
     (total size, with a file-count backstop) so a single account can't
     squat OSS by accumulating files across sessions. The eventual
     file→session binding happens when the message is enqueued
     (``services/session/enqueue.py`` inserts the ``session_files`` row);
     this endpoint is purely the "mint me a presigned URL" step.
     """
-    await assert_upload_quota(db, user_id=current_user.id, incoming_size_bytes=body.size_bytes)
+    if settings.usage_limits_enabled:
+        await assert_upload_quota(db, user_id=current_user.id, incoming_size_bytes=body.size_bytes)
     try:
         return file_storage.generate_upload_url(
             body.filename,
@@ -1056,7 +1063,7 @@ async def delete_session(
     response_model=MessageQueuedResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit(settings.rate_limit_message_create)
+@limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
 async def create_message(
     request: Request,
     session_id: uuid.UUID,
@@ -1165,7 +1172,7 @@ async def _queued_message_or_404(
     response_model=QueuedMessageResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit(settings.rate_limit_message_create)
+@limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
 async def create_queued_message(
     request: Request,
     session_id: uuid.UUID,
@@ -1276,7 +1283,7 @@ async def delete_queued_message(
     response_model=MessageQueuedResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit(settings.rate_limit_message_create)
+@limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
 async def dispatch_queued_message_now(
     request: Request,
     session_id: uuid.UUID,
@@ -1302,7 +1309,7 @@ async def dispatch_queued_message_now(
     "/sessions/{session_id}/queued-messages/{queued_message_id}/steer",
     response_model=QueuedMessageResponse,
 )
-@limiter.limit(settings.rate_limit_message_create)
+@limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
 async def steer_with_queued_message(
     request: Request,
     session_id: uuid.UUID,
