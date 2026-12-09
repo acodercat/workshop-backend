@@ -54,6 +54,18 @@ async def test_minutes_saved_at_the_read_revision_land() -> None:
     assert body["overview_en"] == "" and body["overview_sc"] == ""
 
 
+async def test_a_translation_saved_replaces_only_its_language() -> None:
+    fake = FakeMeeting()
+    async with meeting_context_for(fake) as ctx:
+        before = await hosted.meeting_detail(ctx, library_holding(), "m1")
+        await hosted.save_minutes(
+            ctx, "m1", content="Minutes", language="en", revision=before.remote.revision
+        )
+        after = await hosted.read(ctx, "m1")
+
+    assert (after.overviews.tc, after.overviews.en) == ("舊紀要", "Minutes")
+
+
 async def test_an_edit_against_a_stale_revision_is_refused() -> None:
     fake = FakeMeeting()
     async with meeting_context_for(fake) as ctx:

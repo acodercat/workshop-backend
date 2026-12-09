@@ -25,7 +25,6 @@ from app.schemas.meeting import (
     AudioLink,
     CaptionLine,
     FlagUpdate,
-    GeneratedText,
     GenerationRequest,
     LiveSession,
     LiveStart,
@@ -40,6 +39,7 @@ from app.schemas.meeting import (
     MeetingPage,
     MeetingRename,
     MeetingView,
+    Minutes,
     MinutesBackup,
     MinutesDraftRequest,
     MinutesRequest,
@@ -203,7 +203,7 @@ async def save_minutes(
     """Save the minutes, keeping those replaced to restore
     (:mod:`app.services.meeting.minutes_backup`)."""
     await minutes_backup.save_minutes(
-        ctx, db, remote_id, content=body.content, revision=body.revision
+        ctx, db, remote_id, content=body.content, language=body.language, revision=body.revision
     )
     await db.commit()
 
@@ -357,8 +357,10 @@ async def translate_minutes(
     remote_id: str = Depends(remote_meeting_id),
     ctx: MeetingContext = Depends(meeting_context),
     db: AsyncSession = Depends(get_db),
-) -> GeneratedText:
-    content = await minutes.translate(
+) -> Minutes:
+    """The minutes in another language; a translation of the stored minutes
+    is stored, so the answer's revision is the record's after it."""
+    return await minutes.translate(
         ctx,
         db,
         remote_id,
@@ -366,7 +368,6 @@ async def translate_minutes(
         source_language=body.source_language,
         content=body.content,
     )
-    return GeneratedText(content=content)
 
 
 @router.post("/meetings/{meeting_id}/minutes-drafts")

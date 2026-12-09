@@ -21,7 +21,7 @@ from app.services.generation import (
     TextChunk,
     TextRestarted,
 )
-from app.services.meeting import minutes
+from app.services.meeting import hosted, minutes
 from app.services.meeting.settings import CurrentSettings
 from tests.meeting_fakes import FakeMeeting, library_holding, meeting_context_for
 
@@ -107,7 +107,7 @@ async def test_stored_minutes_in_the_language_win(monkeypatch) -> None:
             ctx, AsyncMock(), "m1", language="tc", source_language=None, content="ignored"
         )
 
-    assert text == "舊紀要"
+    assert text.content == "舊紀要"
     model.assert_not_awaited()
 
 
@@ -118,7 +118,7 @@ async def test_between_chinese_scripts_is_a_conversion(monkeypatch) -> None:
             ctx, AsyncMock(), "m1", language="sc", source_language="tc", content="會議紀錄"
         )
 
-    assert text == "会议纪录"
+    assert text.content == "会议纪录"
     model.assert_not_awaited()
 
 
@@ -129,7 +129,7 @@ async def test_auto_falls_back_to_the_model_when_meeting_cannot(monkeypatch) -> 
             ctx, AsyncMock(), "m1", language="en", source_language="tc", content="會議"
         )
 
-    assert text == "from the model"
+    assert text.content == "from the model"
     model.assert_awaited_once()
 
 
@@ -152,7 +152,7 @@ async def test_system_only_never_asks_meeting(monkeypatch) -> None:
             ctx, AsyncMock(), "m1", language="en", source_language="tc", content="會議"
         )
 
-    assert text == "from the model"
+    assert text.content == "from the model"
     assert not meeting.asked
 
 
@@ -171,7 +171,35 @@ async def test_a_translation_holds_no_database_connection_while_it_runs(monkeypa
             ctx, db, "m1", language="en", source_language="tc", content="會議"
         )
 
-    assert text == "translated"
+    assert text.content == "translated"
+
+
+async def test_a_translation_of_the_stored_minutes_is_stored_with_them(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    fake = FakeMeeting()
+    async with meeting_context_for(fake) as ctx:
+        before = await hosted.read(ctx, "m1")
+        translated = await minutes.translate(
+            ctx, AsyncMock(), "m1", language="en", source_language="tc", content="舊紀要"
+        )
+        after = await hosted.read(ctx, "m1")
+
+    assert (translated.language, translated.content) == ("en", "from the model")
+    # Answered at the revision after storing, as written minutes are.
+    assert translated.revision == after.revision != before.revision
+    assert (after.overviews.tc, after.overviews.en) == ("舊紀要", "from the model")
+
+
+async def test_a_translation_of_other_text_is_not_stored(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    fake = FakeMeeting()
+    async with meeting_context_for(fake) as ctx:
+        translated = await minutes.translate(
+            ctx, AsyncMock(), "m1", language="en", source_language="tc", content="草稿"
+        )
+
+    assert translated.content == "from the model"
+    assert fake.writes == []
 
 
 async def test_minutes_already_stored_are_not_regenerated() -> None:

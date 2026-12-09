@@ -89,23 +89,22 @@ def _saved(record: MeetingRecord, preferred: MinutesLanguage) -> Minutes | None:
     for language in (preferred, "tc", "en", "sc"):
         content = overviews[language]
         if content:
-            return Minutes(
-                language=language,
-                content=content,
-                revision=record.revision,
-                variants=with_script_variants({language: content}),
-            )
+            return _minutes(language, content, record.revision)
     return None
 
 
 def _unsaved_minutes(content: str, revision: str) -> Minutes:
     """Minutes written but not stored at Meeting, so the record's revision
     is unchanged."""
+    return _minutes("tc", content, revision)
+
+
+def _minutes(language: MinutesLanguage, content: str, revision: str) -> Minutes:
     return Minutes(
-        language="tc",
+        language=language,
         content=content,
         revision=revision,
-        variants=with_script_variants({"tc": content}),
+        variants=with_script_variants({language: content}),
     )
 
 
@@ -245,14 +244,19 @@ async def stream_minutes(
 
 
 async def _store_minutes(ctx: MeetingContext, remote_id: str, written: Minutes) -> Minutes:
-    """Store minutes written for a meeting that had none, and answer them at
-    the record's revision after storing. They replace nothing, so nothing is
-    kept to restore. If Meeting will not store them — the meeting changed
-    meanwhile, or Meeting failed — they are answered unsaved. A session
-    Meeting ended is not that: the user is signed out, and is told so."""
+    """Store minutes written where the meeting had none in their language —
+    the others kept — and answer them at the record's revision after
+    storing. They replace nothing, so nothing is kept to restore. If Meeting
+    will not store them — the meeting changed meanwhile, or Meeting failed —
+    they are answered unsaved. A session Meeting ended is not that: the user
+    is signed out, and is told so."""
     try:
         await hosted.save_minutes(
-            ctx, remote_id, content=written.content, revision=written.revision
+            ctx,
+            remote_id,
+            content=written.content,
+            revision=written.revision,
+            language=written.language,
         )
     except MeetingSessionExpiredError:
         raise
@@ -290,21 +294,23 @@ async def translate(
     language: MinutesLanguage,
     source_language: MinutesLanguage | None,
     content: str,
-) -> str:
+) -> Minutes:
     """The minutes in ``language``.
 
     Stored minutes in that language win. Between the two Chinese scripts it
     is a conversion, not a translation. Otherwise Meeting and/or the model
-    translate ``content``, as the settings say.
+    translate ``content``, as the settings say — and a translation of the
+    stored minutes is stored with them, so it is written once (answered at
+    the revision after storing, as :func:`stream_minutes` answers).
     """
     record = await hosted.read(ctx, remote_id)
     stored: str = getattr(record.overviews, language)
     if stored:
-        return stored
+        return _minutes(language, stored, record.revision)
     if not content.strip():
         raise MeetingNoTranscriptError("There are no minutes to translate.")
     if source_language in ("tc", "sc") and language != "en" and has_han(content):
-        return to_script(content, language)
+        return _minutes(language, to_script(content, language), record.revision)
     current = await settings.read(db)
     # End the read: translating can take minutes, and must not hold a
     # database connection while it does.
@@ -327,7 +333,15 @@ async def translate(
             material={"minutes": content},
         )
 
-    return await _by_source(ctx, current.source, meeting=by_meeting, model=by_model)
+    translated = _minutes(
+        language,
+        await _by_source(ctx, current.source, meeting=by_meeting, model=by_model),
+        record.revision,
+    )
+    if source_language is None or getattr(record.overviews, source_language) != content:
+        # Not a translation of the stored minutes: not theirs to store.
+        return translated
+    return await _store_minutes(ctx, remote_id, translated)
 
 
 async def stream_draft(

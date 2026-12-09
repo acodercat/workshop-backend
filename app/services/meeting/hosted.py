@@ -15,6 +15,7 @@ is what the read-back is for).
 import math
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +33,7 @@ from app.schemas.meeting import (
     MeetingPage,
     MeetingSummary,
     MeetingView,
+    MinutesLanguage,
     MinutesVariants,
     TranscriptLine,
     to_hosted_id,
@@ -226,15 +228,27 @@ async def rename(ctx: MeetingContext, remote_id: str, *, title: str, revision: s
 
 
 async def save_minutes(
-    ctx: MeetingContext, remote_id: str, *, content: str, revision: str
+    ctx: MeetingContext,
+    remote_id: str,
+    *,
+    content: str,
+    revision: str,
+    language: MinutesLanguage | None = None,
 ) -> Overviews:
-    """Replace the minutes, answering those replaced. Saved as the
-    Traditional overview; the other languages are cleared, because they were
+    """Replace the minutes, answering those replaced.
+
+    Without ``language`` they are the minutes themselves: saved as the
+    Traditional overview, the other languages cleared, because they were
     translations of the minutes being replaced and would now say something
-    else."""
-    return await replace_minutes(
-        ctx, remote_id, Overviews(tc=content, sc="", en=""), revision=revision
-    )
+    else. With it, only that language's are replaced — a translation
+    stored, or edited — and the others kept.
+    """
+    if language is None:
+        minutes = Overviews(tc=content, sc="", en="")
+    else:
+        # At another revision than ``revision``, replace_minutes refuses.
+        minutes = replace((await read(ctx, remote_id)).overviews, **{language: content})
+    return await replace_minutes(ctx, remote_id, minutes, revision=revision)
 
 
 async def replace_minutes(

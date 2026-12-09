@@ -156,6 +156,9 @@ class MeetingRename(_Revisioned):
 
 class MinutesUpdate(_Revisioned):
     content: Annotated[_Text, StringConstraints(max_length=200_000)]
+    # A stored translation edited: only that language's minutes are
+    # replaced. Without it, the minutes themselves (``hosted.save_minutes``).
+    language: MinutesLanguage | None = None
 
 
 class MinutesRestore(_Revisioned):

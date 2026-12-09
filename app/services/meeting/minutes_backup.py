@@ -18,17 +18,26 @@ from sqlalchemy.sql import func
 from app.errors import MeetingMinutesBackupNotFoundError
 from app.integrations.meeting.records import Overviews
 from app.models.meeting_minutes_backup import MeetingMinutesBackup
-from app.schemas.meeting import MinutesBackup
+from app.schemas.meeting import MinutesBackup, MinutesLanguage
 from app.services.meeting import hosted
 from app.services.meeting.context import MeetingContext
 
 
 async def save_minutes(
-    ctx: MeetingContext, db: AsyncSession, remote_id: str, *, content: str, revision: str
+    ctx: MeetingContext,
+    db: AsyncSession,
+    remote_id: str,
+    *,
+    content: str,
+    language: MinutesLanguage | None = None,
+    revision: str,
 ) -> None:
-    """Save ``content`` as the minutes, keeping those it replaces. The
-    caller commits."""
-    replaced = await hosted.save_minutes(ctx, remote_id, content=content, revision=revision)
+    """Save ``content`` as the minutes — in ``language`` only, when given
+    (:func:`hosted.save_minutes`) — keeping those it replaces. The caller
+    commits."""
+    replaced = await hosted.save_minutes(
+        ctx, remote_id, content=content, revision=revision, language=language
+    )
     await _keep(db, ctx.user_id, remote_id, replaced)
 
 
