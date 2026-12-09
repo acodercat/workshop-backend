@@ -49,11 +49,13 @@ def access_db(
     refresh: Callable[[Any], Awaitable[None]] | None = None,
 ) -> MagicMock:
     """A session whose every ``execute`` is the access check's lookup:
-    ``(project, member)``, or nothing for a non-member."""
+    ``(project, member)``, or nothing for a non-member; ``scalar`` is the
+    membership read again under the lock."""
     row = None if project is None else (project, member)
     result = MagicMock(one_or_none=MagicMock(return_value=row))
     return MagicMock(
         execute=AsyncMock(return_value=result),
+        scalar=AsyncMock(return_value=member),
         commit=AsyncMock(),
         refresh=refresh or AsyncMock(),
         add=MagicMock(),

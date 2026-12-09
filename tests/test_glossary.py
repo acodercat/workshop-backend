@@ -2,12 +2,18 @@
 export is read as, and what the page's queries ask for. No DB: the
 statements are compiled and the reads around them stubbed."""
 
-from datetime import date
+import uuid
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
 
-from app.errors import GlossaryCategoryLastTermError, GlossaryInvalidError, GlossaryNotFoundError
+from app.api.public import glossary as glossary_api
+from app.errors import (
+    GlossaryCategoryLastTermError,
+    GlossaryCategoryUnknownError,
+    GlossaryInvalidError,
+)
 from app.models.glossary import Glossary, GlossaryTerm
 from app.models.library_file import LibraryFile
 from app.services import file_storage
@@ -179,7 +185,7 @@ class TestWriteTerm:
         assert "glossary_term.category_code = 'Water'" in lookup
 
     async def test_a_category_the_glossary_lacks_is_refused(self) -> None:
-        with pytest.raises(GlossaryNotFoundError):
+        with pytest.raises(GlossaryCategoryUnknownError):
             await glossaries.write_term(
                 _CategoryDb(None),
                 Glossary(library_file_id=5),
@@ -291,3 +297,44 @@ class TestSetDefault:
         db = _Statements()
         await glossaries.set_default(db, 7, None)
         assert db.statements == ["DELETE FROM glossary_default WHERE glossary_default.user_id = 7"]
+
+
+class TestPage:
+    async def test_a_published_glossary_hides_its_owners_session(self, monkeypatch) -> None:
+        file = SimpleNamespace(
+            id=3,
+            user_id=1,
+            file_key="k",
+            filename="terms.xml",
+            mime_type="application/xml",
+            size_bytes=10,
+            origin="SESSION_FILE",
+            origin_session_id=uuid.uuid4(),
+            kind="other",
+            created_at=datetime.now(UTC),
+            published_at=datetime.now(UTC),
+            is_glossary=True,
+        )
+
+        async def readable(_db, _user_id, _file_id):
+            return file
+
+        async def glossary(_db, _file):
+            return Glossary(library_file_id=3)
+
+        async def nothing(*_args):
+            return None
+
+        async def no_categories(*_args):
+            return []
+
+        monkeypatch.setattr(glossary_api.library_files, "get_readable", readable)
+        monkeypatch.setattr(glossaries, "get", glossary)
+        monkeypatch.setattr(glossaries, "categories", no_categories)
+        monkeypatch.setattr(glossaries, "default_of", nothing)
+        monkeypatch.setattr(glossaries, "in_use", nothing)
+
+        seen = await glossary_api.get_glossary(3, db=None, current_user=SimpleNamespace(id=2))
+        assert seen.file.origin_session_id is None
+        mine = await glossary_api.get_glossary(3, db=None, current_user=SimpleNamespace(id=1))
+        assert mine.file.origin_session_id == file.origin_session_id

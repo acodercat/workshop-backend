@@ -23,7 +23,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.search import ilike_contains
-from app.errors import GlossaryCategoryLastTermError, GlossaryInvalidError, GlossaryNotFoundError
+from app.errors import (
+    GlossaryCategoryLastTermError,
+    GlossaryCategoryUnknownError,
+    GlossaryInvalidError,
+    GlossaryNotFoundError,
+)
 from app.models.glossary import (
     CATEGORY_CODE_CHARS,
     CATEGORY_NAME_CHARS,
@@ -271,7 +276,7 @@ async def write_term(
         )
     ).first()
     if category is None:
-        raise GlossaryNotFoundError(f"The glossary has no category {category_code!r}.")
+        raise GlossaryCategoryUnknownError(f"The glossary has no category {category_code!r}.")
     if term is not None and term.category_code != category_code:
         await _require_category_kept(db, glossary, term)
     if term is None:

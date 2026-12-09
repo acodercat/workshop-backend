@@ -75,6 +75,17 @@ class TestRequireProject:
         assert "FOR UPDATE OF project" in sql
         assert "project_member.user_id = 7" in sql
 
+    async def test_under_the_lock_the_membership_is_read_again(self) -> None:
+        # An owner demoted while this request waited for the lock must not
+        # act as an owner on the membership read before the wait.
+        project = project_row()
+        db = access_db(project, member_of(project, ProjectRole.OWNER))
+        db.scalar.return_value = member_of(project, ProjectRole.EDITOR)
+        with pytest.raises(ProjectPermissionError):
+            await access.require_project(
+                db, user_id=7, project_id=project.id, role=ProjectRole.OWNER, for_update=True
+            )
+
 
 class TestCreate:
     async def test_the_creator_is_its_owner_and_it_is_recorded(self, monkeypatch) -> None:

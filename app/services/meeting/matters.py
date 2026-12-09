@@ -20,7 +20,11 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import MeetingMatterFullError, MeetingMatterNotFoundError
+from app.errors import (
+    MeetingMatterFullError,
+    MeetingMatterNotFoundError,
+    MeetingMatterSelfLinkError,
+)
 from app.integrations.meeting.meetings import PAGE_SIZE
 from app.models.meeting_matter import MeetingMatter, MeetingMatterMember
 from app.schemas.meeting import (
@@ -147,6 +151,8 @@ async def read_matters(db: AsyncSession, user_id: int, remote_id: str) -> Matter
 async def link(db: AsyncSession, user_id: int, remote_id: str, body: MatterLink) -> None:
     """Link ``body.meetings`` to the meeting as the matter ``body.title``.
     The caller commits."""
+    if any(to_remote_id(ref.id) == remote_id for ref in body.meetings):
+        raise MeetingMatterSelfLinkError("The meetings to link list the meeting itself.")
     await db.execute(
         insert(MeetingMatter)
         .values(user_id=user_id, title=body.title)

@@ -220,6 +220,17 @@ class TestUsingAnExpert:
         with pytest.raises(ExpertNotFoundError):
             await expert_service.require_published_expert(_db(None, []), 3)
 
+    async def test_several_are_checked_in_one_query(self):
+        db = MagicMock(scalars=AsyncMock(return_value=[3]))
+        with pytest.raises(ExpertNotFoundError, match="id 4"):
+            await expert_service.require_published_experts(db, [3, 4])
+        db.scalars.assert_awaited_once()
+
+    async def test_none_to_check_asks_nothing(self):
+        db = MagicMock(scalars=AsyncMock())
+        await expert_service.require_published_experts(db, [])
+        db.scalars.assert_not_awaited()
+
     def test_a_message_bringing_it_in_tells_the_agent_its_role(self):
         reminder = expert_service.render_expert_reminder(_expert())
 

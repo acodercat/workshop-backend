@@ -35,7 +35,7 @@ async def save_minutes(
 async def restore(ctx: MeetingContext, db: AsyncSession, remote_id: str, *, revision: str) -> None:
     """Put back the minutes the user's last save replaced, keeping those it
     replaces in turn. The caller commits."""
-    row = await db.get(MeetingMinutesBackup, (ctx.user_id, remote_id), with_for_update=True)
+    row = await db.get(MeetingMinutesBackup, (ctx.user_id, remote_id))
     if row is None:
         raise MeetingMinutesBackupNotFoundError("No minutes were replaced here to restore.")
     kept = Overviews(tc=row.tc, sc=row.sc, en=row.en)

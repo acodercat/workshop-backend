@@ -157,7 +157,11 @@ async def create_project_invitation(
     """Mint a single-use invitation link for an editor or a viewer. Owners
     only. The token is in this answer and nowhere else."""
     project, _ = await project_access.require_project(
-        db, user_id=current_user.id, project_id=project_id, role=ProjectRole.OWNER
+        db,
+        user_id=current_user.id,
+        project_id=project_id,
+        role=ProjectRole.OWNER,
+        for_update=True,
     )
     invitation, token = await project_members.create_invitation(
         db, project_id=project.id, role=body.role, created_by=current_user.id

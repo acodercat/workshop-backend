@@ -72,7 +72,7 @@ class TestUpdate:
             "require_owned_connectors",
             require_owned or AsyncMock(side_effect=lambda _db, *, user_id, ids: ids),
         )
-        monkeypatch.setattr(endpoint, "require_published_expert", published or AsyncMock())
+        monkeypatch.setattr(endpoint, "require_published_experts", published or AsyncMock())
         replace = AsyncMock()
         monkeypatch.setattr(endpoint.project_connectors, "replace", replace)
         monkeypatch.setattr(
@@ -153,7 +153,7 @@ class TestUpdate:
 
         assert project.experts == [2, 3]
         # One already in the project stays though retired since.
-        assert [call.args[1] for call in published.await_args_list] == [3]
+        assert published.await_args.args[1] == [3]
 
     async def test_an_expert_not_published_is_refused(self, monkeypatch) -> None:
         project = _project()

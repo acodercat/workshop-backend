@@ -8,7 +8,11 @@ import pytest
 from sqlalchemy import select
 
 from app.database import AsyncSessionLocal
-from app.errors import MeetingMatterFullError, MeetingMatterNotFoundError
+from app.errors import (
+    MeetingMatterFullError,
+    MeetingMatterNotFoundError,
+    MeetingMatterSelfLinkError,
+)
 from app.models.meeting_matter import MeetingMatter
 from app.models.user import User
 from app.schemas.meeting import (
@@ -110,6 +114,15 @@ def _link(title: str, *others: str, meeting: str = "m1") -> MatterLink:
         meeting=MeetingLabel(title=f"Meeting {meeting}"),
         meetings=[_ref(o) for o in others],
     )
+
+
+async def test_a_meeting_is_not_linked_to_itself() -> None:
+    # Refused before anything is written: a matter of the meeting alone
+    # would link nothing.
+    db = AsyncMock()
+    with pytest.raises(MeetingMatterSelfLinkError):
+        await matters.link(db, 1, "m1", _link("計費", "m2", "m1"))
+    db.execute.assert_not_awaited()
 
 
 async def _user() -> int:

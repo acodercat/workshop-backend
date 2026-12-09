@@ -91,6 +91,16 @@ async def test_nothing_to_correct_writes_nothing(monkeypatch: pytest.MonkeyPatch
     assert fake.writes == []
 
 
+async def test_changes_to_terms_take_an_advisory_lock_not_the_user_row() -> None:
+    # The user row is what credit reservations lock; editing terms must not
+    # queue behind a turn being paid for.
+    db = AsyncMock()
+    await terms._lock_terms(db, 7)
+    statement, params = db.execute.await_args.args
+    assert "pg_advisory_xact_lock" in str(statement)
+    assert params["user_id"] == 7
+
+
 def test_a_drafts_variants_are_kept_once_without_the_spelling() -> None:
     draft = TermDraft(text="HKGAI", variants=["HK GI", "HKGAI", " HK GI ", "HKG AI"])
     assert draft.variants == ["HK GI", "HKG AI"]

@@ -31,6 +31,7 @@ from app.integrations.mail.protocol import (
     MailInbox,
     MailMessage,
     MailMessageNotFound,
+    MailOutbox,
     MailPage,
     MailSendUnconfirmed,
     MailServiceError,
@@ -103,9 +104,7 @@ async def reply(
         MailProviderUnavailableError: nothing was sent; try again.
         EmailSendUnconfirmedError: it may have been sent; never again.
     """
-    outbox = mail_outbox()
-    if outbox is None:
-        raise MailProviderUnavailableError("Mail cannot be sent here")
+    outbox = _outbox()
     account, mailbox = await _open(db, user_id, account_id)
     mail = OutgoingMail(to=(), cc=(), subject="", body=text, in_reply_to=message_id)
     try:
@@ -119,6 +118,13 @@ def _inbox() -> MailInbox:
     if inbox is None:
         raise MailProviderUnavailableError("Mail cannot be read here")
     return inbox
+
+
+def _outbox() -> MailOutbox:
+    outbox = mail_outbox()
+    if outbox is None:
+        raise MailProviderUnavailableError("Mail cannot be sent here")
+    return outbox
 
 
 async def _open(db: AsyncSession, user_id: int, account_id: int) -> tuple[MailAccount, Mailbox]:

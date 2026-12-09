@@ -30,14 +30,19 @@ router = APIRouter(tags=["projects"])
 
 
 async def _editable(
-    db: AsyncSession, user: User, project_id: uuid.UUID, *, for_update: bool = False
+    db: AsyncSession,
+    user: User,
+    project_id: uuid.UUID,
+    *,
+    open: bool = True,
+    for_update: bool = False,
 ) -> Project:
     project, _ = await project_access.require_project(
         db,
         user_id=user.id,
         project_id=project_id,
         role=ProjectRole.EDITOR,
-        open=True,
+        open=open,
         for_update=for_update,
     )
     return project
@@ -113,11 +118,13 @@ async def delete_work_item(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
     """Delete a to-do. The sessions started from it stay, and read as
-    started directly. Editors only.
+    started directly. Editors only; allowed in an archived project, as
+    removing a file is — archiving stops what is added, not what is taken
+    out.
 
     Locks the project first, as starting a session from a to-do does, so a
     session cannot be pointed at a to-do deleted under it."""
-    project = await _editable(db, current_user, project_id, for_update=True)
+    project = await _editable(db, current_user, project_id, open=False, for_update=True)
     item = await project_work_items.get(db, project.id, item_id)
     project_activity.record(
         db, project.id, current_user.id, ProjectActivityAction.WORK_ITEM_DELETED, item.title

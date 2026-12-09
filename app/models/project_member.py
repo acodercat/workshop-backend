@@ -3,8 +3,9 @@
 A project is shared by adding members. Every member reads everything the
 project holds — its sessions (read-only, unless their own), files, plan,
 members and activity. What else they may do is their :class:`ProjectRole`.
-``project.user_id`` is the creator, kept for the per-account cap; it grants
-nothing: the creator's access is their ``OWNER`` row here, like anyone's.
+``project.user_id`` is the creator, kept as provenance only; it grants
+nothing: the creator's access is their ``OWNER`` row here, like anyone's,
+and the per-account cap counts ``OWNER`` rows.
 
 **A session stays its creator's.** Members read one another's sessions but
 never write to them, so whoever pays for a turn, and whose Connectors and

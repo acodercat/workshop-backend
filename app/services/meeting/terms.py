@@ -11,7 +11,7 @@ and saves the lines they choose. The caller commits.
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
@@ -23,7 +23,6 @@ from app.errors import (
     MeetingTermsFullError,
 )
 from app.models.meeting_library import MeetingTerm
-from app.models.user import User
 from app.schemas.meeting import TermCorrection, TermCorrections
 from app.schemas.meeting_library import (
     MAX_TERM_LENGTH,
@@ -41,6 +40,9 @@ from app.services.meeting.term_correction import Corrector, match_key
 # Between a pasted line's variants and its spelling, and between variants.
 _IMPORT_ARROW = "=>"
 _IMPORT_VARIANTS = "|"
+# The first key of the two-key advisory lock on a user's terms, the bytes
+# ``b"TERM"`` so ``pg_locks`` rows are easy to spot; the second is the user.
+_TERMS_LOCK_NAMESPACE = int.from_bytes(b"TERM", "big")
 
 
 def _term(row: MeetingTerm) -> Term:
@@ -209,10 +211,14 @@ async def apply_corrections(
 
 
 async def _lock_terms(db: AsyncSession, user_id: int) -> None:
-    """Take the user's row for the rest of the transaction, so changes to
-    their terms run one at a time: the limit and the clash checks read
-    terms no one else is adding meanwhile."""
-    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    """Take the user's terms lock for the rest of the transaction, so changes
+    to their terms run one at a time: the limit and the clash checks read
+    terms no one else is adding meanwhile. An advisory lock rather than the
+    ``user`` row, which credit reservations lock."""
+    await db.execute(
+        sql_text("SELECT pg_advisory_xact_lock(:namespace, :user_id)"),
+        {"namespace": _TERMS_LOCK_NAMESPACE, "user_id": user_id},
+    )
 
 
 async def _count(db: AsyncSession, user_id: int) -> int:

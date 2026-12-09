@@ -104,6 +104,20 @@ async def test_an_archived_project_can_still_be_renamed(monkeypatch) -> None:
     assert written.updated_at is not Project.updated_at
 
 
+async def test_an_archived_projects_instructions_cannot_change(monkeypatch) -> None:
+    # Its sessions would work with them; a project's name is only how it reads.
+    with pytest.raises(ProjectArchivedError):
+        await _patch(monkeypatch, _project(archived=True), ProjectUpdate(instructions="new"))
+
+
+async def test_restoring_with_new_instructions_takes_them(monkeypatch) -> None:
+    project = _project(archived=True)
+
+    await _patch(monkeypatch, project, ProjectUpdate(archived=False, instructions="new"))
+
+    assert project.instructions == "new"
+
+
 class TestScheduleNamingAnArchivedProject:
     """The schedule form sends ``project_id`` on every save, so keeping an
     archived project named must pass, and only a move into one is refused."""

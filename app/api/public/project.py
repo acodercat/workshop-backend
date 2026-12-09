@@ -45,7 +45,7 @@ from app.schemas.project import (
 )
 from app.services import file_storage
 from app.services.connector import ownership as connector_ownership
-from app.services.expert import require_published_expert
+from app.services.expert import require_published_experts
 from app.services.project import (
     access as project_access,
     activity as project_activity,
@@ -65,6 +65,9 @@ _MAX_PROJECTS_PER_USER = 100
 # What a ``PATCH`` field needs. Content is for editors; archiving is for
 # owners; pinning sorts the caller's own sidebar, so any member may.
 _CONTENT_FIELDS = frozenset({"name", "instructions", "icon", "skills", "connectors", "experts"})
+# Of those, what the project's sessions work with: not changed while it is
+# archived. Its name and icon are only how it reads.
+_WORK_FIELDS = frozenset({"instructions", "skills", "connectors", "experts"})
 
 
 def _needed_role(fields: set[str]) -> ProjectRole:
@@ -103,7 +106,8 @@ async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
 
 
 def _moved_out(project_id: uuid.UUID) -> Update:
-    """Move every session pointing at a project out of it.
+    """Move every session pointing at a project out of it, and so off its
+    to-dos.
 
     Soft-deleted sessions too, so nothing is left pointing at a deleted
     project. ``updated_at`` is set to itself because ``onupdate`` would
@@ -113,7 +117,7 @@ def _moved_out(project_id: uuid.UUID) -> Update:
     return (
         update(Session)
         .where(Session.project_id == project_id)
-        .values(project_id=None, updated_at=Session.updated_at)
+        .values(project_id=None, work_item_id=None, updated_at=Session.updated_at)
     )
 
 
@@ -122,9 +126,7 @@ async def _checked_experts(db: AsyncSession, ids: list[int], current: list[int])
     to be a published expert (404 ``expert_not_found``). One already there
     may stay though retired since, as a skill does."""
     experts = list(dict.fromkeys(ids))
-    for expert_id in experts:
-        if expert_id not in current:
-            await require_published_expert(db, expert_id)
+    await require_published_experts(db, [id_ for id_ in experts if id_ not in current])
     return experts
 
 
@@ -269,6 +271,8 @@ async def update_project(
         user_id=current_user.id,
         project_id=project_id,
         role=_needed_role(fields),
+        # Unless this restores it.
+        open=bool(fields & _WORK_FIELDS) and body.archived is not False,
         for_update=True,
     )
     archived = project.archived_at is not None if body.archived is None else body.archived
@@ -314,10 +318,11 @@ async def update_project(
             else ProjectActivityAction.PROJECT_RESTORED,
             project.name,
         )
-    if archived:
-        await project_members.unpin_for_everyone(db, project.id)
-        member.pinned_at = None
-    elif body.pinned is not None and body.pinned != (member.pinned_at is not None):
+        if archived:
+            # Nothing pins an archived project, so this is needed only once.
+            await project_members.unpin_for_everyone(db, project.id)
+            member.pinned_at = None
+    if body.pinned is not None and body.pinned != (member.pinned_at is not None):
         member.pinned_at = func.now() if body.pinned else None
     await db.commit()
     await db.refresh(project)

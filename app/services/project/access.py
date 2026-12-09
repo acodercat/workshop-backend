@@ -57,6 +57,17 @@ async def require_project(
     if row is None:
         raise ProjectNotFoundError("Project not found.")
     project, member = row
+    if for_update:
+        # The membership was read under the snapshot taken before the lock was
+        # waited for, so it may predate a demotion or removal committed
+        # meanwhile; read it again now that the lock is held.
+        member = await db.scalar(
+            select(ProjectMember)
+            .where(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+        if member is None:
+            raise ProjectNotFoundError("Project not found.")
     if not member.role.allows(role):
         raise ProjectPermissionError(f"This needs the {role} role in the project.")
     if open and project.archived_at is not None:

@@ -54,6 +54,25 @@ async def require_published_expert(db: AsyncSession, expert_id: int) -> Expert:
     return expert
 
 
+async def require_published_experts(db: AsyncSession, expert_ids: Iterable[int]) -> None:
+    """Check every one of *expert_ids* is a published expert, in one query.
+
+    Raises:
+        ExpertNotFoundError: one is not.
+    """
+    wanted = set(expert_ids)
+    if not wanted:
+        return
+    found = set(
+        await db.scalars(
+            select(Expert.id).where(Expert.id.in_(wanted), Expert.status == ExpertStatus.PUBLISHED)
+        )
+    )
+    missing = wanted - found
+    if missing:
+        raise ExpertNotFoundError(f"No expert with id {min(missing)}.")
+
+
 async def require_ready_expert(db: AsyncSession, expert_id: int) -> Expert:
     """The expert with *expert_id*, to use.
 

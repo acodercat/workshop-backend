@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import file_kind_filter, get_db
 from app.auth import authenticate_and_get_user
 from app.common.pagination import paginate
-from app.models.library_file import LibraryFile, LibraryFileOrigin
+from app.models.library_file import LibraryFileOrigin
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
@@ -92,7 +92,7 @@ async def list_public_library_files(
     return PaginatedResponse(
         items=[
             PublicLibraryFileResponse(
-                **_seen_by(file, current_user.id).model_dump(),
+                **LibraryFileResponse.seen_by(file, current_user.id).model_dump(),
                 publisher=publisher,
                 mine=file.user_id == current_user.id,
             )
@@ -149,7 +149,9 @@ async def get_library_file(
     """One of the caller's library files or a published one — 404 once a
     published file is taken back, which is how a composer learns that a
     message can no longer attach it."""
-    return _seen_by(await library_files.get_readable(db, current_user.id, file_id), current_user.id)
+    return LibraryFileResponse.seen_by(
+        await library_files.get_readable(db, current_user.id, file_id), current_user.id
+    )
 
 
 @router.patch("/library/files/{file_id}")
@@ -254,12 +256,3 @@ async def delete_library_file(
     file = await library_files.get(db, current_user.id, file_id)
     await library_files.remove(db, file)
     await db.commit()
-
-
-def _seen_by(file: LibraryFile, user_id: int) -> LibraryFileResponse:
-    """The file as ``user_id`` sees it: the session it was saved from is
-    its owner's alone."""
-    response = LibraryFileResponse.model_validate(file)
-    if file.user_id != user_id:
-        response.origin_session_id = None
-    return response

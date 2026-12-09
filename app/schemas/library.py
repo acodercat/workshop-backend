@@ -1,13 +1,13 @@
 """Schemas for the /api/library surface."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.filenames import validate_input_filename
-from app.models.library_file import LibraryFileOrigin
+from app.models.library_file import LibraryFile, LibraryFileOrigin
 from app.schemas.file import FileSource
 
 
@@ -63,6 +63,15 @@ class LibraryFileResponse(BaseModel):
     published_at: datetime | None
     # An e-Glossary export, read into a glossary with a page of its own.
     is_glossary: bool
+
+    @classmethod
+    def seen_by(cls, file: LibraryFile, user_id: int) -> Self:
+        """The file as ``user_id`` sees it: the session it was saved from
+        is its owner's alone."""
+        response = cls.model_validate(file)
+        if file.user_id != user_id:
+            response.origin_session_id = None
+        return response
 
 
 class PublicLibraryFileResponse(LibraryFileResponse):

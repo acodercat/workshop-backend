@@ -793,10 +793,18 @@ class GlossaryInvalidError(AppError):
 
 class GlossaryNotFoundError(AppError):
     """The library file the caller may open is not a glossary, or the term
-    or category asked for is not in it."""
+    asked for is not in it."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "glossary_not_found"
+
+
+class GlossaryCategoryUnknownError(AppError):
+    """A term written into a category the glossary does not have: a
+    category exists through its terms, so a new one cannot be named."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "glossary_category_unknown"
 
 
 class GlossaryCategoryLastTermError(AppError):
@@ -1611,6 +1619,14 @@ class MeetingMatterFullError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "meeting_matter_full"
+
+
+class MeetingMatterSelfLinkError(AppError):
+    """The meetings to link to a meeting list that meeting itself: a matter
+    of the meeting alone would link nothing."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "meeting_matter_self_link"
 
 
 class MeetingMatterNotFoundError(AppError):

@@ -38,7 +38,7 @@ async def get_glossary(
     glossary = await glossaries.get(db, file)
     categories = await glossaries.categories(db, glossary)
     return GlossaryResponse(
-        file=LibraryFileResponse.model_validate(file),
+        file=LibraryFileResponse.seen_by(file, current_user.id),
         source_date=glossary.source_date,
         coverage=glossary.coverage,
         term_count=sum(entry.term_count for entry in categories),

@@ -479,11 +479,6 @@ async def update_schedule(
     if body.mail_accounts is not None:
         mailbox_ids = await mail_accounts.require_owned(db, current_user.id, body.mail_accounts)
     moving = "project_id" in body.model_fields_set
-    if moving and body.project_id is not None:
-        # Unlocked, for the reason ``create`` gives.
-        await project_access.require_project(
-            db, user_id=current_user.id, project_id=body.project_id
-        )
 
     schedule = await _get_or_404(db, schedule_id, current_user.id, for_update=True)
     if moving and body.project_id not in (None, schedule.project_id):
