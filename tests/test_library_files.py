@@ -349,6 +349,11 @@ class TestRename:
         await library_files.rename(_Db(), file, "b")
         assert file.filename == "b.md"
 
+    async def test_a_kept_extension_still_fits_the_column(self) -> None:
+        file = LibraryFile(id=5, filename="a.md")
+        await library_files.rename(_Db(), file, "b" * 255)
+        assert file.filename == "b" * 252 + ".md"
+
     async def test_a_name_with_another_extension_takes_it(self) -> None:
         file = LibraryFile(id=5, filename="a.md")
         await library_files.rename(_Db(), file, "b.txt")

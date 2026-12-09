@@ -26,6 +26,7 @@ from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.filenames import fit_filename
 from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import (
@@ -259,7 +260,7 @@ async def rename(db: AsyncSession, file: LibraryFile, filename: str) -> None:
     extension keeps the file's: dropping it would leave a file nothing can
     open."""
     if not PurePosixPath(filename).suffix:
-        filename += PurePosixPath(file.filename).suffix
+        filename = fit_filename(filename + PurePosixPath(file.filename).suffix)
     file.filename = filename
     await _flush_name(db, filename)
 
