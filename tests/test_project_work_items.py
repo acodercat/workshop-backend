@@ -2,6 +2,7 @@
 a session from one."""
 
 import uuid
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -56,6 +57,23 @@ class TestUpdate:
         item = _item(assignee="Ann")
         work_items.update(item, WorkItemUpdate(expected_version=3, assignee=""))
         assert item.assignee is None
+
+    def test_a_due_date_and_a_description_are_set_and_cleared(self) -> None:
+        item = _item(due_date=None, description=None)
+        work_items.update(
+            item,
+            WorkItemUpdate(expected_version=3, due_date=date(2026, 12, 31), description=" 细节 "),
+        )
+        assert (item.due_date, item.description, item.version) == (date(2026, 12, 31), "细节", 4)
+
+        # A date is cleared by a null given; a description, like the assignee, by "".
+        work_items.update(item, WorkItemUpdate(expected_version=4, due_date=None, description=""))
+        assert (item.due_date, item.description, item.version) == (None, None, 5)
+
+    def test_a_due_date_not_given_is_left_alone(self) -> None:
+        item = _item(due_date=date(2026, 12, 31))
+        work_items.update(item, WorkItemUpdate(expected_version=3, title="改名"))
+        assert item.due_date == date(2026, 12, 31)
 
     def test_an_edit_that_changes_nothing_keeps_the_version(self) -> None:
         # So it cannot refuse another member's save made on the same read.

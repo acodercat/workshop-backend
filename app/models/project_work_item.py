@@ -1,6 +1,7 @@
 """A project's plan: its to-dos.
 
-Each to-do has a status, an optional assignee and priority, and tags. The
+Each to-do has a status, an optional assignee, priority, due date and
+description, and tags. The
 assignee is free text, not a member: work is often someone's outside the
 app. A session started from a to-do points back at it
 (``session.work_item_id``), which is how a project's tasks tell plan work
@@ -12,10 +13,21 @@ overwrite each other.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Index, Integer, String, Uuid, text
+from sqlalchemy import (
+    TIMESTAMP,
+    Date,
+    Enum as SAEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Uuid,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -64,6 +76,8 @@ class ProjectWorkItem(Base):
         ),
         nullable=False,
     )
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list
     )

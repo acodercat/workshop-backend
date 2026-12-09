@@ -58,6 +58,8 @@ async def create(db: AsyncSession, project_id: uuid.UUID, body: WorkItemCreate) 
         status=body.status,
         assignee=(body.assignee or "").strip() or None,
         priority=body.priority,
+        due_date=body.due_date,
+        description=(body.description or "").strip() or None,
         tags=body.tags,
         version=1,
     )
@@ -80,9 +82,16 @@ def update(item: ProjectWorkItem, body: WorkItemUpdate) -> bool:
         "status": body.status,
         "assignee": None if body.assignee is None else body.assignee.strip() or None,
         "priority": body.priority,
+        "due_date": body.due_date,
+        "description": None if body.description is None else body.description.strip() or None,
         "tags": body.tags,
     }
-    given = {name: value for name, value in changes.items() if getattr(body, name) is not None}
+    # A date has no empty value to clear it with, so a null given clears it.
+    given = {
+        name: value
+        for name, value in changes.items()
+        if getattr(body, name) is not None or (name == "due_date" and name in body.model_fields_set)
+    }
     changed = {name: value for name, value in given.items() if getattr(item, name) != value}
     for name, value in changed.items():
         setattr(item, name, value)

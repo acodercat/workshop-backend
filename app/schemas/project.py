@@ -1,6 +1,6 @@
 """Schemas for the /api/projects surface."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
@@ -211,6 +211,7 @@ class ProjectInvitationAccepted(BaseModel):
 
 _WORK_ITEM_TITLE_MAX_LENGTH = 500
 _WORK_ITEM_ASSIGNEE_MAX_LENGTH = 100
+_WORK_ITEM_DESCRIPTION_MAX_LENGTH = 2000
 _WORK_ITEM_TAGS_MAX = 10
 _WORK_ITEM_TAG_MAX_LENGTH = 30
 
@@ -238,6 +239,8 @@ class WorkItemCreate(BaseModel):
     status: WorkItemStatus = WorkItemStatus.TODO
     assignee: str | None = Field(default=None, max_length=_WORK_ITEM_ASSIGNEE_MAX_LENGTH)
     priority: WorkItemPriority = WorkItemPriority.NONE
+    due_date: date | None = None
+    description: str | None = Field(default=None, max_length=_WORK_ITEM_DESCRIPTION_MAX_LENGTH)
     tags: WorkItemTags = Field(default_factory=list, max_length=_WORK_ITEM_TAGS_MAX)
 
     _check_title = field_validator("title")(_checked_title)
@@ -245,14 +248,17 @@ class WorkItemCreate(BaseModel):
 
 
 class WorkItemUpdate(BaseModel):
-    """``None`` leaves a field alone; ``assignee: ""`` clears it.
-    ``expected_version`` is the version the caller last read."""
+    """``None`` leaves a field alone; ``assignee: ""`` and
+    ``description: ""`` clear theirs, and a due date is cleared by a null
+    given. ``expected_version`` is the version the caller last read."""
 
     expected_version: int
     title: str | None = Field(default=None, min_length=1, max_length=_WORK_ITEM_TITLE_MAX_LENGTH)
     status: WorkItemStatus | None = None
     assignee: str | None = Field(default=None, max_length=_WORK_ITEM_ASSIGNEE_MAX_LENGTH)
     priority: WorkItemPriority | None = None
+    due_date: date | None = None
+    description: str | None = Field(default=None, max_length=_WORK_ITEM_DESCRIPTION_MAX_LENGTH)
     tags: WorkItemTags | None = Field(default=None, max_length=_WORK_ITEM_TAGS_MAX)
 
     _check_title = field_validator("title")(_checked_title)
@@ -267,6 +273,8 @@ class WorkItemResponse(BaseModel):
     status: WorkItemStatus
     assignee: str | None
     priority: WorkItemPriority
+    due_date: date | None
+    description: str | None
     tags: list[str]
     version: int
     created_at: datetime
