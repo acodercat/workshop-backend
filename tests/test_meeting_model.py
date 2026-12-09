@@ -23,6 +23,8 @@ class _Stream:
     def __init__(self, chunks: tuple[Any, ...]) -> None:
         self.chunks = chunks
         self.closed = False
+        # What the client was asked for.
+        self.request: dict[str, Any] = {}
 
     async def __aenter__(self) -> "_Stream":
         return self
@@ -38,7 +40,8 @@ class _Stream:
 def _answering(monkeypatch, *chunks: Any) -> _Stream:
     stream = _Stream(chunks)
 
-    async def create(**_: Any) -> _Stream:
+    async def create(**request: Any) -> _Stream:
+        stream.request = request
         return stream
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -81,3 +84,13 @@ async def test_a_reader_stopping_early_closes_the_models_stream(monkeypatch) -> 
     await pieces.aclose()
 
     assert stream.closed
+
+
+async def test_the_request_carries_the_configured_extra_fields(monkeypatch) -> None:
+    thinking_off = {"chat_template_kwargs": {"thinking": False}}
+    monkeypatch.setattr(model.settings, "llm_extra_body", thinking_off)
+    stream = _answering(monkeypatch, _chunk("會議", "stop"))
+
+    await _streamed()
+
+    assert stream.request["extra_body"] == thinking_off

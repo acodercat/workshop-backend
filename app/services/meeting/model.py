@@ -63,7 +63,10 @@ async def complete(model: str, *, instructions: str, material: dict[str, Any]) -
     minutes."""
     try:
         response = await _client().chat.completions.create(
-            model=model, temperature=_TEMPERATURE, messages=_messages(instructions, material)
+            model=model,
+            temperature=_TEMPERATURE,
+            messages=_messages(instructions, material),
+            extra_body=settings.llm_extra_body,
         )
     except OpenAIError as exc:
         logger.warning("meeting model %s failed: %s", model, type(exc).__name__)
@@ -89,6 +92,7 @@ async def stream_completion(
             temperature=_TEMPERATURE,
             messages=_messages(instructions, material),
             stream=True,
+            extra_body=settings.llm_extra_body,
         )
         # Closed when the reader stops early too, so the model stops writing
         # and the connection goes back to the pool.

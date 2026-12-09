@@ -89,3 +89,13 @@ async def test_a_completion_with_no_text_is_not_a_title(create):
 
     with pytest.raises(OpenAIError):
         await generate_title("hello")
+
+
+async def test_the_request_carries_the_configured_extra_fields(create, monkeypatch):
+    thinking_off = {"chat_template_kwargs": {"thinking": False}}
+    monkeypatch.setattr(title_module.settings, "llm_extra_body", thinking_off)
+    create.return_value = _completion("整理周报")
+
+    await generate_title("帮我整理一下这周的周报")
+
+    assert create.call_args.kwargs["extra_body"] == thinking_off

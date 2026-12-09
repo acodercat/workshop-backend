@@ -77,6 +77,7 @@ async def generate_title(content: str) -> str:
         ],
         max_tokens=_MAX_OUTPUT_TOKENS,
         temperature=0.3,
+        extra_body=settings.llm_extra_body,
     )
     choice = response.choices[0]
     if choice.finish_reason == "length":

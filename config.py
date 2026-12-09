@@ -1,3 +1,4 @@
+from typing import Any
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
@@ -651,6 +652,13 @@ class Settings(BaseSettings):
     llm_base_url: str = Field(description="OpenAI-compatible API base URL")
     llm_api_key: str = Field(description="LLM API key")
     llm_model: str = Field(default="qwen3.5-397b-a17b", description="Default chat model")
+    # Sent with every completion the backend asks for — session titles and
+    # meeting minutes alike — for what the endpoint takes beyond the OpenAI
+    # shape, such as turning a model's thinking off.
+    llm_extra_body: dict[str, Any] = Field(
+        default_factory=dict,
+        description='Extra request fields, JSON; e.g. {"chat_template_kwargs": {"thinking": false}}',
+    )
 
     # File limits — per-message attachment count, per-file byte cap,
     # and per-user total session-file accumulation. Tuned for typical
