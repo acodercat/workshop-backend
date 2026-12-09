@@ -49,6 +49,7 @@ from app.schemas.meeting import (
     RecordingDetail,
     RecordingFinish,
     RecordingList,
+    RecordingUpdate,
     RecycleBinDeletion,
     RecycleBinDeletionResult,
     StoredLine,
@@ -495,6 +496,18 @@ async def write_live_summary(
     return await generation_response(
         live_summary.stream_summary(ctx, db, recording_id, language=body.language)
     )
+
+
+@router.patch("/meeting-recordings/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def update_recording(
+    body: RecordingUpdate,
+    recording_id: str,
+    principal: Principal = Depends(authenticate_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Translate a live recording's lines into another language from now on."""
+    await recordings.set_target(db, principal.user.id, recording_id, target=body.target)
+    await db.commit()
 
 
 @router.post("/meeting-recordings/{recording_id}/finish", status_code=status.HTTP_202_ACCEPTED)

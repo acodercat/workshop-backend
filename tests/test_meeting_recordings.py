@@ -9,9 +9,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.errors import RecordingMediaUnsupportedError
+from app.errors import RecordingConflictError, RecordingMediaUnsupportedError
 from app.integrations.meeting.records import RecordInvalid, read_live_stream
-from app.models.meeting_recording import ArchiveState, RecordingError, RecordingStatus
+from app.models.meeting_recording import (
+    ArchiveState,
+    CaptionTarget,
+    RecordingError,
+    RecordingStatus,
+)
 from app.schemas.meeting import MediaUploadUrlRequest
 from app.services.meeting import recordings
 from app.services.meeting.recordings import _retryable, media_extension, upload_url
@@ -110,3 +115,16 @@ async def test_retrying_an_unknown_archive_lets_it_be_filed_again(monkeypatch) -
     assert row.archive_state == ArchiveState.NOT_REQUESTED
     assert row.error is None
     assert row.identity_session_id == session_id
+
+
+async def test_a_live_recording_takes_a_new_target_until_closed(monkeypatch) -> None:
+    row = SimpleNamespace(status=RecordingStatus.RECORDING, target=CaptionTarget.AUTO)
+    monkeypatch.setattr(recordings, "owned", AsyncMock(return_value=row))
+
+    await recordings.set_target(AsyncMock(), 1, "recording", target=CaptionTarget.EN_US)
+    assert row.target == CaptionTarget.EN_US
+
+    row.status = RecordingStatus.ARCHIVING
+    with pytest.raises(RecordingConflictError):
+        await recordings.set_target(AsyncMock(), 1, "recording", target=CaptionTarget.ZH_CN)
+    assert row.target == CaptionTarget.EN_US

@@ -449,6 +449,12 @@ class RecordingFinish(BaseModel):
     units: int = Field(ge=0)
 
 
+class RecordingUpdate(BaseModel):
+    # What the lines from now on are translated into; those already
+    # translated keep theirs.
+    target: CaptionTarget
+
+
 class MediaUploadUrlRequest(BaseModel):
     filename: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     size_bytes: int = Field(gt=0)

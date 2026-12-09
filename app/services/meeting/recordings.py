@@ -38,6 +38,7 @@ from app.integrations.meeting.transport import (
 )
 from app.models.meeting_recording import (
     ArchiveState,
+    CaptionTarget,
     MeetingLiveSummary,
     MeetingRecording,
     MeetingRecordingLine,
@@ -335,6 +336,19 @@ async def add_line(
         .values(translation=translation)
     )
     return StoredLine(text=text, translation=translation)
+
+
+async def set_target(
+    db: AsyncSession, user_id: int, recording_id: str, *, target: CaptionTarget
+) -> None:
+    """Translate a live recording's lines into ``target`` from now on.
+    ``recording_conflict`` once it is closed."""
+    row = await owned(db, user_id, recording_id, kind=RecordingKind.LIVE, for_update=True)
+    if row.status != RecordingStatus.RECORDING:
+        raise RecordingConflictError("The recording is closed.")
+    row.target = target
+    row.updated_at = datetime.now(UTC)
+    await db.flush()
 
 
 async def finish(db: AsyncSession, user_id: int, recording_id: str, *, units: int) -> None:
