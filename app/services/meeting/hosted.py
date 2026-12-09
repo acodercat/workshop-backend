@@ -22,6 +22,7 @@ from app.errors import (
     MeetingChangedError,
     MeetingNotEditableError,
     MeetingSaveUnconfirmedError,
+    TranscriptEditUnsafeError,
 )
 from app.integrations.meeting.meetings import PAGE_SIZE, ListFilter
 from app.integrations.meeting.records import MeetingListing, MeetingRecord, Overviews
@@ -258,19 +259,35 @@ async def save_transcript_line(
     index: int,
     content: str,
     speaker_name: str,
+    rename_speaker: bool = False,
     revision: str,
 ) -> None:
+    """Replace one transcript line; with ``rename_speaker``, its speaker is
+    renamed on every line of theirs, in the same write."""
     async with _editing(ctx, remote_id, revision) as current:
         _require_editable(current)
+        if index >= len(current.transcript):
+            raise TranscriptEditUnsafeError("The transcript has no such line.")
+        speaker = current.transcript[index].speaker
+        renamed = [
+            position
+            for position, line in enumerate(current.transcript)
+            if position == index or (rename_speaker and line.speaker == speaker)
+        ]
         async with meeting_errors(ctx):
             await ctx.meetings.update_transcript_line(
-                ctx.actor, current, index=index, content=content, speaker_name=speaker_name
+                ctx.actor,
+                current,
+                index=index,
+                content=content,
+                speaker_name=speaker_name,
+                rename_speaker=rename_speaker,
             )
         saved = await read(ctx, remote_id)
     if (
-        index >= len(saved.transcript)
+        len(saved.transcript) != len(current.transcript)
         or saved.transcript[index].text != content
-        or saved.transcript[index].speaker != speaker_name
+        or any(saved.transcript[position].speaker != speaker_name for position in renamed)
     ):
         raise MeetingSaveUnconfirmedError("Meeting did not confirm the transcript change.")
 

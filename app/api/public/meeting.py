@@ -325,6 +325,7 @@ async def save_transcript_line(
         index=index,
         content=body.content,
         speaker_name=body.speaker_name,
+        rename_speaker=body.rename_speaker,
         revision=body.revision,
     )
 

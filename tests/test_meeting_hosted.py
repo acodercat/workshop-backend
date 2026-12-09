@@ -97,6 +97,35 @@ async def test_a_transcript_edit_lands_on_its_line() -> None:
     assert [(line.speaker, line.text) for line in detail.transcript] == [("Ann", "hello")]
 
 
+async def test_a_speaker_renamed_throughout_takes_every_line_of_theirs() -> None:
+    fake = FakeMeeting()
+    fake.record["list"][0]["recognition_message"] = [
+        {"content": "hi", "speaker": {"name": "Speaker-1"}},
+        {"content": "yo", "speaker": {"name": "Speaker-2"}},
+        {"content": "ok", "speaker": {"name": "Speaker-1"}},
+    ]
+    async with meeting_context_for(fake) as ctx:
+        revision = (await hosted.meeting_detail(ctx, library_holding(), "m1")).remote.revision
+        await hosted.save_transcript_line(
+            ctx,
+            "m1",
+            index=0,
+            content="hello",
+            speaker_name="Ann",
+            rename_speaker=True,
+            revision=revision,
+        )
+        detail = await hosted.meeting_detail(ctx, library_holding(), "m1")
+
+    assert [(line.speaker, line.text) for line in detail.transcript] == [
+        ("Ann", "hello"),
+        ("Speaker-2", "yo"),
+        ("Ann", "ok"),
+    ]
+    # One write for the whole rename.
+    assert len(fake.writes) == 1
+
+
 async def test_meeting_denying_the_session_ends_it_here(monkeypatch) -> None:
     ended: list[uuid.UUID] = []
 

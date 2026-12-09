@@ -180,11 +180,22 @@ class MeetingMeetings:
         index: int,
         content: str,
         speaker_name: str,
+        rename_speaker: bool,
     ) -> None:
-        """Replace one transcript line, keeping the transcript's own shape."""
-        edited = edit_transcript(
-            record.raw_transcript, index=index, content=content, speaker_name=speaker_name
-        )
+        """Replace one transcript line, keeping the transcript's own shape —
+        and with ``rename_speaker``, give every other line of its speaker
+        the new name too, their text kept."""
+        speaker = record.transcript[index].speaker
+        edited = record.raw_transcript
+        for position, line in enumerate(record.transcript):
+            if position == index:
+                edited = edit_transcript(
+                    edited, index=position, content=content, speaker_name=speaker_name
+                )
+            elif rename_speaker and line.speaker == speaker:
+                edited = edit_transcript(
+                    edited, index=position, content=line.text, speaker_name=speaker_name
+                )
         await self.update_recognition(actor, record, transcript=edited)
 
     async def update_transcript_text(

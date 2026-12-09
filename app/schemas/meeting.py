@@ -171,6 +171,8 @@ class MinutesBackup(BaseModel):
 class TranscriptLineUpdate(_Revisioned):
     content: Annotated[_Text, StringConstraints(max_length=100_000)]
     speaker_name: Annotated[_Text, StringConstraints(max_length=200)]
+    # The speaker is renamed on every line of theirs, not only this one.
+    rename_speaker: bool = False
 
 
 class CorrectedPart(BaseModel):
