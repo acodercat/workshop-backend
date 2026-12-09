@@ -282,6 +282,19 @@ async def test_system_source_writes_and_stores_minutes_with_the_model(monkeypatc
     writer.assert_called_once()
 
 
+async def test_the_model_is_told_the_meetings_title_and_time(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    writer = _model_writes(monkeypatch, "from the model")
+    fake = FakeMeeting()
+    # 2026-12-09 01:30 UTC: 09:30 in the business timezone (UTC+8).
+    fake.record["meeting_info"]["meeting_time_sec"] = 1796779800
+    async with meeting_context_for(fake) as ctx:
+        await _events(minutes.stream_draft(ctx, AsyncMock(), "m1", template=None))
+
+    meeting = writer.call_args.kwargs["material"]["meeting"]
+    assert meeting == {"title": "Board", "time": "2026-12-09 09:30"}
+
+
 async def test_minutes_meeting_wrote_but_did_not_store_are_stored(monkeypatch) -> None:
     _source(monkeypatch, MinutesSource.MEETING)
     fake = _WritingMeeting(_WRITTEN)

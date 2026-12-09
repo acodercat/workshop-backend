@@ -25,6 +25,7 @@ from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.business_time import business_tz
 from app.errors import (
     AppError,
     MeetingGenerationFailedError,
@@ -168,6 +169,14 @@ def _stream_with_model(
         model,
         instructions=writing_prompt(),
         material={
+            "meeting": {
+                "title": record.title,
+                "time": (
+                    record.time.astimezone(business_tz()).strftime("%Y-%m-%d %H:%M")
+                    if record.time
+                    else None
+                ),
+            },
             "template": template.model_dump(exclude_none=True),
             "extracted_notes": format_transcript(record),
         },
