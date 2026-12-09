@@ -6,8 +6,10 @@ Who writes and translates follows the deployment's settings
 model as a fallback. Writing to a template is always the model's, because
 Meeting has no equivalent.
 
-Minutes Meeting writes are stored at Meeting. Minutes the model writes are
-not — they are returned for the user to review and save.
+A meeting's first minutes are stored at Meeting whoever wrote them: there
+are none to replace, so nothing for the user to compare first. A draft to a
+template would replace minutes, so it is returned for the user to review and
+save.
 
 Writing minutes and drafting them are slow, so both are streamed: they
 yield :mod:`app.services.generation` events as the text is written.
@@ -23,7 +25,7 @@ from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import MeetingGenerationFailedError, MeetingNoTranscriptError
+from app.errors import AppError, MeetingGenerationFailedError, MeetingNoTranscriptError
 from app.integrations.meeting.meetings import TranslationTarget
 from app.integrations.meeting.output import OutputEmpty, OutputError, OutputIncomplete
 from app.integrations.meeting.records import MeetingRecord
@@ -58,13 +60,15 @@ _LOCALES: dict[MinutesLanguage, TranslationTarget] = {
     "en": "en-US",
 }
 # Long enough for the slowest writing, each step at its configured timeout,
-# with a margin: Meeting writing them and the result read back, then — when
-# Meeting fails late and the settings allow it — the model writing them.
+# with a margin: Meeting writing them and the result read back; then — when
+# Meeting fails late and the settings allow it — the model writing them;
+# then storing them: reading, writing, reading back, and reading the new
+# revision.
 _GENERATION_LOCK_SECONDS = (
     math.ceil(
         app_settings.meeting_overview_timeout_seconds
-        + app_settings.meeting_request_timeout_seconds
         + app_settings.meeting_llm_timeout_seconds
+        + 5 * app_settings.meeting_request_timeout_seconds
     )
     + 15
 )
@@ -90,8 +94,8 @@ def _saved(record: MeetingRecord, preferred: MinutesLanguage) -> Minutes | None:
 
 
 def _unsaved_minutes(content: str, revision: str) -> Minutes:
-    """Minutes the model wrote: not stored at Meeting, so the record's
-    revision is unchanged."""
+    """Minutes written but not stored at Meeting, so the record's revision
+    is unchanged."""
     return Minutes(
         language="tc",
         content=content,
@@ -170,18 +174,18 @@ async def stream_minutes(
     ctx: MeetingContext, db: AsyncSession, remote_id: str, *, preferred: MinutesLanguage
 ) -> AsyncGenerator[GenerationEvent[Minutes], None]:
     """The meeting's minutes — in ``preferred`` if it has them in several —
-    written first if it has none, in Traditional Chinese.
+    written and stored first if it has none, in Traditional Chinese.
 
     Writing takes minutes and is not cheap, so it is done once per record
-    revision however many requests ask: the first takes a lock and writes;
-    the others wait for it and then read what it stored. The lock is held
-    by this generator, so a client that leaves releases it.
+    revision however many requests ask: the first takes a lock, writes and
+    stores; the others wait for it and then read what it stored. The lock
+    is held by this generator, so a client that leaves releases it.
 
-    When Meeting wrote them, the result's ``revision`` is the record's
-    *after* writing — Meeting stores what it wrote, which changes the
-    record, and a client holding the old revision would have every later
-    edit refused. For the same reason the result is what Meeting stored,
-    not the text streamed on the way.
+    The result's ``revision`` is the record's *after* storing — storing
+    changes the record, and a client holding the old revision would have
+    every later edit refused. For the same reason the result is what Meeting
+    stored, not the text streamed on the way. Minutes Meeting would not
+    store are answered unsaved, for the user to save.
     """
     record = await hosted.read(ctx, remote_id)
     saved = _saved(record, preferred)
@@ -217,13 +221,6 @@ async def stream_minutes(
             lambda content: _unsaved_minutes(content, record.revision),
         )
 
-    if current.source == MinutesSource.SYSTEM:
-        # Only Meeting stores what it writes, so only then is there anything
-        # for a concurrent request to wait for and read.
-        async with aclosing(by_model()) as events:
-            async for event in events:
-                yield event
-        return
     key = f"meeting_minutes:{ctx.user_id}:{remote_id}:{record.revision}"
     try:
         async with (
@@ -233,9 +230,30 @@ async def stream_minutes(
             ) as events,
         ):
             async for event in events:
-                yield event
+                # Still at the revision read before writing: not stored yet.
+                if isinstance(event, Finished) and event.result.revision == record.revision:
+                    yield Finished(await _store_minutes(ctx, remote_id, event.result))
+                else:
+                    yield event
     except LockHeld:
         yield Finished(await _await_other_writer(ctx, remote_id, key, preferred))
+
+
+async def _store_minutes(ctx: MeetingContext, remote_id: str, written: Minutes) -> Minutes:
+    """Store minutes written for a meeting that had none, and answer them at
+    the record's revision after storing. They replace nothing, so nothing is
+    kept to restore. If Meeting will not store them — the meeting changed
+    meanwhile, or Meeting failed — they are answered unsaved."""
+    try:
+        await hosted.save_minutes(
+            ctx, remote_id, content=written.content, revision=written.revision
+        )
+    except AppError as exc:
+        logger.warning("written minutes not stored: %s", type(exc).__name__)
+        return written
+    # Meeting confirmed it holds exactly these; only the revision moved.
+    record = await hosted.read(ctx, remote_id)
+    return written.model_copy(update={"revision": record.revision})
 
 
 async def _await_other_writer(
@@ -247,9 +265,9 @@ async def _await_other_writer(
         await asyncio.sleep(_GENERATION_POLL_SECONDS)
     saved = _saved(await hosted.read(ctx, remote_id), preferred)
     if saved is None:
-        # The other writer was the model, whose minutes are not stored, or
-        # it failed. Either way there is nothing to read; asking again
-        # writes them.
+        # The other writer failed, or Meeting would not store what it
+        # wrote. Either way there is nothing to read; asking again writes
+        # them.
         raise MeetingGenerationFailedError(
             "Minutes are not available yet.", details={"reason": "unavailable"}
         )

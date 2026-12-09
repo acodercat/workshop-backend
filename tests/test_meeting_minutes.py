@@ -230,20 +230,54 @@ async def test_auto_restarts_with_the_model_when_meeting_fails_mid_way(monkeypat
     ]
 
 
-async def test_system_source_writes_minutes_with_the_model(monkeypatch) -> None:
+async def test_system_source_writes_and_stores_minutes_with_the_model(monkeypatch) -> None:
     _source(monkeypatch, MinutesSource.SYSTEM)
     writer = _model_writes(monkeypatch, "from ", "the model ")
     fake = _TranslatingMeeting(httpx.Response(500))
     fake.record["list"][0]["overview_tc"] = ""
     async with meeting_context_for(fake) as ctx:
+        before = await minutes.hosted.read(ctx, "m1")
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
+        after = await minutes.hosted.read(ctx, "m1")
+
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert result.result.content == "from the model"
+    # The meeting's first minutes are stored, whoever wrote them, and the
+    # result is at the record's revision after storing.
+    assert after.overviews.tc == "from the model"
+    assert result.result.revision == after.revision != before.revision
+    writer.assert_called_once()
+
+
+async def test_minutes_meeting_wrote_but_did_not_store_are_stored(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.MEETING)
+    fake = _WritingMeeting(_WRITTEN)
+    async with meeting_context_for(fake) as ctx:
+        events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
+        after = await minutes.hosted.read(ctx, "m1")
+
+    result = events[-1]
+    assert isinstance(result, Finished)
+    assert after.overviews.tc == result.result.content == "新紀要"
+    assert result.result.revision == after.revision
+
+
+async def test_minutes_meeting_refuses_to_store_are_answered_unsaved(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    _model_writes(monkeypatch, "from the model")
+    fake = FakeMeeting()
+    fake.record["list"][0]["overview_tc"] = ""
+    fake.drop_writes = True
+    async with meeting_context_for(fake) as ctx:
+        before = await minutes.hosted.read(ctx, "m1")
         events = await _events(minutes.stream_minutes(ctx, AsyncMock(), "m1", preferred="tc"))
 
     result = events[-1]
     assert isinstance(result, Finished)
     assert result.result.content == "from the model"
-    # Not stored at Meeting, so the record's revision is unchanged.
-    assert fake.writes == []
-    writer.assert_called_once()
+    # Unsaved: still at the revision read before writing, for the user to save.
+    assert result.result.revision == before.revision
 
 
 async def test_a_client_leaving_mid_way_releases_the_lock(monkeypatch) -> None:

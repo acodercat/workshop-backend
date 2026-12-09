@@ -232,9 +232,15 @@ class Settings(BaseSettings):
         gt=0,
         description="Timeout for one call to Meeting's account endpoints (sign-in, registration)",
     )
-    # Meeting's generation endpoints stream for minutes, not seconds.
+    # How long Meeting may stay silent while it writes minutes — a read
+    # timeout, so a stream that keeps writing runs as long as it takes. It
+    # starts writing within seconds, and a stalled one gets a 504 from its
+    # gateway at 120s: giving up at half that turns to the system model
+    # sooner instead of waiting for the 504.
     meeting_overview_timeout_seconds: float = Field(
-        default=180.0, gt=0, description="Timeout for Meeting writing a meeting's minutes"
+        default=60.0,
+        gt=0,
+        description="Longest silence while Meeting writes a meeting's minutes",
     )
     meeting_translate_timeout_seconds: float = Field(
         default=120.0, gt=0, description="Timeout for Meeting translating a meeting's minutes"
