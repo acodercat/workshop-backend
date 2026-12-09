@@ -46,7 +46,7 @@ from app.services.meeting.chinese import has_han, to_script, with_script_variant
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.meeting.model import complete, stream_completion
 from app.services.meeting.templates import default_draft, writing_prompt
-from app.services.meeting.transcript import numbered_transcript, require_transcript
+from app.services.meeting.transcript import format_transcript, require_transcript
 from app.services.redis import LockHeld, lock_held, short_lock
 from config import settings as app_settings
 
@@ -165,7 +165,7 @@ def _stream_with_model(
         instructions=writing_prompt(),
         material={
             "template": template.model_dump(exclude_none=True),
-            "extracted_notes": numbered_transcript(record),
+            "extracted_notes": format_transcript(record),
         },
     )
 

@@ -312,3 +312,14 @@ async def test_a_concurrent_writer_is_waited_for_not_duplicated(monkeypatch) -> 
     result = events[-1]
     assert isinstance(result, Finished)
     assert result.result.content == "由另一個請求寫成"
+
+
+async def test_model_draft_sends_transcript_without_line_numbers(monkeypatch) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    writer = _model_writes(monkeypatch, "## 概覽\n\n摘要")
+    async with meeting_context_for(FakeMeeting()) as ctx:
+        events = await _events(minutes.stream_draft(ctx, AsyncMock(), "m1", template=None))
+
+    assert isinstance(events[-1], Finished)
+    material = writer.call_args.kwargs["material"]
+    assert material["extracted_notes"] == "A: hi"

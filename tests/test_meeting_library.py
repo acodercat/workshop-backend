@@ -15,7 +15,12 @@ from app.errors import (
 )
 from app.schemas.meeting_library import MAX_SECTIONS, TemplateDraft
 from app.services.meeting.template_import import import_template
-from app.services.meeting.templates import builtin_draft, builtin_templates, copy_title
+from app.services.meeting.templates import (
+    builtin_draft,
+    builtin_templates,
+    copy_title,
+    writing_prompt,
+)
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
@@ -153,6 +158,14 @@ def test_unacceptable_uploads(name, data, error) -> None:
 def test_every_builtin_template_is_a_valid_draft() -> None:
     for template in builtin_templates():
         assert builtin_draft(template["id"]) is not None
+
+
+def test_minutes_prompt_and_builtins_do_not_request_line_citations() -> None:
+    assert "[L" not in writing_prompt()
+    for template in builtin_templates():
+        guidance = template.get("options", {}).get("section_guidance") or []
+        for item in guidance:
+            assert "[L" not in item
 
 
 def test_guidance_must_cover_every_section() -> None:

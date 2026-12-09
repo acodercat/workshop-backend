@@ -9,10 +9,8 @@ def require_transcript(record: MeetingRecord) -> None:
         raise MeetingNoTranscriptError("The meeting has no transcript yet.")
 
 
-def numbered_transcript(record: MeetingRecord) -> str:
-    """One line per transcript line, numbered from 1 for the model to cite
-    as ``[Ln]``: ``[L1] speaker text``."""
+def format_transcript(record: MeetingRecord) -> str:
+    """One line per transcript segment, speaker and text."""
     return "\n".join(
-        f"[L{number}] {line.speaker} {line.text}"
-        for number, line in enumerate(record.transcript, start=1)
+        f"{line.speaker}: {line.text}" if line.speaker else line.text for line in record.transcript
     )
