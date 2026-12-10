@@ -115,7 +115,7 @@ def _post(client: TestClient, data: bytes, origin: str = "OFFICIAL", **form):
 
 
 @pytest.fixture(autouse=True)
-def oss_keys(monkeypatch):
+def stored_keys(monkeypatch):
     """Record bundle keys instead of writing to the bucket."""
     keys: list[str] = []
     monkeypatch.setattr(
@@ -125,7 +125,7 @@ def oss_keys(monkeypatch):
     return keys
 
 
-def test_a_new_bundle_lands_staged_and_committed(oss_keys) -> None:
+def test_a_new_bundle_lands_staged_and_committed(stored_keys) -> None:
     db = _FakeDb()
 
     response = _post(_client(db), _bundle())
@@ -140,7 +140,7 @@ def test_a_new_bundle_lands_staged_and_committed(oss_keys) -> None:
     assert body["status"] == "STAGED"
 
     assert body["id"] == 5
-    assert len(oss_keys) == 1
+    assert len(stored_keys) == 1
     assert db.commits == 1
 
 

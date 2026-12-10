@@ -124,6 +124,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://1
 
 ## 上线前还要做的
 
+0. **发布的站点改走 RustFS**（`prod-s3` 改动，未部署）：`publish_site` 不再用阿里云 OSS。worker `.env` 去掉 `oss_endpoint`、`oss_access_key_id`、`oss_access_key_secret`、`oss_preview_bucket_name`、`preview_domain`（留着会启动失败），加 `s3_site_bucket=office-sites`、`site_base_url=https://office-sites.hkgai.net`；后端 `.env` 去掉 `oss_preview_domain`，`site_base_url` 默认即 `https://office-sites.hkgai.net`。另需建 `office-sites` 桶（IAM 用户 `office` 可写）、DNS / ELB 与 nginx 站点（匿名只读、`Content-Security-Policy: sandbox …`、`Access-Control-Allow-Origin: *`）。
+
 1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net` 解析到 ELB，ELB 用这两个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
 2. **worker 网络**：HKGAI-sandbox（出口 103.1.34.132）要能访问 RDS 5432、Redis 6379、RustFS 9000；通了之后启动 worker，智能体任务才能运行。若走的不是 `189.1.243.8:9000`，改 worker 的 `s3_endpoint`。
 3. **以后换成正式域名 `office.hkgai.net`**：改后端四个回调地址、nginx `server_name`（RustFS CORS 已包含它）。

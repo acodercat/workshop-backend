@@ -38,3 +38,12 @@ def test_a_bridge_address_that_is_not_an_http_one_is_refused(url):
 @pytest.mark.parametrize("url", ["", "http://127.0.0.1:3080", "https://bridge.internal"])
 def test_no_bridge_or_one_at_an_http_address_is_accepted(url):
     assert Settings(im_whatsapp_bridge_url=url).im_whatsapp_bridge_url == url
+
+
+@pytest.mark.parametrize(
+    "url", ["http://sites.example.com", "https://sites.example.com/", "https://x.com/sites"]
+)
+def test_a_site_base_url_that_is_not_a_bare_https_origin_is_refused(url):
+    # Each site's URL is ``{site_base_url}/{slug}/``.
+    with pytest.raises(ValidationError, match="site_base_url"):
+        Settings(site_base_url=url)

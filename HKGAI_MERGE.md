@@ -23,7 +23,8 @@ buckets that must NOT be synced from metaseq:
    `scripts/deploy.sh` (hkgai uvicorn worker count).
    Object storage is `.env`-driven: `s3_*` (RustFS, S3-compatible) replaces metaseq's `oss_*`
    file settings — keep hkgai's `file_storage.py` (boto3) and drop `oss2` and any orphan
-   tagging a merge brings back. `oss_preview_domain` (published sites) stays.
+   tagging a merge brings back. Published sites are S3 too: `site_base_url` (path-style
+   `{site_base_url}/{slug}/`) replaces metaseq's `oss_preview_domain` subdomain scheme.
 
 4. **A BEARER catalog entry takes the user's token at add time** (`5c923d4`). Metaseq's
    catalog offers NONE and OAUTH only. Here `INSTANTIABLE_AUTH_TYPES` includes BEARER,
@@ -96,7 +97,7 @@ If any probe fails, metaseq's version leaked over a hkgai delta — fix before p
 ## Common conflict patterns + resolution
 
 ### `config.py` (the biggest)
-Take metaseq's **new** fields (e.g. `oss_preview_domain`, `max_session_files_*`, new model
+Take metaseq's **new** fields (e.g. `max_session_files_*`, new model
 entries) BUT keep hkgai's: email (`smtp_*`, drop any `aliyun_dm_*`), model whitelist
 (`glm-5.1`/`fable`), and `session_tier_models` (FAST=deepseek-v4-flash / STANDARD=glm-5.2 / ADVANCED=deepseek-v4-pro). For a
 **shared** model's price in `credit_rates`, metaseq is canonical (converge); for a hkgai-only

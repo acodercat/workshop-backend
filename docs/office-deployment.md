@@ -222,7 +222,7 @@ uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 
 ## office-prod 对象存储（RustFS）
 
-office-prod 的文件（会话附件、交付物、项目与资料库文件、会议录音、技能包）存在 RustFS 1.0.7（S3 兼容），不再用阿里云 OSS；发布的站点（`oss_preview_domain`）不变。旧数据不迁移。
+office-prod 的文件（会话附件、交付物、项目与资料库文件、会议录音、技能包）存在 RustFS 1.0.7（S3 兼容），不再用阿里云 OSS；worker `publish_site` 发布的站点也在 RustFS（见下文「发布的站点」）。旧数据不迁移。
 
 - **寻址**：path-style（`endpoint/bucket/key`），不要设 `RUSTFS_SERVER_DOMAINS`；签名 SigV4，region `us-east-1`。
 - **两个桶**：`agent-files`（文件）和 `agent-skills`（技能包），部署前建好（`mc mb` 或 boto3 `create_bucket`）。
@@ -234,6 +234,7 @@ office-prod 的文件（会话附件、交付物、项目与资料库文件、�
 ```bash
 uv run python -m scripts.setup_bucket_lifecycle
 ```
+- **发布的站点**：worker 把每次发布写进站点桶（`s3_site_bucket`，生产 `office-sites`）的 `{slug}/…`，一个公网域名按路径提供（生产 `https://office-sites.hkgai.net/{slug}/`，即 worker 与后端的 `site_base_url`）。所有站点共用一个 host，隔离靠 nginx 给每个页面加 `Content-Security-Policy: sandbox …`（不透明源，与应用、与其他站点互不相通，也没有 localStorage / cookie / IndexedDB），并加 `Access-Control-Allow-Origin: *`。共用 host 也意味着站点必须用相对路径（Vite `base: './'`），`publish_site` 在上传前拒绝带根路径 `src` / `href` 的 HTML。每次发布是新的 slug、从不改写，对象带 `Cache-Control: public, max-age=31536000, immutable`。
 - **后端 `.env`**：
 
 ```bash

@@ -169,15 +169,16 @@ class Settings(BaseSettings):
         ),
     )
 
-    @field_validator("meeting_service_url")
+    @field_validator("meeting_service_url", "site_base_url")
     @classmethod
     def _a_bare_https_origin(cls, url: str) -> str:
-        # Passwords and session cookies travel to this host, and its exact
-        # spelling is stored as every identity's issuer — so it is held to
-        # one canonical form: https, no path, no trailing slash.
+        # Passwords and session cookies travel to Meeting's host, and its
+        # exact spelling is stored as every identity's issuer; site URLs are
+        # built on the other. Both are held to one canonical form: https, no
+        # path, no trailing slash.
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.netloc or url != f"https://{parts.netloc}":
-            raise ValueError("must be a bare https origin, e.g. https://hkmeeting.ai")
+            raise ValueError("must be a bare https origin: https://host, no path or trailing /")
         return url
 
     meeting_app_id: str = Field(
@@ -581,14 +582,14 @@ class Settings(BaseSettings):
         default="agent-skills", description="Bucket for user-uploaded skill bundles"
     )
 
-    # Bare host of the wildcard subdomain serving published sites — the same
-    # value the worker writes under its ``preview_domain`` key. A site
-    # published with slug ``s`` is reachable at ``https://{s}.{this}/``; the
-    # ``GET /sessions/sites`` endpoint derives that URL from each row's slug
-    # rather than storing it, so a domain change can't strand stale columns.
-    oss_preview_domain: str = Field(
-        default="live.metaseq.com.cn",
-        description="Bare host of the published-site subdomain, e.g. live.metaseq.com.cn",
+    # Origin serving the worker's site bucket path-style — the worker's
+    # ``site_base_url``. A site published with slug ``s`` is reachable at
+    # ``{this}/{s}/``; ``GET /sessions/sites`` derives that URL from each
+    # row's slug rather than storing it, so a host change can't strand
+    # stale columns.
+    site_base_url: str = Field(
+        default="https://office-sites.hkgai.net",
+        description="Origin serving published sites, e.g. https://office-sites.hkgai.net",
     )
 
     # SMTP — used to send operator notices (account activation, credit

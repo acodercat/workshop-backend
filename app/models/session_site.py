@@ -2,12 +2,11 @@
 
 One row per successful publish. The worker
 (``agent-worker/agent_worker/runtime/runner.py``) inserts a row in a
-short transaction right after the site's files land in the OSS preview
-bucket, keyed by an unguessable ``slug`` that doubles as the publish
-**subdomain label** and the **OSS key prefix** (objects live at
-``{slug}/...``). The public URL is ``https://{slug}.{preview_domain}/``
-and is *derived* from ``slug`` — never stored — so a domain change can't
-strand a stale column.
+short transaction right after the site's files land in the S3 site
+bucket, keyed by an unguessable ``slug`` that doubles as the URL **path
+segment** and the **key prefix** (objects live at ``{slug}/...``). The
+public URL is ``{site_base_url}/{slug}/`` and is *derived* from ``slug`` —
+never stored — so a host change can't strand a stale column.
 
 ``user_id`` is denormalized from the producing session's owner (an
 immutable relationship, so it can never go stale) to make the per-user
@@ -37,9 +36,9 @@ class SessionSite(Base):
     __tablename__ = "session_site"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    # Unguessable publish identifier — the subdomain label AND the OSS key
-    # prefix. 16-char base36 (lowercase: DNS labels are case-insensitive),
-    # capped at the 63-char DNS label limit.
+    # Unguessable publish identifier — the URL path segment AND the key
+    # prefix. 16-char base36; the 63-char cap dates from when it was a
+    # DNS label.
     slug: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
     session_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,

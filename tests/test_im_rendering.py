@@ -76,10 +76,10 @@ def test_a_refused_question_is_not_asked() -> None:
 
 
 def test_delivered_files_follow_the_answer_as_links() -> None:
-    files = [DeliveredFile("报告.pdf", "https://oss.example/r")]
+    files = [DeliveredFile("报告.pdf", "https://s3.example/r")]
 
     assert render_turn(COMPLETE, TerminationReason.COMPLETED, [_text("写好了。")], files) == (
-        "写好了。\n\n[报告.pdf](https://oss.example/r)\n（链接 7 天内有效）"
+        "写好了。\n\n[报告.pdf](https://s3.example/r)\n（链接 7 天内有效）"
     )
 
 

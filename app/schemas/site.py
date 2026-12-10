@@ -11,9 +11,9 @@ class SessionSiteResponse(BaseModel):
     successful ``publish_site``. Sibling of :class:`SessionFileResponse`,
     kept separate because a live site isn't a file artifact.
 
-    ``url`` is *derived* from ``slug`` + the configured preview domain
+    ``url`` is *derived* from ``slug`` + the configured ``site_base_url``
     (the same way the worker builds it at publish time), never stored, so
-    a domain change can't strand a column. ``slug`` is the row's stable
+    a host change can't strand a column. ``slug`` is the row's stable
     identity (mirrors how ``SessionFileResponse`` keys on ``file_key``).
     """
 
