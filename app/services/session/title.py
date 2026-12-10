@@ -5,13 +5,17 @@ first line where a model call is not worth making.
 the message's own language, describing what the conversation is about. The
 backend calls it from the ``POST /sessions/titles`` endpoint; there's no DB
 persistence or session awareness here — the caller decides whether to save
-it. :func:`title_from_first_line` names a session from the text that started
-it when that summary is not asked for, or could not be written.
+it. The schedule dispatcher calls it too, after a run has gone out, to
+replace the first-line title it created the session with.
+:func:`title_from_first_line` names a session from the text that started
+it, where no summary has been written (yet).
 
 One shared ``AsyncOpenAI`` client is created per process at import
 time; it reads settings from ``config.settings`` (``llm_base_url``,
 ``llm_api_key``, ``llm_model``). No streaming and no agent loop — a
-single short completion.
+single short completion, so a short timeout and one retry: a title that
+takes longer is not worth waiting for, and every caller has one to fall
+back on.
 """
 
 import re
@@ -57,6 +61,8 @@ _EMPHASIS = re.compile(r"^(?P<marker>\*{1,3})(?P<inner>\S(?:.*\S)?)(?P=marker)$"
 _client = AsyncOpenAI(
     base_url=settings.llm_base_url,
     api_key=settings.llm_api_key,
+    timeout=30.0,
+    max_retries=1,
 )
 
 
@@ -118,9 +124,9 @@ def title_from_first_line(text: str) -> str:
     """The first line of ``text`` as a session title, or ``""`` when it has
     nothing printable.
 
-    For a session opened where the summary is not asked for — a message from
-    a chat app — and for a scheduled run whose summary could not be written.
-    Deliberately not :func:`generate_title`: that call has its own caller.
+    For a session opened where no one is waiting on a summary — a message
+    from a chat app, a scheduled run (which the dispatcher renames with
+    :func:`generate_title` once the run has gone out).
 
     A long line is cut at the limit, and aligned back to a word boundary
     **only when one falls in the second half** of what is kept. That

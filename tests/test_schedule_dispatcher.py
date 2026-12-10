@@ -8,11 +8,11 @@ stubbed, so what is under test is which outcome each refusal produces.
 
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from openai import OpenAIError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
@@ -33,8 +33,8 @@ from app.models.schedule import (
 )
 from app.models.session import AgentType, Tier
 from app.services.schedule import catch_up_grace, render_run_reminder
-from app.services.session.title import FIRST_LINE_TITLE_CHARS
 from app.workers import schedule_dispatcher
+from tests.compiled_sql import compiled_sql
 
 
 class _Result:
@@ -164,7 +164,7 @@ def _patch(
     mailboxes: tuple[int, ...] = (),
 ) -> tuple:
     db = _FakeDb(schedule)
-    calls: dict[str, list] = {"build": [], "queue": []}
+    calls: dict[str, list] = {"build": [], "queue": [], "rename": []}
 
     monkeypatch.setattr(schedule_dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
 
@@ -201,11 +201,11 @@ def _patch(
         schedule_dispatcher.schedule_mail_accounts, "configured_ids", configured_mailboxes
     )
 
-    async def fake_title(_prompt: str) -> str:
-        return "Today's news"
+    def fake_rename_later(_redis, session, prompt) -> None:
+        calls["rename"].append((session, prompt))
 
     monkeypatch.setattr(schedule_dispatcher, "_lock", fake_lock)
-    monkeypatch.setattr(schedule_dispatcher, "_session_title", fake_title)
+    monkeypatch.setattr(schedule_dispatcher, "_rename_later", fake_rename_later)
     monkeypatch.setattr(schedule_dispatcher, "build_session", fake_build)
     monkeypatch.setattr(schedule_dispatcher, "queue_user_message", fake_queue)
     return db, calls
@@ -374,8 +374,11 @@ class TestHappyPath:
         assert await schedule_dispatcher._process_one(7, redis=None) is True
 
         assert calls["build"][0]["user_id"] == 42
-        assert calls["build"][0]["title"] == "Today's news"
+        assert calls["build"][0]["title"] == "Summarise today's news"
         assert calls["queue"][0]["content"] == "Summarise today's news"
+        # The summary is written after the run went out, not before it.
+        [(_, prompt)] = calls["rename"]
+        assert prompt == "Summarise today's news"
         run = _runs(db)[0]
         assert run.scheduled_for == occurrence
         assert run.session_id is not None
@@ -391,21 +394,14 @@ class TestHappyPath:
 
         assert db.commits == 0
 
-    async def test_a_schedule_that_moves_while_being_named_is_left_alone(self, monkeypatch):
-        # The name is written with the row lock released, so an edit in that
-        # gap is the owner's. Delivering the occurrence we first saw would
-        # overwrite the clock they just set.
-        schedule = _schedule()
-        _, calls = _patch(monkeypatch, schedule)
+    async def test_a_refused_run_is_not_named(self, monkeypatch):
+        # A summary is a paid call; a run that did not go out has no
+        # session to name.
+        _, calls = _patch(monkeypatch, _schedule(), queue_raises=InsufficientCreditsError("x"))
 
-        async def move(_prompt: str) -> str:
-            schedule.next_run_at = datetime.now(UTC) + timedelta(hours=1)
-            return "Today's news"
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
 
-        monkeypatch.setattr(schedule_dispatcher, "_session_title", move)
-
-        assert await schedule_dispatcher._process_one(7, redis=None) is False
-        assert calls["build"] == []
+        assert calls["rename"] == []
 
     async def test_advances_the_clock_and_clears_the_failure_count(self, monkeypatch):
         schedule = _schedule(consecutive_failures=2)
@@ -860,109 +856,125 @@ class TestUnresolvableTimezone:
 
 
 class TestSessionTitle:
-    """A schedule has no title of its own. Each run's session is named the
-    way a typed one is, and the prompt's first line only when that summary
-    cannot be written — a missing name must not cost the run.
+    """A schedule has no title, so the session each run creates starts with
+    its prompt's first line (``title_from_first_line``, tested with it) and
+    gets a summary once the run has gone out."""
 
-    The cases below are that fallback. The summary itself is stubbed to fail,
-    except the one case that checks a summary is what gets kept.
-    """
+    def test_the_first_line_names_it(self):
+        assert schedule_dispatcher._session_title("总结新闻\n\n要求：三条以内") == "总结新闻"
 
-    @pytest.fixture(autouse=True)
-    def _summary_fails(self, monkeypatch):
-        async def fail(_content: str) -> str:
-            raise OpenAIError("down")
-
-        monkeypatch.setattr(schedule_dispatcher, "generate_title", fail)
-
-    async def test_the_summary_names_the_session(self, monkeypatch):
-        async def summarise(content: str) -> str:
-            assert content == "每天总结行业新闻"
-            return "每日行业新闻"
-
-        monkeypatch.setattr(schedule_dispatcher, "generate_title", summarise)
-
-        assert await schedule_dispatcher._session_title("每天总结行业新闻") == "每日行业新闻"
-
-    async def test_a_failed_summary_uses_the_first_line(self):
-        assert await schedule_dispatcher._session_title("每天总结行业新闻") == "每天总结行业新闻"
-
-    async def test_only_the_first_line(self):
-        # A prompt is often a paragraph; the sidebar has room for a phrase.
-        assert (
-            await schedule_dispatcher._session_title("总结新闻\n\n要求：\n- 三条以内") == "总结新闻"
-        )
-
-    async def test_surrounding_whitespace_is_dropped(self):
-        assert await schedule_dispatcher._session_title("  \n  总结新闻  \n") == "总结新闻"
-
-    async def test_a_long_prompt_is_cut_on_a_word_boundary(self):
-        prompt = "summarise the industry news and funding rounds for today please"
-        title = await schedule_dispatcher._session_title(prompt)
-        assert title.endswith("…")
-        assert len(title) <= FIRST_LINE_TITLE_CHARS + 1
-        # Cut between words, so the title reads as a phrase.
-        assert not title[:-1].endswith(" ")
-        assert prompt.startswith(title[:-1])
-
-    async def test_an_early_space_is_not_honoured(self):
-        # The word-boundary alignment only looks at the second half. A prompt
-        # whose first space sits near the start would otherwise yield a title
-        # of a few characters — less useful than a mid-word cut that carries
-        # the whole forty.
-        prompt = "a" * 19 + " " + "b" * 40
-        title = await schedule_dispatcher._session_title(prompt)
-        assert len(title) == FIRST_LINE_TITLE_CHARS + 1
-        assert title.endswith("…")
-
-    async def test_a_late_space_is_honoured(self):
-        prompt = "a" * 20 + " " + "b" * 40
-        assert await schedule_dispatcher._session_title(prompt) == "a" * 20 + "…"
-
-    async def test_text_without_spaces_still_gets_a_full_length_title(self):
-        # CJK has no word spaces. Honouring any space at all would leave a
-        # mostly-empty title; honouring none would be a severed word in
-        # English. The rule is "only a space near the end counts".
-        prompt = "每天早上九点总结行业新闻并且给出三条最重要的结论然后发送给我谢谢另外附上数据来源和链接便于核对"
-        title = await schedule_dispatcher._session_title(prompt)
-        assert len(title) == FIRST_LINE_TITLE_CHARS + 1
-        assert title[:-1] == prompt[:FIRST_LINE_TITLE_CHARS]
-
-    async def test_a_null_byte_would_have_failed_the_insert(self):
-        # ``session.title`` is a ``text`` column and Postgres refuses U+0000
-        # in one, so a prompt carrying a null byte would fail the insert and
-        # cost the whole occurrence. Models do emit them in garbled output,
-        # which a user can paste straight back into a prompt.
-        assert await schedule_dispatcher._session_title("总结\x00新闻") == "总结新闻"
-
-    async def test_other_control_characters_are_dropped(self):
-        # A title is rendered; a bell character in the sidebar is noise.
-        assert await schedule_dispatcher._session_title("a\x00b\x01c\x1fd") == "abcd"
-
-    async def test_the_title_always_fits_the_column(self):
-        # 40 chars plus an ellipsis, against a 255-char column — checked
-        # because the cap lives in this module and the column in another.
-        for prompt in ("x" * 10_000, "总结新闻" * 500, "word " * 2_000):
-            assert len(await schedule_dispatcher._session_title(prompt)) <= 255
-
-    async def test_a_prompt_of_format_characters_falls_back_rather_than_raising(self):
+    def test_a_prompt_of_format_characters_falls_back_rather_than_raising(self):
         # Refused by the schema now, but rows stored before it was can still
         # reach here. This used to index into an empty list and raise, which
         # the dispatcher retried until the occurrence was written off as
         # ``too_late`` — the wrong reason, for a fault in the prompt.
-        for prompt in ("\u200b", "\u200b\n\u200b", "\ufeff"):
+        for prompt in ("\u200b", "\u200b\n\u200b", "\ufeff", "   \n  "):
             assert (
-                await schedule_dispatcher._session_title(prompt)
-                == schedule_dispatcher._UNTITLED_SESSION
+                schedule_dispatcher._session_title(prompt) == schedule_dispatcher._UNTITLED_SESSION
             )
 
-    async def test_format_characters_leading_a_line_do_not_hide_it(self):
-        assert await schedule_dispatcher._session_title("\u200b\n总结新闻") == "总结新闻"
 
-    async def test_a_whitespace_only_prompt_falls_back(self):
-        # Unreachable through the schema (``min_length=1`` plus a strip),
-        # but the return type is total either way.
-        assert (
-            await schedule_dispatcher._session_title("   \n  ")
-            == schedule_dispatcher._UNTITLED_SESSION
+class _RenameDb:
+    """``AsyncSessionLocal()`` for ``_rename``: the UPDATE answers ``renamed``
+    (``None`` when the title no longer matched), the name read ``owner``."""
+
+    def __init__(self, renamed) -> None:
+        self.renamed = renamed
+        self.statements: list = []
+        self.commits = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc) -> bool:
+        return False
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        return SimpleNamespace(scalar_one_or_none=lambda: self.renamed)
+
+    async def scalar(self, _statement):
+        return "Ada"
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+class TestRename:
+    PROMPT = "Summarise today's news\nthree items"
+
+    def _patch(self, monkeypatch, *, renamed=None, summary="Daily news"):
+        db = _RenameDb(renamed)
+        self.publish = AsyncMock()
+
+        async def generate_title(content: str) -> str:
+            assert content == self.PROMPT
+            if isinstance(summary, Exception):
+                raise summary
+            return summary
+
+        monkeypatch.setattr(schedule_dispatcher, "AsyncSessionLocal", lambda: db)
+        monkeypatch.setattr(schedule_dispatcher, "generate_title", generate_title)
+        monkeypatch.setattr(schedule_dispatcher, "publish_session_update", self.publish)
+        return db
+
+    async def _rename(self) -> None:
+        await schedule_dispatcher._rename(
+            "redis", session_id=uuid4(), user_id=42, prompt=self.PROMPT
         )
+
+    async def test_the_summary_replaces_the_first_line_title(self, monkeypatch):
+        session = _session_row(title="Daily news")
+        db = self._patch(monkeypatch, renamed=session)
+
+        await self._rename()
+
+        sql = compiled_sql(db.statements[0])
+        assert "SET title='Daily news'" in sql
+        # Only while it still has the name it was created with.
+        assert "session.title = 'Summarise today''s news'" in sql
+        assert db.commits == 1
+        # The owner's open clients hear of it, as they do of a rename.
+        self.publish.assert_awaited_once()
+        published = self.publish.await_args.kwargs
+        assert published["user_id"] == 42
+        assert published["session"].title == "Daily news"
+        assert published["session"].owner_name == "Ada"
+
+    async def test_a_session_the_owner_renamed_keeps_its_name(self, monkeypatch):
+        self._patch(monkeypatch, renamed=None)
+
+        await self._rename()
+
+        self.publish.assert_not_awaited()
+
+    async def test_a_failed_summary_leaves_the_first_line(self, monkeypatch):
+        db = self._patch(monkeypatch, summary=RuntimeError("down"))
+
+        await self._rename()
+
+        assert db.statements == []
+        self.publish.assert_not_awaited()
+
+
+def _session_row(**overrides):
+    from app.models.session import Session, SessionStatus
+
+    values = {
+        "id": uuid4(),
+        "user_id": 42,
+        "title": "Summarise today's news",
+        "status": SessionStatus.RUNNING,
+        "tier": Tier.FAST,
+        "agent_type": AgentType.FULL,
+        "project_id": None,
+        "expert_id": None,
+        "created_at": datetime.now(UTC),
+        "updated_at": datetime.now(UTC),
+        "pinned_at": None,
+        "im_platform": None,
+        "mail_conversation": False,
+        "thinking_effort": "high",
+        "work_item_id": None,
+    }
+    return Session(**{**values, **overrides})

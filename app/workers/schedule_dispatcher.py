@@ -37,8 +37,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis.asyncio as aioredis
-from openai import OpenAIError
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
@@ -55,7 +54,9 @@ from app.errors import (
 )
 from app.models.project_member import ProjectRole
 from app.models.schedule import Schedule, ScheduleRun, ScheduleSkipReason, ScheduleStatus
+from app.models.session import Session
 from app.models.user import User, UserStatus
+from app.schemas.session import SessionResponse
 from app.services.project import access as project_access
 from app.services.schedule import (
     catch_up_grace,
@@ -66,6 +67,7 @@ from app.services.schedule import (
 )
 from app.services.session import build_session, queue_user_message
 from app.services.session.title import generate_title, title_from_first_line
+from app.services.user import publish_session_update
 
 logger = logging.getLogger(__name__)
 
@@ -320,27 +322,16 @@ async def _process_one(
                 # Same answer as the attempt below, without paying for it.
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
 
-            # Read before the session closes: closing releases the row lock,
-            # and the name is written while that lock is not held.
-            prompt = schedule.prompt
-
-        # The summary is a model call. Holding the schedule's row across it
-        # would pin the owner's edit, and a pause, for as long as the model
-        # takes. The occurrence is claimed again below, which is what notices
-        # if it moved on during the call.
-        title = await _session_title(prompt)
-        async with AsyncSessionLocal() as db:
-            schedule = await _relock_for(db, schedule_id, occurrence)
-            if schedule is None:
-                return False
             try:
-                await _enqueue(db, redis, schedule, occurrence, title)
+                session = await _enqueue(db, redis, schedule, occurrence)
             except ConcurrentTaskLimitError:
                 congested.add(schedule.user_id)
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
             except _REFUSALS as exc:
                 await db.rollback()
                 await _settle_skip(db, schedule_id, occurrence, _skip_reason_for(exc))
+                return True
+            _rename_later(redis, session, schedule.prompt)
             return True
     except IntegrityError as exc:
         if violated_constraint(exc) != _OCCURRENCE_INDEX:
@@ -378,18 +369,67 @@ async def _process_one(
         return False
 
 
-async def _session_title(prompt: str) -> str:
-    """A short name for the session an occurrence creates.
+def _session_title(prompt: str) -> str:
+    """The name the session an occurrence creates starts with.
 
-    The same summary a typed session gets (:func:`~app.services.session.title.generate_title`),
-    so the sidebar shows what the task is about. The prompt's first line is
-    the name when that call fails: a missing title must not cost the run.
+    A schedule has no title of its own — its prompt is what identifies it —
+    but the session lands in the user's sidebar beside typed ones, and an
+    untitled row there is a row they cannot pick out. So the prompt's first
+    line names it (:func:`~app.services.session.title.title_from_first_line`)
+    until :func:`_rename` replaces it with a summary.
+    """
+    return title_from_first_line(prompt) or _UNTITLED_SESSION
+
+
+# Renames still running. Held so a pending task is not garbage-collected;
+# each removes itself when done.
+_renames: set[asyncio.Task[None]] = set()
+
+
+def _rename_later(redis: aioredis.Redis, session: Session, prompt: str) -> None:
+    """Start :func:`_rename` for a session whose run has gone out, without
+    waiting for it: the tick holds the advisory lock, and a model call is
+    not worth holding it for."""
+    task = asyncio.create_task(
+        _rename(redis, session_id=session.id, user_id=session.user_id, prompt=prompt)
+    )
+    _renames.add(task)
+    task.add_done_callback(_renames.discard)
+
+
+async def _rename(
+    redis: aioredis.Redis, *, session_id: uuid.UUID, user_id: int, prompt: str
+) -> None:
+    """Give a scheduled run's session the summary a typed one gets
+    (:func:`~app.services.session.title.generate_title`), and tell the
+    owner's open clients (``session.updated``), as a rename does.
+
+    Only while it still has the first-line title it was created with: the
+    owner may have renamed it meanwhile. Never raises — the session keeps
+    its first-line title, which is a fine name.
     """
     try:
-        return await generate_title(prompt)
-    except OpenAIError:
-        logger.warning("schedule dispatcher: title generation failed", exc_info=True)
-        return title_from_first_line(prompt) or _UNTITLED_SESSION
+        title = await generate_title(prompt)
+        async with AsyncSessionLocal() as db:
+            session = (
+                await db.execute(
+                    update(Session)
+                    .where(Session.id == session_id, Session.title == _session_title(prompt))
+                    # A name is not activity: the session keeps its place.
+                    .values(title=title, updated_at=Session.updated_at)
+                    .returning(Session)
+                )
+            ).scalar_one_or_none()
+            owner_name = await db.scalar(select(User.name).where(User.id == user_id))
+            await db.commit()
+    except Exception:
+        logger.warning("schedule dispatcher: naming session %s failed", session_id, exc_info=True)
+        return
+    if session is not None:
+        response = SessionResponse.model_validate(session).model_copy(
+            update={"owner_name": owner_name}
+        )
+        await publish_session_update(redis, user_id=user_id, session=response)
 
 
 def _zone_is_resolvable(timezone: str) -> bool:
@@ -497,9 +537,8 @@ async def _enqueue(
     redis: aioredis.Redis,
     schedule: Schedule,
     occurrence: datetime,
-    title: str,
-) -> None:
-    """Stand up the session and enqueue the turn.
+) -> Session:
+    """Stand up the session and enqueue the turn. Returns the session.
 
     Nothing here commits. ``queue_user_message`` does, and it carries the
     session, the history row and the advanced clock with it — see the
@@ -509,7 +548,7 @@ async def _enqueue(
     session = await build_session(
         db,
         user_id=schedule.user_id,
-        title=title,
+        title=_session_title(schedule.prompt),
         tier=schedule.tier,
         agent_type=schedule.agent_type,
         thinking_effort=schedule.thinking_effort,
@@ -551,6 +590,7 @@ async def _enqueue(
         reminders=[render_run_reminder(schedule, occurrence)],
         thinking_effort=schedule.thinking_effort,
     )
+    return session
 
 
 async def _project_to_run_in(db: AsyncSession, schedule: Schedule) -> uuid.UUID | None:
