@@ -37,8 +37,9 @@ _TEST_DEFAULTS = {
     # every run is noise the next person has to learn to ignore.
     "secret_key": "test-secret-key-not-for-production-use",
     "redis_url": "redis://localhost:6379/0",
-    "oss_access_key_id": "test-oss-key-id",
-    "oss_access_key_secret": "test-oss-secret",
+    "s3_endpoint": "http://storage.test",
+    "s3_access_key_id": "test-s3-key-id",
+    "s3_secret_access_key": "test-s3-secret",
     "llm_base_url": "https://test.llm.example.com/v1",
     "llm_api_key": "test-llm-key",
     # A well-formed Fernet key (``Settings`` refuses anything else at boot),
@@ -285,14 +286,13 @@ def run_enqueue(monkeypatch) -> Callable[..., Awaitable[list[str]]]:
         (enqueue, "filter_invokable_skills", []),
         (enqueue, "_resolve_mcp_servers", []),
         (enqueue, "_resolve_mail_accounts", []),
-        (enqueue, "bind_session_files", []),
+        (enqueue, "bind_session_files", None),
         (enqueue, "_enforce_concurrent_task_limit", None),
         (enqueue, "_release_held_queue", None),
         (enqueue.session_connectors, "configured_ids", []),
         (enqueue.email_drafts, "report_outcomes", []),
         (enqueue.credits, "settle_open_for_user", None),
         (enqueue.credits, "reserve_for_turn", None),
-        (enqueue.file_storage, "clear_orphan_tags", None),
     ]:
         monkeypatch.setattr(owner, name, stub(name, result))
 

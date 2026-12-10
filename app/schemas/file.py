@@ -33,7 +33,7 @@ class FileSource(BaseModel):
     """Where a file kept in a project or the library comes from: exactly one
     source.
 
-    ``upload`` is a file the caller has just PUT to OSS through
+    ``upload`` is a file the caller has just PUT to object storage through
     ``/sessions/upload-url``, the same shape a message attaches.
     ``session_file`` is one already bound to one of the caller's sessions.
     Either way the object is referenced; nothing is copied.
@@ -50,17 +50,12 @@ class FileSource(BaseModel):
 
 
 class UploadUrlResponse(BaseModel):
-    """Presigned URL for the frontend to PUT file bytes directly into OSS."""
+    """Presigned URL for the frontend to PUT file bytes directly into object storage."""
 
     upload_url: str
     file_key: str
     content_type: str
     expires_in: int
-    # When present, the client MUST send it as the ``x-oss-tagging`` request
-    # header on the PUT (it's signed into ``upload_url``, so omitting it would
-    # fail the signature). ``None`` when orphan-tagging is off — the client
-    # then sends no such header. See ``oss_orphan_tagging_enabled``.
-    tagging_header: str | None = None
 
 
 class DownloadUrlResponse(BaseModel):

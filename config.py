@@ -458,7 +458,7 @@ class Settings(BaseSettings):
             "URL per attached file, in parallel, up to the per-message file "
             "cap — so this must sit comfortably above ``max_message_files`` to "
             "leave headroom for a user attaching a full batch (and re-adding / "
-            "retrying) within one window. OSS storage abuse is gated by the "
+            "retrying) within one window. Storage abuse is gated by the "
             "per-user size/count quota (``assert_upload_quota``), not "
             "by this request-rate limit."
         ),
@@ -564,31 +564,29 @@ class Settings(BaseSettings):
     )
     metrics_enabled: bool = Field(default=True, description="Expose Prometheus metrics at /metrics")
 
-    # Alibaba Cloud OSS — credentials required from the environment; no
-    # defaults, so a forgotten ``.env`` fails loudly at startup instead
-    # of falling back to baked-in keys.
-    oss_access_key_id: str = Field(description="OSS access key id")
-    oss_access_key_secret: str = Field(description="OSS access key secret")
-    oss_document_bucket_name: str = Field(
-        default="metaseq-computer", description="OSS document bucket"
+    # S3-compatible object storage (RustFS). Keys and endpoint have no
+    # defaults, so a forgotten ``.env`` fails at startup.
+    s3_endpoint: str = Field(
+        description="S3 endpoint for server-side ops, e.g. http://127.0.0.1:9000"
     )
-    oss_skill_bucket_name: str = Field(
-        default="axon-skills", description="OSS bucket for user-uploaded SKILL.md bundles"
+    s3_access_key_id: str = Field(description="S3 access key id")
+    s3_secret_access_key: str = Field(description="S3 secret access key")
+    s3_public_endpoint: str = Field(
+        default="",
+        description=(
+            "Browser-facing S3 endpoint that presigned URLs are signed for; empty → s3_endpoint. "
+            "Must be an origin separate from the app's (inline HTML previews rely on it) and "
+            "publicly reachable (Office Online fetches signed URLs)."
+        ),
     )
-    oss_endpoint: str = Field(
-        default="https://oss-cn-shenzhen.aliyuncs.com", description="OSS endpoint URL"
+    s3_region: str = Field(default="us-east-1", description="SigV4 region")
+    s3_document_bucket: str = Field(
+        default="agent-files", description="Bucket for session, project and library files"
     )
-    # Custom domain (CNAME) bound to the document bucket, e.g.
-    # https://files.metaseq.com.cn. Set this to make inline preview URLs
-    # render in the browser: the default ``*.aliyuncs.com`` endpoint forces
-    # ``Content-Disposition: attachment`` (download) in mainland regions and
-    # forbids overriding it, so a bound custom domain is required to serve
-    # HTML inline. Unset → inline URLs fall back to the default endpoint
-    # (they'll download, but nothing breaks). Download URLs are unaffected.
-    oss_document_domain: str | None = Field(
-        default=None,
-        description="Custom domain bound to the document bucket for inline previews, e.g. https://files.metaseq.com.cn",
+    s3_skill_bucket: str = Field(
+        default="agent-skills", description="Bucket for user-uploaded skill bundles"
     )
+
     # Bare host of the wildcard subdomain serving published sites — the same
     # value the worker writes under its ``preview_domain`` key. A site
     # published with slug ``s`` is reachable at ``https://{s}.{this}/``; the
@@ -597,19 +595,6 @@ class Settings(BaseSettings):
     oss_preview_domain: str = Field(
         default="live.metaseq.com.cn",
         description="Bare host of the published-site subdomain, e.g. live.metaseq.com.cn",
-    )
-    # Orphan-upload reaping (M5): presigned session-file uploads are born
-    # tagged ``lifecycle=orphan``; a bucket lifecycle rule deletes objects
-    # still carrying the tag after ~1 day (set up via
-    # ``scripts/setup_oss_lifecycle.py``), and the tag is cleared when the
-    # file is bound to a session. OFF by default — turning it on requires
-    # the frontend to send the signed ``x-oss-tagging`` header (it does so
-    # only when the upload-url response carries ``tagging_header``, so the
-    # two stay in lockstep per request), the bucket lifecycle rule, and a
-    # CORS ``allowed-header`` for ``x-oss-tagging``. See docs/M5 notes.
-    oss_orphan_tagging_enabled: bool = Field(
-        default=False,
-        description="Tag presigned session-file uploads for lifecycle reaping; clear the tag on bind.",
     )
 
     # SMTP — used to send operator notices (account activation, credit
@@ -666,7 +651,7 @@ class Settings(BaseSettings):
     # File limits — per-message attachment count, per-file byte cap,
     # and per-user total session-file accumulation. Tuned for typical
     # human use; raise when a clear case (e.g. enterprise workloads)
-    # appears. The byte cap also bounds OSS upload presign size and is
+    # appears. The byte cap also bounds the presigned upload size and is
     # baked into the per-file ``size_bytes`` Pydantic validator on
     # ``MessageCreate``.
     max_message_files: int = Field(
@@ -681,7 +666,7 @@ class Settings(BaseSettings):
         default=1000 * 1024 * 1024 * 1024,
         description=(
             "Per-user total-size cap (bytes) for UPLOAD-origin session files "
-            "across all sessions. The primary upload gate — tracks OSS storage "
+            "across all sessions. The primary upload gate — tracks object storage "
             "cost. Agent-produced DELIVERABLE / INTERNAL rows are not counted "
             "(they have no upload-time gate)."
         ),

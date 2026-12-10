@@ -16,7 +16,7 @@ the steps in a specific order:
       state (settles from durable ``session_turn`` usage, or refunds
       if usage is missing);
    - Bind uploaded files, confirming each size with a HEAD against
-     OSS — before the reservation, so that round trip never holds the
+     storage — before the reservation, so that round trip never holds the
      user-row lock;
    - INSERT the ``session_turn`` row (status=``pending``) — its
      auto-generated id is the ``turn_id`` carried on the reservation;
@@ -51,7 +51,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     ConcurrentTaskLimitError,
-    FileRetentionFailedError,
     GenerationInProgressError,
     SessionNotFoundError,
 )
@@ -155,7 +154,7 @@ async def queue_user_message(
        ``output_tokens`` / ``terminated_at`` written by the worker,
        not the Redis stream.
     3. Bind uploaded files to the session — before the reservation,
-       so the OSS size checks never run under the user-row lock.
+       so the storage size checks never run under the user-row lock.
     4. INSERT the ``session_turn`` (status=``pending``) and flush so
        its auto-generated id is the ``turn_id`` carried on the new
        reservation.
@@ -273,10 +272,10 @@ async def queue_user_message(
     email_draft_reports = await email_drafts.report_outcomes(db, session.id)
 
     # Before the reservation, which locks the user row: binding confirms each
-    # file's size with a HEAD against OSS, and that round trip must not hold
+    # file's size with a HEAD against object storage, and that round trip must not hold
     # the lock every other write for this user — their other enqueues, settle,
     # top-ups — waits on. The session lock already serializes this session.
-    newly_bound_keys = await bind_session_files(
+    await bind_session_files(
         db,
         session_id=session.id,
         user_id=session.user_id,
@@ -379,8 +378,6 @@ async def queue_user_message(
         status=SessionStatus.RUNNING,
     )
 
-    await retain_bound_files(session.id, newly_bound_keys)
-
 
 async def _release_held_queue(db: AsyncSession, session_id: UUID) -> None:
     """Release the session's message queue if the dispatcher held it.
@@ -451,39 +448,17 @@ async def _lock_session(db: AsyncSession, session_id: UUID) -> Session:
     return session
 
 
-async def retain_bound_files(session_id: UUID, newly_bound_keys: list[str]) -> None:
-    """Clear the orphan-reaping tag on files just bound (M5), so the bucket
-    lifecycle rule no longer reaps them. Called once the binding has
-    committed, and best-effort: the binding is already durable, so a
-    tag-clear blip must not fail the request (mirrors publish_wake /
-    stream-delete). A genuinely stuck clear is logged loudly — the ~1-day
-    lifecycle window leaves room to react."""
-    try:
-        await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, newly_bound_keys)
-    except FileRetentionFailedError:
-        logger.error(
-            "session %s: files bound but still tagged for reaping; re-clear within the window",
-            session_id,
-            exc_info=True,
-        )
-
-
 async def bind_session_files(
     db: AsyncSession,
     *,
     session_id: UUID,
     user_id: int,
     files: list[FileRef],
-) -> list[str]:
+) -> None:
     """Bind uploaded file keys to this session exactly once.
 
     Each new row records ``user_id`` (the session owner) denormalized from
     the session for per-user queries.
-
-    Returns the keys that were **newly** bound this call (a fresh
-    ``session_files`` row), so the caller can clear their orphan-reaping
-    tag once it has committed (:func:`retain_bound_files`). Keys already bound to this session are not returned (their
-    tag was cleared on first bind).
 
     Reusing a file already bound to this same session is idempotent.
     Reusing one bound to a **different owner** is rejected; reusing one of
@@ -505,7 +480,7 @@ async def bind_session_files(
     for file_ref in files:
         unique_files.setdefault(file_ref.file_key, file_ref)
     if not unique_files:
-        return []
+        return
 
     await assert_files_owned_by(db, user_id=user_id, file_keys=unique_files.keys())
 
@@ -521,19 +496,17 @@ async def bind_session_files(
     )
     to_insert = [ref for key, ref in unique_files.items() if key not in bound_here]
     if not to_insert:
-        return []
+        return
 
     # ``size_bytes`` is client-declared and untrusted: a low declaration
     # slips past the per-file cap AND the per-user quota (which SUMs this
-    # column). The object provably exists in OSS only now, at bind, so
+    # column). The object provably exists in storage only now, at bind, so
     # reconcile against its true size here — the one place the persisted
-    # value becomes trustworthy. ``head_size`` is blocking oss2; thread it
-    # and fan out so N attachments cost ~one HEAD's latency, not N serial.
+    # value becomes trustworthy.
     sizes = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [session_file.file_key for session_file in to_insert]
     )
 
-    newly_bound: list[str] = []
     for file_ref, size in zip(to_insert, sizes):
         db.add(
             SessionFile(
@@ -546,8 +519,6 @@ async def bind_session_files(
                 size_bytes=size,
             )
         )
-        newly_bound.append(file_ref.file_key)
-    return newly_bound
 
 
 async def filter_invokable_skills(

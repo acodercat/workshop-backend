@@ -181,12 +181,12 @@ class SessionResponse(BaseModel):
 
 
 class FileRef(BaseModel):
-    """Reference to a file in OSS.
+    """Reference to a file in storage.
 
-    Frontend uploads bytes directly to OSS (via a presigned URL) and
+    Frontend uploads bytes directly to storage (via a presigned URL) and
     posts only the resulting ``file_key`` here. Persisted inline on the
     user's text block under ``files[]``; also forwarded to the worker,
-    which pulls bytes from OSS into the sandbox before the agent runs.
+    which pulls bytes from storage into the sandbox before the agent runs.
     """
 
     file_key: str = Field(..., min_length=1, max_length=512)

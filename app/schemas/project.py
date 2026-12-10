@@ -116,7 +116,7 @@ class ProjectResponse(BaseModel):
 
 
 class ProjectFileResponse(BaseModel):
-    """The current version of one file. Listed without its OSS key: the
+    """The current version of one file. Listed without its storage key: the
     client names a project file by ``id``, never by key."""
 
     model_config = ConfigDict(from_attributes=True)

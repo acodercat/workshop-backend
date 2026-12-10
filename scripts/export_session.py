@@ -1,12 +1,12 @@
 """Export one session (row + messages + all files) into a portable bundle for
 import on another deployment (e.g. the internal-network mep).
 
-Read-only on the source DB; downloads every ``session_files`` object from OSS.
+Read-only on the source DB; downloads every ``session_files`` object from storage.
 The companion importer is ``backend-mep/scripts/import_session.py``, which
 uploads the files to the target object store under their original keys and
 inserts the session re-owned by a target user.
 
-Run from ``backend/`` (this deployment's OSS + source DB config):
+Run from ``backend/`` (this deployment's storage + source DB config):
 
     uv run python scripts/export_session.py --session-id <uuid>
     uv run python scripts/export_session.py --session-id <uuid> --out /path/to/bundle

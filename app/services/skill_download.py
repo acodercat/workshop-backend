@@ -30,7 +30,7 @@ def skill_download_url(skill: Skill) -> DownloadUrlResponse:
 
     ``skill.name`` is the kebab-case identifier — file-system friendly
     and stable. The original upload's filename (and the UUID-suffixed
-    OSS key) are meaningless to the user; reuse only its extension, and
+    storage key) are meaningless to the user; reuse only its extension, and
     fall back to ``.zip`` for a key that carries none.
 
     The TTL is ``file_storage``'s, not this module's: how long a signed

@@ -19,7 +19,7 @@ class FeedbackSubmitRequest(BaseModel):
 
     The ``message`` validator strips whitespace and rejects rows that
     are blank after trimming — clients must send substantive text.
-    Image keys are accepted as-is; ownership / existence in OSS is not
+    Image keys are accepted as-is; ownership / existence in storage is not
     pre-validated (the upload flow already minted these keys for the
     same JWT, so a key that doesn't exist would be a self-inflicted
     issue at admin-display time, not a security boundary)."""

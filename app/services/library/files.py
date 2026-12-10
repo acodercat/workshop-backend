@@ -10,13 +10,8 @@ A published file is taken back before it is deleted or replaced. Nothing
 here commits; the caller owns the transaction.
 
 Ownership is checked with the predicates a message attachment and a project
-file use; the stored size is what OSS reports, never the client's claim,
-because the upload quota sums it; and the object is taken off the
-orphan-reaping rule *before* the commit, failing the save if storage
-refuses — a library file may not be read for weeks, and one still tagged
-would be deleted under the library in about a day. That step runs last,
-after every refusal, because a refusal after it could not take the tag
-back.
+file use; the stored size is what storage reports, never the client's claim,
+because the upload quota sums it.
 """
 
 from collections.abc import Collection
@@ -178,9 +173,8 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     :class:`~app.errors.LibraryFileNameConflictError` for a name the
     library has (see :func:`_take_name`),
     :class:`~app.errors.LibraryFilePublishedError` for one a published
-    file has, :class:`~app.errors.GlossaryInvalidError` for
-    an export that cannot be read, and the storage error of
-    :func:`file_storage.clear_orphan_tags`.
+    file has, and :class:`~app.errors.GlossaryInvalidError`
+    for an export that cannot be read.
     """
     source = await resolve_source(db, body, user_id=user_id)
     file = LibraryFile(
@@ -207,7 +201,6 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         if parsed is not None:
             await glossary.move_defaults(db, replaced.id, file)
         await glossary.forget(db, [replaced.id])
-    await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
 
 
@@ -258,7 +251,7 @@ async def _take_name(
 async def remove(db: AsyncSession, file: LibraryFile) -> None:
     """Take the file out of the library, and with it the glossary it is —
     or :class:`~app.errors.LibraryFilePublishedError` while it is public.
-    The OSS object stays: a session or a project may bind the same key."""
+    The stored object stays: a session or a project may bind the same key."""
     if file.published_at is not None:
         raise LibraryFilePublishedError(f"File {file.id} is in the public library.")
     file.deleted_at = func.now()

@@ -218,7 +218,7 @@ async def assert_upload_quota(
 
     - **Total size** (primary): summed ``size_bytes`` plus this upload
       must stay under ``max_session_files_bytes_per_user``. This gate
-      tracks real OSS storage cost.
+      tracks real storage cost.
     - **Count** (backstop): guards against many-tiny-files row explosion
       that the size gate alone wouldn't catch.
 
@@ -229,7 +229,7 @@ async def assert_upload_quota(
     silently exhaust a user's upload headroom.
 
     Counted per *object*, not per binding. One upload can be bound to many
-    sessions while occupying OSS exactly once, so charging it per binding
+    sessions while occupying storage exactly once, so charging it per binding
     would be billing for storage nobody is using. Every file the user added
     to a project is folded in from ``project_file`` — uploaded on its page,
     or added from a session, which it outlives. Those count while both the
@@ -237,7 +237,7 @@ async def assert_upload_quota(
     deleting a session does. Every file in the user's library is folded in
     from ``library_file`` the same way, while it is live.
 
-    ``size_bytes`` on every row is the size OSS reported when the file was
+    ``size_bytes`` on every row is the size storage reported when the file was
     bound or attached (``file_storage.confirmed_sizes``), never a client's
     declaration; pre-backfill rows with a null size contribute 0 to the
     sum. Race-acceptable: two concurrent mints

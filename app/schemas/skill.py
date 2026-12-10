@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class SkillResponse(BaseModel):
     """One row of the user's skill list rendered for the picker.
 
-    ``bundle_key`` (the internal OSS path) is deliberately omitted —
+    ``bundle_key`` (the internal storage path) is deliberately omitted —
     the frontend never PUTs or fetches by it, and exposing storage-layer
     keys is a needless implementation leak. So is ``status``: every row
     that reaches this surface is live, because the queries behind it

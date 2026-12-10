@@ -10,13 +10,13 @@ Two entry points over one funnel:
   scripts that ship bundles).
 
 Both run :func:`parse_payload` over the bytes, upload what comes out to
-OSS and write the row, compensating the OSS upload if the DB write fails.
+storage and write the row, compensating the storage upload if the DB write fails.
 They differ only in what the repo already says they differ in: ownership,
 the quota, where the object lands, and whether a same-named row is a
 conflict or the thing being replaced.
 
 Pure byte-level validation lives in :mod:`app.services.skill_bundle`;
-this module owns the DB + OSS side effects so endpoints stay thin
+this module owns the DB + storage side effects so endpoints stay thin
 adapters.
 """
 
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 # Per-user CUSTOM skill count cap, and the only cap a user's skills have
 # left. Bounds account-level abuse — paired with the per-bundle
-# ``SKILL_POLICY.max_bytes`` cap so total OSS storage per user is
+# ``SKILL_POLICY.max_bytes`` cap so total storage per user is
 # implicitly bounded too. Nothing bounds how many a user may *enable*,
 # because enabling one lists it in their composer rather than loading it
 # into a turn.
@@ -93,10 +93,10 @@ async def register_skill_bundle(
 
     await _enforce_user_quota(db, user_id)
 
-    # Upload to OSS under a user-scoped key, then INSERT the row in a
+    # Upload to storage under a user-scoped key, then INSERT the row in a
     # try/except that compensates the upload if the INSERT fails (DB
     # constraint, race, transient error). Without this an
-    # ``IntegrityError`` would leave an orphan bundle paying OSS storage
+    # ``IntegrityError`` would leave an orphan bundle paying for storage
     # forever.
     #
     # The key's filename segment is **derived** — parsed name + canonical
@@ -126,7 +126,7 @@ async def register_skill_bundle(
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        await _best_effort_delete_oss(bundle_key)
+        await _best_effort_delete_bundle(bundle_key)
         if isinstance(exc, IntegrityError):
             raise SkillNameConflictError(
                 f"a skill named {parsed.name!r} already exists for this user"
@@ -170,13 +170,13 @@ async def register_platform_skill_bundle(
     and the id the worker has seen both survive the update.
 
     **Flushes but does not commit** — the caller owns the commit. A flush
-    failure compensates the OSS upload and re-raises, leaving the rollback
+    failure compensates the storage upload and re-raises, leaving the rollback
     to that caller like every other failure; a failure in the caller's
     *commit* leaves the object for bucket lifecycle to collect, which is the
     accepted trade (the alternative is deleting an object a concurrent turn
     may be staging).
 
-    The previous bundle object is **left in OSS** on a replace, for that
+    The previous bundle object is **left in storage** on a replace, for that
     same staging reason. Its key is returned and logged here — this
     deployment keeps no operator trail (revision ``c8f2a5e1d94b``), so the
     log line is the only way back to that version.
@@ -215,7 +215,7 @@ async def register_platform_skill_bundle(
 
     data, parsed, ext = await parse_payload(filename, data)
 
-    # Looked up before the upload so a failure here costs no OSS object.
+    # Looked up before the upload so a failure here costs no stored object.
     skill = await db.scalar(select(Skill).where(Skill.user_id.is_(None), Skill.name == parsed.name))
     replaced_key = skill.bundle_key if skill is not None else None
     became_agent_only = (
@@ -266,7 +266,7 @@ async def register_platform_skill_bundle(
     try:
         await db.flush()
     except Exception:
-        await _best_effort_delete_oss(bundle_key)
+        await _best_effort_delete_bundle(bundle_key)
         raise
 
     logger.info(
@@ -362,11 +362,11 @@ async def _enforce_user_quota(db: AsyncSession, user_id: int) -> None:
         )
 
 
-async def _best_effort_delete_oss(bundle_key: str) -> None:
+async def _best_effort_delete_bundle(bundle_key: str) -> None:
     """Compensating delete after a failed register_skill DB write.
 
     Failures here are logged and swallowed — the DB rolled back, so
-    the user-visible state is "upload didn't happen"; an orphan OSS
+    the user-visible state is "upload didn't happen"; an orphan stored
     object is only a storage-cost issue and should be picked up by a
     bucket lifecycle rule.
     """
@@ -374,7 +374,7 @@ async def _best_effort_delete_oss(bundle_key: str) -> None:
         await asyncio.to_thread(file_storage.delete, SKILL_POLICY, bundle_key)
     except Exception as exc:
         logger.warning(
-            "skill upload rollback: OSS cleanup failed for %s: %s",
+            "skill upload rollback: storage cleanup failed for %s: %s",
             bundle_key,
             exc,
         )

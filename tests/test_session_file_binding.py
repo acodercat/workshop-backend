@@ -78,7 +78,7 @@ def _file(file_key: str) -> FileRef:
 
 @pytest.fixture
 def stub_head_size(monkeypatch):
-    """Stub the blocking OSS ``head_size`` with a configurable real size.
+    """Stub the blocking storage ``head_size`` with a configurable real size.
     Default 100 bytes; raise ``FileObjectNotFoundError`` for keys listed
     in ``missing``."""
 
@@ -97,7 +97,7 @@ async def test_bind_session_files_inserts_each_new_key_once(stub_head_size) -> N
     session_id = uuid4()
     db = _Db()
 
-    newly_bound = await bind_session_files(
+    await bind_session_files(
         db,
         session_id=session_id,
         user_id=7,
@@ -109,15 +109,13 @@ async def test_bind_session_files_inserts_each_new_key_once(stub_head_size) -> N
     assert all(obj.session_id == session_id for obj in db.added)
     # The owner is denormalized onto every row from the session.
     assert all(obj.user_id == 7 for obj in db.added)
-    # Only freshly-bound keys are returned (for orphan-tag clearing, M5).
-    assert newly_bound == ["documents/a", "documents/b"]
 
 
-async def test_bind_persists_real_oss_size_not_client_declared(
+async def test_bind_persists_real_stored_size_not_client_declared(
     stub_head_size,
 ) -> None:
     # The client declared size_bytes=1 (via _file); the row must carry the
-    # true OSS size (100), so the per-user quota SUM can't be under-counted.
+    # true stored size (100), so the per-user quota SUM can't be under-counted.
     stub_head_size["size"] = 100
     db = _Db()
 
@@ -166,7 +164,7 @@ async def test_bind_session_files_skips_key_already_bound_to_same_session(
 ) -> None:
     db = _Db(bound_here=["documents/a"])
 
-    newly_bound = await bind_session_files(
+    await bind_session_files(
         db,
         session_id=uuid4(),
         user_id=7,
@@ -174,8 +172,6 @@ async def test_bind_session_files_skips_key_already_bound_to_same_session(
     )
 
     assert db.added == []
-    # Already bound — not returned, so its tag isn't re-cleared.
-    assert newly_bound == []
 
 
 async def test_bind_session_files_lets_an_owner_rebind_in_another_session(
@@ -189,7 +185,7 @@ async def test_bind_session_files_lets_an_owner_rebind_in_another_session(
     session_id = uuid4()
     db = _Db(bound_here=[])
 
-    newly_bound = await bind_session_files(
+    await bind_session_files(
         db,
         session_id=session_id,
         user_id=7,
@@ -197,13 +193,12 @@ async def test_bind_session_files_lets_an_owner_rebind_in_another_session(
     )
 
     assert [row.session_id for row in db.added] == [session_id]
-    assert newly_bound == ["documents/a"]
 
 
 async def test_bind_session_files_rejects_a_key_owned_by_someone_else(
     stub_head_size, owned
 ) -> None:
-    # Ownership is checked before anything is written, and before the OSS
+    # Ownership is checked before anything is written, and before the storage
     # HEAD is spent on a key the caller could never have bound.
     owned["foreign"] = {"documents/a"}
     db = _Db()
@@ -291,7 +286,7 @@ class TestOwnership:
 
 
 async def test_files_are_bound_before_the_user_row_is_locked(run_enqueue) -> None:
-    # Binding HEADs each new object in OSS. Under the reservation's user-row
+    # Binding HEADs each new object in storage. Under the reservation's user-row
     # lock, that round trip would hold up every other write for the user.
     steps = await run_enqueue(AsyncMock())
 

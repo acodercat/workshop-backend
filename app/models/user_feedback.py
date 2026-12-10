@@ -4,7 +4,7 @@ the admin team.
 Distinct from :mod:`app.models.message_feedback`, which captures
 per-AI-response thumbs-up / thumbs-down ratings. This is application-
 level feedback the user proactively sends, with optional image
-attachments uploaded through the standard presigned-OSS flow before
+attachments uploaded through the standard presigned-upload flow before
 the row is created.
 """
 
@@ -65,7 +65,7 @@ class UserFeedback(Base):
     # frontend's ``MESSAGE_MAX_LENGTH``; the service layer trims
     # whitespace before persist.
     message: Mapped[str] = mapped_column(String(2000), nullable=False)
-    # OSS file keys of pre-uploaded images. Empty list when no
+    # Storage keys of pre-uploaded images. Empty list when no
     # attachments. Stored as ``JSONB`` (not ``TEXT[]``) for parity
     # with other "list of structured items" columns in the project,
     # and to leave room for future per-attachment metadata without a

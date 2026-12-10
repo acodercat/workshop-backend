@@ -9,12 +9,8 @@ lock. Nothing here commits; the caller owns the transaction.
 
 Ownership is checked against whoever adds the file, with the predicates a
 message attachment uses (a library file: one they may open); the
-stored size is what OSS reports, never the client's claim, because the
-upload quota sums it; and the object is taken off the orphan-reaping rule
-*before* the commit, failing the add if storage refuses — a project file
-may not be read for weeks, and one still tagged would be deleted under the
-project in about a day. That step runs last, after every refusal, because
-a refusal after it could not take the tag back.
+stored size is what storage reports, never the client's claim, because the
+upload quota sums it.
 """
 
 import uuid
@@ -88,8 +84,7 @@ async def add(
     :class:`~app.errors.FileNotInSessionError` for a session file,
     :class:`~app.errors.LibraryFileNotFoundError` for a library file they
     may not open — then :class:`~app.errors.ProjectFileLimitError`, and the
-    storage errors of :func:`file_storage.confirmed_sizes` and
-    :func:`file_storage.clear_orphan_tags`.
+    storage errors of :func:`file_storage.confirmed_sizes`.
     """
     file = ProjectFile(project_id=project.id, user_id=user_id)
     if body.library_file is not None:
@@ -121,7 +116,6 @@ async def add(
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
-    await file_storage.clear_orphan_tags(file_storage.SESSION_FILE_POLICY, [file.file_key])
 
     file.version = await _next_version(db, project.id, file.filename)
     db.add(file)

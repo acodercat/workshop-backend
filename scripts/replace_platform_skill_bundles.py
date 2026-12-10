@@ -8,7 +8,7 @@ writes. The listing an operator curated is kept: ``display_name`` /
 ``display_name_i18n`` / ``description`` come from the existing row, not the
 bundle, and ``origin`` / ``status`` / ``category_id`` stay where they are.
 
-The previous bundle object is left in OSS, as the service leaves it — a turn
+The previous bundle object is left in storage, as the service leaves it — a turn
 may be staging it — and its key is printed, so an unwanted version can be
 pointed back to.
 

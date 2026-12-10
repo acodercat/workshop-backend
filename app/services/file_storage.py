@@ -1,4 +1,4 @@
-"""Unified OSS storage — presigned URLs, uploads, downloads.
+"""Object storage (S3-compatible, RustFS) — presigned URLs, uploads, downloads.
 
 ``UploadPolicy`` encapsulates per-asset-type config (bucket, extension →
 Content-Type map, size cap). ``generate_upload_url`` mints presigned PUT URLs
@@ -6,6 +6,11 @@ for session-file uploads; skill bundles upload directly via the
 backend (multipart POST). Generic ops (``upload``, ``download``,
 ``head_size``, ``delete``) take a policy so callers never touch raw
 bucket names.
+
+Two clients: one on ``s3_endpoint`` for server-side calls, and one on
+``s3_public_endpoint`` (falling back to ``s3_endpoint``) for URLs handed to
+browsers — SigV4 signs the host, so a URL must be signed for the host it is
+fetched from.
 """
 
 import asyncio
@@ -13,33 +18,40 @@ import os
 import threading
 import uuid
 from dataclasses import dataclass
+from functools import cache
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-import oss2
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from app.common.filenames import validate_input_filename
-from app.errors import FileNotUploadedError, FileRetentionFailedError, FileTooLargeError
+from app.errors import FileNotUploadedError, FileTooLargeError
 from app.schemas.file import UploadUrlResponse
 from config import settings
 
+if TYPE_CHECKING:
+    from mypy_boto3_s3 import S3Client
+
 
 class FileObjectNotFoundError(ValueError):
-    """The OSS object doesn't exist (e.g. a presigned upload never
-    happened). Translates oss2's ``NoSuchKey`` at the storage boundary so
-    callers don't import ``oss2``. ``confirmed_sizes`` turns it into
+    """The object doesn't exist (e.g. a presigned upload never happened).
+    Translates the S3 404 at the storage boundary so callers don't import
+    botocore. ``confirmed_sizes`` turns it into
     :class:`~app.errors.FileNotUploadedError` at bind time.
     """
 
     def __init__(self, file_key: str) -> None:
         self.file_key = file_key
-        super().__init__(f"No OSS object for key {file_key!r}")
+        super().__init__(f"No object for key {file_key!r}")
 
 
 class InlinePreviewNotAllowedError(ValueError):
     """File type may not be served with an ``inline`` disposition → HTTP 415.
 
-    Inline preview renders the object as active content on the OSS
-    document origin; a script-bearing ``.svg`` would be stored XSS there.
+    Inline preview renders the object as active content on the storage
+    origin; a script-bearing ``.svg`` would be stored XSS there.
     The client should use the download URL instead.
     """
 
@@ -52,7 +64,7 @@ class InlinePreviewNotAllowedError(ValueError):
 #
 # An allow-list, and it has to be: uploads accept any extension now, so a
 # deny-list would have to enumerate every scriptable type the browser
-# might ever execute on the document origin (``.html``, ``.svg``,
+# might ever execute on the storage origin (``.html``, ``.svg``,
 # ``.xhtml``, ``.xml``, ``.mjs``, whatever ships next) and would be one
 # omission away from stored XSS on our own domain. Inverting it means a
 # type nobody vetted downloads instead of rendering — the safe default,
@@ -71,20 +83,10 @@ _INLINE_ALLOWED_EXTENSIONS = frozenset(
 UPLOAD_URL_TTL_SECONDS = 15 * 60
 _DOWNLOAD_URL_TTL_SECONDS = 60 * 60
 
-# Orphan-reaping tag (M5). A presigned upload is born tagged
-# ``lifecycle=orphan``; a bucket lifecycle rule deletes objects still
-# carrying it after ~1 day, and :func:`clear_orphan_tag` removes it when the
-# upload is bound to a session. ``ORPHAN_TAGGING_HEADER`` is the OSS
-# url-encoded ``key=value`` tagging-header value the presigned PUT signs and
-# the client must echo. Gated by ``settings.oss_orphan_tagging_enabled``.
-_ORPHAN_TAG_KEY = "lifecycle"
-_ORPHAN_TAG_VALUE = "orphan"
-ORPHAN_TAGGING_HEADER = f"{_ORPHAN_TAG_KEY}={_ORPHAN_TAG_VALUE}"
-
 
 @dataclass(frozen=True)
 class UploadPolicy:
-    """Per-asset-type config scoping all OSS operations."""
+    """Per-asset-type config scoping all storage operations."""
 
     bucket_name: str
     key_prefix: str
@@ -96,13 +98,13 @@ class UploadPolicy:
     allowed_types: dict[str, str]
 
 
-# Session file uploads (any extension, 100 MiB cap). The OSS
+# Session file uploads (any extension, 100 MiB cap). The
 # ``key_prefix`` matches the ``SessionFile`` DB model. Pre-existing
 # objects keep their ``documents/...`` keys — file_storage operations
 # read full keys from the DB and never parse the prefix, so the two
 # prefixes coexist on the bucket without code changes.
 SESSION_FILE_POLICY = UploadPolicy(
-    bucket_name=settings.oss_document_bucket_name,
+    bucket_name=settings.s3_document_bucket,
     key_prefix="session-files",
     max_bytes=settings.max_file_bytes,
     allowed_types={
@@ -170,7 +172,7 @@ SESSION_FILE_POLICY = UploadPolicy(
 # transcribes audio and video, nothing else. ``max_bytes`` is the larger of
 # the audio and video caps; ``recordings`` holds each file to its own.
 MEETING_MEDIA_POLICY = UploadPolicy(
-    bucket_name=settings.oss_document_bucket_name,
+    bucket_name=settings.s3_document_bucket,
     key_prefix="meeting-media",
     max_bytes=max(settings.meeting_max_audio_bytes, settings.meeting_max_video_bytes),
     allowed_types={
@@ -190,7 +192,7 @@ MEETING_MEDIA_POLICY = UploadPolicy(
 # Skill uploads (zip bundle or bare SKILL.md, separate bucket). 50 MiB cap
 # matches the Agent Skills standard's maximum upload size.
 SKILL_POLICY = UploadPolicy(
-    bucket_name=settings.oss_skill_bucket_name,
+    bucket_name=settings.s3_skill_bucket,
     key_prefix="user_skills",
     max_bytes=50 * 1024 * 1024,
     allowed_types={
@@ -201,35 +203,31 @@ SKILL_POLICY = UploadPolicy(
 )
 
 
-_buckets: dict[tuple[str, str | None], oss2.Bucket] = {}
-_buckets_lock = threading.Lock()
+_S3_CONFIG = Config(signature_version="s3v4", s3={"addressing_style": "path"})
+_clients_lock = threading.Lock()
 
 
-def get_bucket(bucket_name: str, *, cname_domain: str | None = None) -> oss2.Bucket:
-    """Process-wide cached bucket handle.
+@cache
+def _client_for(endpoint: str) -> "S3Client":
+    with _clients_lock:  # boto3 client creation is not thread-safe
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=settings.s3_access_key_id,
+            aws_secret_access_key=settings.s3_secret_access_key,
+            region_name=settings.s3_region,
+            config=_S3_CONFIG,
+        )
 
-    ``cname_domain`` signs URLs against a bound custom domain (CNAME)
-    instead of the default OSS endpoint — needed for inline previews,
-    since the default ``*.aliyuncs.com`` endpoint force-downloads HTML in
-    mainland regions. ``None`` uses the default endpoint (every caller but
-    the inline-preview one). Cached per ``(bucket, cname_domain)``."""
-    key = (bucket_name, cname_domain)
-    bucket = _buckets.get(key)
-    if bucket is None:
-        with _buckets_lock:
-            bucket = _buckets.get(key)
-            if bucket is None:
-                auth = oss2.Auth(
-                    settings.oss_access_key_id,
-                    settings.oss_access_key_secret,
-                )
-                bucket = (
-                    oss2.Bucket(auth, cname_domain, bucket_name, is_cname=True)
-                    if cname_domain
-                    else oss2.Bucket(auth, settings.oss_endpoint, bucket_name)
-                )
-                _buckets[key] = bucket
-    return bucket
+
+def _ops_client() -> "S3Client":
+    """Client for server-side calls (get/put/head/delete)."""
+    return _client_for(settings.s3_endpoint)
+
+
+def _signing_client() -> "S3Client":
+    """Client for presigned URLs handed to browsers."""
+    return _client_for(settings.s3_public_endpoint or settings.s3_endpoint)
 
 
 def generate_upload_url(
@@ -253,43 +251,21 @@ def generate_upload_url(
     content_type = policy.allowed_types.get(ext, "application/octet-stream")
 
     file_key = f"{policy.key_prefix}/{uuid.uuid4()}/{filename}"
-    # Tag the object orphan at upload (M5) so a never-bound upload is reaped
-    # by the bucket lifecycle rule. Signed into the URL, so the client must
-    # echo the header exactly — ``tagging_header`` tells it what to send, and
-    # is omitted (no signed header) when the feature is off, keeping the
-    # client in lockstep per request.
-    sign_headers = {"Content-Type": content_type}
-    tagging_header: str | None = None
-    if settings.oss_orphan_tagging_enabled:
-        tagging_header = ORPHAN_TAGGING_HEADER
-        sign_headers["x-oss-tagging"] = tagging_header
-    upload_url = get_bucket(policy.bucket_name).sign_url(
-        "PUT",
-        file_key,
-        expires=UPLOAD_URL_TTL_SECONDS,
-        headers=sign_headers,
+    upload_url = _signing_client().generate_presigned_url(
+        "put_object",
+        Params={"Bucket": policy.bucket_name, "Key": file_key, "ContentType": content_type},
+        ExpiresIn=UPLOAD_URL_TTL_SECONDS,
     )
     return UploadUrlResponse(
         upload_url=upload_url,
         file_key=file_key,
         content_type=content_type,
         expires_in=UPLOAD_URL_TTL_SECONDS,
-        tagging_header=tagging_header,
     )
 
 
-def clear_orphan_tag(policy: UploadPolicy, file_key: str) -> None:
-    """Remove the orphan lifecycle tag so the object survives the reaper.
-
-    Called when a presigned upload is bound to a session. Idempotent: OSS
-    treats deleting tags on an untagged object as a no-op, so it's safe for
-    objects uploaded before the feature was enabled (or already cleared).
-    """
-    get_bucket(policy.bucket_name).delete_object_tagging(file_key)
-
-
 async def confirmed_sizes(policy: UploadPolicy, file_keys: list[str]) -> list[int]:
-    """Each key's true size in OSS, in the order given.
+    """Each key's true size in storage, in the order given.
 
     The one place a persisted ``size_bytes`` becomes trustworthy. A client's
     declared size is a claim, and a low one slips past both the per-file cap
@@ -302,7 +278,7 @@ async def confirmed_sizes(policy: UploadPolicy, file_keys: list[str]) -> list[in
     can let them propagate: that "no object" means "not uploaded" is decided
     once, here, rather than re-translated at each write path.
 
-    Blocking oss2, threaded and fanned out, so N keys cost about one HEAD's
+    Blocking boto3, threaded and fanned out, so N keys cost about one HEAD's
     latency rather than N serial ones. A single failure is raised rather than
     collected: none of the callers can store a partial set.
     """
@@ -324,74 +300,47 @@ async def confirmed_sizes(policy: UploadPolicy, file_keys: list[str]) -> list[in
     return confirmed
 
 
-async def clear_orphan_tags(policy: UploadPolicy, file_keys: list[str]) -> None:
-    """Take uploads off the orphan-reaping rule, or raise
-    :class:`FileRetentionFailedError`.
-
-    Whether a failure may be ignored is the caller's call, not this
-    function's: a message's attachments are bound and read within the turn,
-    so its caller logs and moves on, while a project file must survive until
-    some session reads it, so its caller refuses the add. Raising lets both
-    say so.
-
-    Every key is attempted before anything is raised, so a retry has only
-    what actually failed left to do — the call is idempotent. A no-op when
-    tagging is off, because then nothing was tagged. Blocking oss2, threaded
-    and fanned out, so N keys cost about one round trip.
-    """
-    if not settings.oss_orphan_tagging_enabled or not file_keys:
-        return
-    results = await asyncio.gather(
-        *(asyncio.to_thread(clear_orphan_tag, policy, key) for key in file_keys),
-        return_exceptions=True,
-    )
-    failed = [
-        (key, result) for key, result in zip(file_keys, results) if isinstance(result, Exception)
-    ]
-    if failed:
-        key, first = failed[0]
-        raise FileRetentionFailedError(
-            f"Could not clear the orphan tag on {len(failed)} of {len(file_keys)} "
-            f"file(s), starting with {key!r}"
-        ) from first
-
-
 def download(policy: UploadPolicy, file_key: str) -> bytes:
     """Read an object's bytes into memory."""
-    return get_bucket(policy.bucket_name).get_object(file_key).read()
+    return _ops_client().get_object(Bucket=policy.bucket_name, Key=file_key)["Body"].read()
 
 
 def head_size(policy: UploadPolicy, file_key: str) -> int:
-    """Return the actual byte size of an object in OSS.
+    """Return the actual byte size of an object.
 
     Raises :class:`FileObjectNotFoundError` if the object doesn't exist
     (a presigned upload that never happened) — the caller reconciles the
-    trusted-at-mint client size against this real size. Blocking oss2
-    call; run it off the event loop (``asyncio.to_thread``).
+    trusted-at-mint client size against this real size. A missing bucket
+    propagates: that is a deployment fault, not a missing upload. Blocking
+    boto3 call; run it off the event loop (``asyncio.to_thread``).
     """
+    client = _ops_client()
     try:
-        head = get_bucket(policy.bucket_name).head_object(file_key)
-    except oss2.exceptions.NoSuchBucket:
-        # Also a ``NotFound``, and not the caller's to handle: a missing
-        # bucket is a deployment fault, not a missing upload.
-        raise
-    except oss2.exceptions.NotFound as exc:
-        # ``NotFound`` rather than only ``NoSuchKey``: a HEAD 404 arrives with
-        # no body, so oss2 can only name ``NoSuchKey`` when the ``x-oss-err``
-        # header is present — and it is not always. ``NoSuchKey`` is a
-        # subclass, so this catches both spellings of "no such object".
+        head = client.head_object(Bucket=policy.bucket_name, Key=file_key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+            raise
+        # A HEAD 404 has no body, so a missing bucket looks the same; this
+        # raises for one.
+        client.head_bucket(Bucket=policy.bucket_name)
         raise FileObjectNotFoundError(file_key) from exc
-    return int(head.content_length)
+    return head["ContentLength"]
 
 
 def upload(policy: UploadPolicy, file_key: str, data: bytes) -> None:
     """Write (or overwrite) an object in the policy's bucket."""
-    get_bucket(policy.bucket_name).put_object(file_key, data)
+    ext = os.path.splitext(file_key)[1].lower()
+    _ops_client().put_object(
+        Bucket=policy.bucket_name,
+        Key=file_key,
+        Body=data,
+        ContentType=policy.allowed_types.get(ext, "application/octet-stream"),
+    )
 
 
 def delete(policy: UploadPolicy, file_key: str) -> None:
-    """Best-effort delete; OSS treats missing keys as no-ops."""
-    get_bucket(policy.bucket_name).delete_object(file_key)
+    """Delete an object; a missing key is a no-op."""
+    _ops_client().delete_object(Bucket=policy.bucket_name, Key=file_key)
 
 
 def generate_download_url(
@@ -405,19 +354,20 @@ def generate_download_url(
 
     ``filename`` is what the browser saves as — typically derived from
     a human-friendly identifier (skill slug, original document name)
-    rather than the UUID-suffixed OSS key, which is meaningless to
-    the user. ``expires_in`` is in seconds; a link the page fetches on
-    demand keeps the short default.
+    rather than the UUID-suffixed key, which is meaningless to the user.
+    ``expires_in`` is in seconds (SigV4 caps it at 7 days); a link the
+    page fetches on demand keeps the short default.
     """
-    url = get_bucket(policy.bucket_name).sign_url(
-        "GET",
-        file_key,
-        expires=expires_in,
-        params={
-            "response-content-disposition": (
+    url = _signing_client().generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": policy.bucket_name,
+            "Key": file_key,
+            "ResponseContentDisposition": (
                 f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
             ),
         },
+        ExpiresIn=expires_in,
     )
     return url, expires_in
 
@@ -427,38 +377,32 @@ def generate_inline_url(policy: UploadPolicy, file_key: str) -> tuple[str, int]:
 
     The mirror image of :func:`generate_download_url`: instead of forcing
     ``attachment`` (save-as), it signs ``inline`` so the object loads as a
-    page inside an ``<iframe src>``. Serving it from the OSS origin — not
-    the app's — is the whole point: relative links in the delivered HTML
-    resolve against OSS, so the page can't navigate the frame back into
-    the app and render the app nested inside itself.
+    page inside an ``<iframe src>``. Serving it from the storage origin —
+    not the app's — is the whole point: relative links in the delivered
+    HTML resolve against storage, so the page can't navigate the frame back
+    into the app and render the app nested inside itself.
 
-    We deliberately do NOT override the response ``Content-Type``: Aliyun
-    OSS rejects ``response-content-type`` on a presigned GET ("Can not
-    override response header on content-type", an XSS-hardening rule), so
-    rendering relies on the object's *stored* Content-Type — delivered
+    The response Content-Type is the object's *stored* one — delivered
     ``.html`` is uploaded as ``text/html``. HTML-only by design; binary
     previews (PDF / Office) fetch bytes through their own viewer and
     ignore Content-Disposition, so they keep using the download URL.
 
-    Signs against ``oss_document_domain`` (a bound custom domain) when set
-    — required because the default ``*.aliyuncs.com`` endpoint
-    force-downloads HTML in mainland regions regardless of the ``inline``
-    disposition. Falls back to the default endpoint when unset (the URL
-    then downloads, but nothing breaks).
-
     Raises :class:`InlinePreviewNotAllowedError` for anything outside
     ``_INLINE_ALLOWED_EXTENSIONS`` — serving an unvetted type inline on the
-    document origin would be stored XSS. The single choke point for both
+    storage origin would be stored XSS. The single choke point for both
     the session and share preview endpoints, so neither can mint an inline
     URL for one.
     """
     ext = os.path.splitext(file_key)[1].lower()
     if ext not in _INLINE_ALLOWED_EXTENSIONS:
         raise InlinePreviewNotAllowedError(ext)
-    url = get_bucket(policy.bucket_name, cname_domain=settings.oss_document_domain).sign_url(
-        "GET",
-        file_key,
-        expires=_DOWNLOAD_URL_TTL_SECONDS,
-        params={"response-content-disposition": "inline"},
+    url = _signing_client().generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": policy.bucket_name,
+            "Key": file_key,
+            "ResponseContentDisposition": "inline",
+        },
+        ExpiresIn=_DOWNLOAD_URL_TTL_SECONDS,
     )
     return url, _DOWNLOAD_URL_TTL_SECONDS

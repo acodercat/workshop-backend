@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.errors import FileRetentionFailedError, ProjectFileLimitError
+from app.errors import ProjectFileLimitError
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
 from app.schemas.project import ProjectFileSource
@@ -118,7 +118,7 @@ class TestRemove:
 def steps(monkeypatch):
     """Everything ``add`` calls around its own logic, recording the order."""
     order: list[str] = []
-    state = SimpleNamespace(order=order, refuse_clear=False, at_cap=False, current=None)
+    state = SimpleNamespace(order=order, at_cap=False, current=None)
 
     async def owned(_db, *, user_id, file_keys):
         order.append("owned")
@@ -132,11 +132,6 @@ def steps(monkeypatch):
         order.append("sized")
         return [123 for _ in keys]
 
-    async def clear(_policy, keys):
-        order.append("cleared")
-        if state.refuse_clear:
-            raise FileRetentionFailedError("storage refused")
-
     async def next_version(_db, _project_id, _filename):
         return 2
 
@@ -146,18 +141,17 @@ def steps(monkeypatch):
     monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(project_files, "_assert_headroom", headroom)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
-    monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
     monkeypatch.setattr(project_files, "_next_version", next_version)
     monkeypatch.setattr(project_files, "_current", current)
     return state
 
 
 class TestAdd:
-    async def test_an_upload_is_checked_sized_and_kept_then_stored(self, steps) -> None:
+    async def test_an_upload_is_checked_and_sized_then_stored(self, steps) -> None:
         db = _Db()
         file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
 
-        assert steps.order == ["owned", "headroom", "sized", "cleared"]
+        assert steps.order == ["owned", "headroom", "sized"]
         assert added
         assert db.added == [file]
         assert file.origin is ProjectFileOrigin.UPLOAD
@@ -165,7 +159,7 @@ class TestAdd:
         # The member who added it, not the project's creator: the quota and
         # the key's ownership are theirs.
         assert (file.project_id, file.user_id) == (PROJECT_ID, ADDER)
-        # OSS's size, never the client's.
+        # Storage's size, never the client's.
         assert (file.size_bytes, file.version) == (123, 2)
 
     async def test_the_same_file_again_is_the_version_it_is(self, steps) -> None:
@@ -185,20 +179,12 @@ class TestAdd:
         assert added
         assert db.added == [file]
 
-    async def test_a_refusal_comes_before_the_tag_is_cleared(self, steps) -> None:
-        # Clearing cannot be taken back, so nothing after it may refuse.
+    async def test_a_full_project_refuses_before_sizing(self, steps) -> None:
         steps.at_cap = True
         db = _Db()
         with pytest.raises(ProjectFileLimitError):
             await project_files.add(db, _project(), _upload(), user_id=ADDER)
-        assert "cleared" not in steps.order
-        assert db.added == []
-
-    async def test_storage_refusing_to_keep_it_fails_the_add(self, steps) -> None:
-        steps.refuse_clear = True
-        db = _Db()
-        with pytest.raises(FileRetentionFailedError):
-            await project_files.add(db, _project(), _upload(), user_id=ADDER)
+        assert "sized" not in steps.order
         assert db.added == []
 
     async def test_a_session_file_keeps_its_origin(self, steps, monkeypatch) -> None:

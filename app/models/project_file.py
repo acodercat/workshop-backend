@@ -1,7 +1,7 @@
 """The files a project shares with every session in it.
 
 The worker mirrors a project's files into each of its sessions' sandboxes
-at ``/workspace/project/``. Rows reference an OSS object by ``file_key``
+at ``/workspace/project/``. Rows reference a stored object by ``file_key``
 rather than copying it, as ``session_files`` does: the object is stored
 once and may be bound many times. Nothing deletes a user's objects — a session's
 soft delete keeps them — so a file added from a session outlives it.
@@ -78,7 +78,7 @@ class ProjectFile(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     file_key: Mapped[str] = mapped_column(String, nullable=False)
     mime_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # What OSS reported when the file was added, never a client's claim: the
+    # What storage reported when the file was added, never a client's claim: the
     # upload quota sums this column.
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     origin: Mapped[ProjectFileOrigin] = mapped_column(

@@ -2,7 +2,7 @@
 
 The console does this too (``POST /skills`` on the admin surface); both
 call :func:`app.services.skill_registration.register_platform_skill_bundle`,
-so the validation, the OSS key scheme and the replace-by-name behaviour
+so the validation, the storage key scheme and the replace-by-name behaviour
 are one implementation with two front doors. This script is the path
 that still works when the console is down, or when all you have is SSH.
 
@@ -106,7 +106,7 @@ async def upload_bundle(
         print(f"  name: {skill.name}")
         print(f"  display_name: {skill.display_name}")
         print(f"  description: {skill.description}")
-        print(f"  uploaded to OSS: {skill.bundle_key}")
+        print(f"  uploaded to storage: {skill.bundle_key}")
         if replaced_key:
             # Printed because the row no longer points at it: this is the
             # only way back to the previous version.

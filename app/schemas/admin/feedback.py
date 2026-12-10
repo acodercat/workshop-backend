@@ -22,7 +22,7 @@ class FeedbackResponse(BaseModel):
     was deleted (the FK is ``SET NULL`` so the feedback outlives the
     account).
 
-    ``image_keys`` are the raw OSS keys — minting presigned view URLs
+    ``image_keys`` are the raw storage keys — minting presigned view URLs
     is the console UI's follow-up, not this endpoint's concern.
     """
 
