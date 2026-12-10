@@ -13,24 +13,27 @@ import argparse
 import asyncio
 import sys
 
+from pydantic import ValidationError
+
 from app.database import AsyncSessionLocal
 from app.models.invite_code import InviteCodeOrigin
+from app.schemas.admin.invite import InviteCodeCreate
 from app.services import invite
 
 
-async def main(args: argparse.Namespace) -> int:
+async def main(body: InviteCodeCreate) -> int:
     async with AsyncSessionLocal() as db:
         code = await invite.create_invite_code(
-            db, origin=InviteCodeOrigin.SYSTEM, max_uses=args.max_uses, note=args.note
+            db, origin=InviteCodeOrigin.SYSTEM, max_uses=body.max_uses, note=body.note
         )
-        issued = code.code
         await db.commit()
-    uses = "unlimited" if args.max_uses is None else args.max_uses
-    print(f"OK  code={issued}  max_uses={uses}")
+    uses = "unlimited" if code.max_uses is None else code.max_uses
+    print(f"OK  code={code.code}  max_uses={uses}")
     return 0
 
 
-def _parse_args() -> argparse.Namespace:
+def _parse_args() -> InviteCodeCreate:
+    """The command line, held to the console's rules for a new code."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     uses = parser.add_mutually_exclusive_group(required=True)
     uses.add_argument("--max-uses", type=int, metavar="N", help="Registrations it admits")
@@ -43,9 +46,10 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--note", help="What the code is for, shown in the console")
     args = parser.parse_args()
-    if args.max_uses is not None and not 1 <= args.max_uses <= 10_000:
-        parser.error("--max-uses must be between 1 and 10000, as in the console")
-    return args
+    try:
+        return InviteCodeCreate(max_uses=args.max_uses, note=args.note)
+    except ValidationError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
