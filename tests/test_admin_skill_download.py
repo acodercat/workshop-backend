@@ -79,7 +79,7 @@ def test_the_url_is_signed_for_the_slug_not_the_stored_key(monkeypatch) -> None:
 
     def fake_url(policy, file_key, filename):
         signed.update(policy=policy, file_key=file_key, filename=filename)
-        return "https://oss.example/signed", 900
+        return "https://s3.example/signed", 900
 
     monkeypatch.setattr(skill_download.file_storage, "generate_download_url", fake_url)
 
@@ -88,7 +88,7 @@ def test_the_url_is_signed_for_the_slug_not_the_stored_key(monkeypatch) -> None:
     assert signed["file_key"] == "official/pdf/9f3c1a2b/original-name.zip"
     assert signed["filename"] == "pdf-tools.zip"
     assert body == {
-        "download_url": "https://oss.example/signed",
+        "download_url": "https://s3.example/signed",
         "file_key": "official/pdf/9f3c1a2b/original-name.zip",
         "expires_in": 900,
     }
@@ -120,13 +120,13 @@ def test_a_system_bundle_is_downloadable(monkeypatch) -> None:
     monkeypatch.setattr(
         skill_download.file_storage,
         "generate_download_url",
-        lambda *_args: ("https://oss.example/signed", 900),
+        lambda *_args: ("https://s3.example/signed", 900),
     )
 
     response = _client(_FakeDb(_skill(origin=SkillOrigin.SYSTEM))).get("/skills/5/download-url")
 
     assert response.status_code == 200
-    assert response.json()["download_url"] == "https://oss.example/signed"
+    assert response.json()["download_url"] == "https://s3.example/signed"
 
 
 def test_a_key_with_no_extension_still_saves_as_a_zip(monkeypatch) -> None:
@@ -140,7 +140,7 @@ def test_a_key_with_no_extension_still_saves_as_a_zip(monkeypatch) -> None:
 
     def fake_url(policy, file_key, filename):
         signed.update(filename=filename)
-        return "https://oss.example/signed", 900
+        return "https://s3.example/signed", 900
 
     monkeypatch.setattr(skill_download.file_storage, "generate_download_url", fake_url)
 

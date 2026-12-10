@@ -745,11 +745,10 @@ async def list_sites(
         )
     ).scalar() or 0
     rows = (await db.execute(paginate(base, page, page_size))).all()
-    preview_domain = settings.oss_preview_domain
     return PaginatedResponse(
         items=[
             SessionSiteResponse(
-                url=f"https://{row.slug}.{preview_domain}/",
+                url=f"{settings.site_base_url}/{row.slug}/",
                 slug=row.slug,
                 title=row.title,
                 session_id=row.session_id,
