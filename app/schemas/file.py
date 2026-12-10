@@ -55,6 +55,9 @@ class UploadUrlResponse(BaseModel):
     upload_url: str
     file_key: str
     content_type: str
+    # Request headers the PUT must send as given: they are signed into
+    # ``upload_url``, so leaving one out fails the signature.
+    headers: dict[str, str]
     expires_in: int
 
 

@@ -27,6 +27,8 @@ the steps in a specific order:
      back, no message stored;
    - INSERT the user ``message`` row + flip ``session.status`` to
      ``running``;
+   - Take the newly bound files off the orphan-expiry rule
+     (``file_storage.retain``), after every refusal;
    - DELETE the per-session output stream so the next turn's events
      don't tail onto stale history. Last, after every fallible step,
      so a failed enqueue never destroys replay history; best-effort,
@@ -275,7 +277,7 @@ async def queue_user_message(
     # file's size with a HEAD against object storage, and that round trip must not hold
     # the lock every other write for this user — their other enqueues, settle,
     # top-ups — waits on. The session lock already serializes this session.
-    await bind_session_files(
+    bound_keys = await bind_session_files(
         db,
         session_id=session.id,
         user_id=session.user_id,
@@ -334,6 +336,9 @@ async def queue_user_message(
     session.status = SessionStatus.RUNNING
     db.add(user_msg)
     await _release_held_queue(db, session.id)
+    # After every refusal above, so a refused message leaves its uploads to
+    # expire; before the commit, so a stored one never loses them.
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, bound_keys)
 
     # Clear the prior turn's output stream (it lingers post-``agent.stopped``
     # for late SSE replay) here, after every fallible step (see the step
@@ -461,8 +466,10 @@ async def bind_session_files(
     session_id: UUID,
     user_id: int,
     files: list[FileRef],
-) -> None:
-    """Bind uploaded file keys to this session exactly once.
+) -> list[str]:
+    """Bind uploaded file keys to this session exactly once, and return the
+    keys newly bound — the caller retains them (:func:`file_storage.retain`)
+    once nothing else can refuse the message.
 
     Each new row records ``user_id`` (the session owner) denormalized from
     the session for per-user queries.
@@ -487,7 +494,7 @@ async def bind_session_files(
     for file_ref in files:
         unique_files.setdefault(file_ref.file_key, file_ref)
     if not unique_files:
-        return
+        return []
 
     await assert_files_owned_by(db, user_id=user_id, file_keys=unique_files.keys())
 
@@ -503,7 +510,7 @@ async def bind_session_files(
     )
     to_insert = [ref for key, ref in unique_files.items() if key not in bound_here]
     if not to_insert:
-        return
+        return []
 
     # ``size_bytes`` is client-declared and untrusted: a low declaration
     # slips past the per-file cap AND the per-user quota (which SUMs this
@@ -526,6 +533,7 @@ async def bind_session_files(
                 size_bytes=size,
             )
         )
+    return [file_ref.file_key for file_ref in to_insert]
 
 
 async def filter_invokable_skills(

@@ -7,6 +7,12 @@ backend (multipart POST). Generic ops (``upload``, ``download``,
 ``head_size``, ``delete``) take a policy so callers never touch raw
 bucket names.
 
+Orphan uploads: every browser upload is born tagged ``lifecycle=orphan``,
+and a bucket lifecycle rule (``scripts/setup_bucket_lifecycle.py``) expires
+tagged objects after a day. Whatever stores a key on a row calls
+:func:`retain` before it commits, which removes the tag — so an upload
+nothing ever referenced is reaped, and a referenced one never is.
+
 Two clients: one on ``s3_endpoint`` for server-side calls, and one on
 ``s3_public_endpoint`` (falling back to ``s3_endpoint``) for URLs handed to
 browsers — SigV4 signs the host, so a URL must be signed for the host it is
@@ -17,6 +23,7 @@ import asyncio
 import os
 import threading
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING
@@ -24,10 +31,10 @@ from urllib.parse import quote
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from app.common.filenames import validate_input_filename
-from app.errors import FileNotUploadedError, FileTooLargeError
+from app.errors import FileNotUploadedError, FileRetentionFailedError, FileTooLargeError
 from app.schemas.file import UploadUrlResponse
 from config import settings
 
@@ -82,6 +89,10 @@ _INLINE_ALLOWED_EXTENSIONS = frozenset(
 
 UPLOAD_URL_TTL_SECONDS = 15 * 60
 _DOWNLOAD_URL_TTL_SECONDS = 60 * 60
+
+# The tag a browser upload is born with; the bucket expires objects carrying it.
+ORPHAN_TAG = ("lifecycle", "orphan")
+_ORPHAN_TAGGING = "=".join(ORPHAN_TAG)
 
 
 @dataclass(frozen=True)
@@ -252,13 +263,20 @@ def generate_upload_url(
     file_key = f"{policy.key_prefix}/{uuid.uuid4()}/{filename}"
     upload_url = _signing_client().generate_presigned_url(
         "put_object",
-        Params={"Bucket": policy.bucket_name, "Key": file_key, "ContentType": content_type},
+        Params={
+            "Bucket": policy.bucket_name,
+            "Key": file_key,
+            "ContentType": content_type,
+            "Tagging": _ORPHAN_TAGGING,
+        },
         ExpiresIn=UPLOAD_URL_TTL_SECONDS,
     )
     return UploadUrlResponse(
         upload_url=upload_url,
         file_key=file_key,
         content_type=content_type,
+        # Both are signed into the URL: the PUT must send exactly these.
+        headers={"Content-Type": content_type, "x-amz-tagging": _ORPHAN_TAGGING},
         expires_in=UPLOAD_URL_TTL_SECONDS,
     )
 
@@ -297,6 +315,39 @@ async def confirmed_sizes(policy: UploadPolicy, file_keys: list[str]) -> list[in
             raise FileTooLargeError(size, policy.max_bytes)
         confirmed.append(size)
     return confirmed
+
+
+async def retain(policy: UploadPolicy, file_keys: Collection[str]) -> None:
+    """Take uploads off the orphan-expiry rule by removing their tag.
+
+    Called by every path that stores an uploaded key on a row, before it
+    commits: a key left tagged is deleted by the bucket about a day later,
+    under the row. Idempotent, so a refused request can simply be retried.
+
+    Raises :class:`FileNotUploadedError` for a key with no object, as
+    :func:`confirmed_sizes` does, and :class:`FileRetentionFailedError` when
+    storage refuses.
+    """
+    results = await asyncio.gather(
+        *(asyncio.to_thread(_untag, policy, key) for key in file_keys),
+        return_exceptions=True,
+    )
+    for result in results:
+        if isinstance(result, FileObjectNotFoundError):
+            raise FileNotUploadedError(f"file_key {result.file_key!r} was not uploaded") from result
+        if isinstance(result, (BotoCoreError, ClientError)):
+            raise FileRetentionFailedError("Storage would not keep the file.") from result
+        if isinstance(result, BaseException):
+            raise result
+
+
+def _untag(policy: UploadPolicy, file_key: str) -> None:
+    try:
+        _ops_client().delete_object_tagging(Bucket=policy.bucket_name, Key=file_key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            raise FileObjectNotFoundError(file_key) from exc
+        raise
 
 
 def download(policy: UploadPolicy, file_key: str) -> bytes:

@@ -11,7 +11,7 @@ from app.common.filenames import (
     numbered_names_prefix,
     validate_input_filename,
 )
-from app.errors import FileNotUploadedError
+from app.errors import FileNotUploadedError, FileRetentionFailedError
 from app.schemas.session import FileRef, MessageCreate
 from app.services import file_storage
 from config import settings
@@ -118,12 +118,18 @@ def test_generate_upload_url_signs_a_put_with_the_content_type(s3):
 
     method, params, expires_in = _presign_call(s3)
     assert method == "put_object"
-    # Signed in, so the browser must PUT exactly this Content-Type, which
-    # becomes the object's stored type.
+    # Signed in, so the browser must PUT exactly these headers: the
+    # Content-Type becomes the object's stored type, and the tag marks it an
+    # orphan until something references it.
     assert params == {
         "Bucket": file_storage.SESSION_FILE_POLICY.bucket_name,
         "Key": response.file_key,
         "ContentType": "application/pdf",
+        "Tagging": "lifecycle=orphan",
+    }
+    assert response.headers == {
+        "Content-Type": "application/pdf",
+        "x-amz-tagging": "lifecycle=orphan",
     }
     assert expires_in == response.expires_in == file_storage.UPLOAD_URL_TTL_SECONDS
     assert response.upload_url == "https://files.test/signed"
@@ -287,6 +293,35 @@ async def test_confirmed_sizes_keeps_the_order_given(s3):
         2,
         1,
     ]
+
+
+async def test_retain_removes_the_tag_from_each_key(s3):
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, ["a", "b"])
+
+    bucket = file_storage.SESSION_FILE_POLICY.bucket_name
+    assert sorted(call.kwargs["Key"] for call in s3.delete_object_tagging.call_args_list) == [
+        "a",
+        "b",
+    ]
+    assert {call.kwargs["Bucket"] for call in s3.delete_object_tagging.call_args_list} == {bucket}
+
+
+async def test_retain_reports_a_missing_upload(s3):
+    s3.delete_object_tagging.side_effect = ClientError(
+        {"Error": {"Code": "NoSuchKey"}}, "DeleteObjectTagging"
+    )
+
+    with pytest.raises(FileNotUploadedError, match="was not uploaded"):
+        await file_storage.retain(file_storage.SESSION_FILE_POLICY, ["missing"])
+
+
+async def test_retain_turns_a_storage_failure_into_a_retryable_error(s3):
+    s3.delete_object_tagging.side_effect = ClientError(
+        {"Error": {"Code": "InternalError"}}, "DeleteObjectTagging"
+    )
+
+    with pytest.raises(FileRetentionFailedError):
+        await file_storage.retain(file_storage.SESSION_FILE_POLICY, ["k"])
 
 
 def test_file_ref_rejects_declared_size_above_cap():

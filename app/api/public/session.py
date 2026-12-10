@@ -1223,6 +1223,10 @@ async def create_queued_message(
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)
+    # Its files are bound only when it goes out, which may be days away.
+    await file_storage.retain(
+        file_storage.SESSION_FILE_POLICY, [file_ref.file_key for file_ref in body.files]
+    )
     await db.commit()
     return queued
 

@@ -19,10 +19,10 @@ class FeedbackSubmitRequest(BaseModel):
 
     The ``message`` validator strips whitespace and rejects rows that
     are blank after trimming — clients must send substantive text.
-    Image keys are accepted as-is; ownership / existence in storage is not
-    pre-validated (the upload flow already minted these keys for the
-    same JWT, so a key that doesn't exist would be a self-inflicted
-    issue at admin-display time, not a security boundary)."""
+    Image keys are not checked for ownership (the upload flow already
+    minted these keys for the same JWT, so a foreign key would be a
+    self-inflicted issue at admin-display time, not a security boundary);
+    the endpoint retains them, which refuses one that was never uploaded."""
 
     message: str = Field(..., min_length=1, max_length=_MESSAGE_MAX_LENGTH)
     image_keys: list[str] = Field(default_factory=list, max_length=_MAX_IMAGES)

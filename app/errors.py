@@ -579,6 +579,16 @@ class FileNotOwnedError(AppError):
     error_type = "file_not_owned"
 
 
+class FileRetentionFailedError(AppError):
+    """Storage would not take an upload off the orphan-expiry rule, so the
+    row that references it is not saved — a file left tagged is deleted
+    about a day later. 502: the storage service failed, and the request
+    can be sent again."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_type = "file_retention_failed"
+
+
 # ── Experts ─────────────────────────────────────────────────────────────────
 
 

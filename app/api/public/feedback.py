@@ -18,6 +18,7 @@ from app.models.user import User
 from app.models.user_feedback import UserFeedback
 from app.rate_limit import limiter
 from app.schemas.user_feedback import FeedbackSubmitRequest
+from app.services import file_storage
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ async def submit_feedback(
         image_keys=body.image_keys,
     )
     db.add(feedback)
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, body.image_keys)
     await db.commit()
     logger.info(
         "feedback submitted: id=%s user_id=%s images=%d",

@@ -439,6 +439,8 @@ async def register_upload(
     if not body.file_key.startswith(policy.key_prefix + "/"):
         raise FileNotUploadedError("That file was not uploaded as a recording.")
     await file_storage.confirmed_sizes(policy, [body.file_key])
+    # Kept until archived; until then the orphan rule must not reap it.
+    await file_storage.retain(policy, [body.file_key])
     recording_id = (
         await db.execute(
             insert(MeetingRecording)

@@ -132,6 +132,9 @@ def steps(monkeypatch):
         order.append("sized")
         return [123 for _ in keys]
 
+    async def retained(_policy, keys):
+        order.append("retained")
+
     async def next_version(_db, _project_id, _filename):
         return 2
 
@@ -141,6 +144,7 @@ def steps(monkeypatch):
     monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(project_files, "_assert_headroom", headroom)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
+    monkeypatch.setattr(file_storage, "retain", retained)
     monkeypatch.setattr(project_files, "_next_version", next_version)
     monkeypatch.setattr(project_files, "_current", current)
     return state
@@ -151,7 +155,7 @@ class TestAdd:
         db = _Db()
         file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
 
-        assert steps.order == ["owned", "headroom", "sized"]
+        assert steps.order == ["owned", "headroom", "sized", "retained"]
         assert added
         assert db.added == [file]
         assert file.origin is ProjectFileOrigin.UPLOAD

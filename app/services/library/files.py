@@ -11,7 +11,8 @@ here commits; the caller owns the transaction.
 
 Ownership is checked with the predicates a message attachment and a project
 file use; the stored size is what storage reports, never the client's claim,
-because the upload quota sums it.
+because the upload quota sums it; and the upload is retained
+(``file_storage.retain``) last, after every refusal.
 """
 
 from collections.abc import Collection
@@ -173,8 +174,9 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
     :class:`~app.errors.LibraryFileNameConflictError` for a name the
     library has (see :func:`_take_name`),
     :class:`~app.errors.LibraryFilePublishedError` for one a published
-    file has, and :class:`~app.errors.GlossaryInvalidError`
-    for an export that cannot be read.
+    file has, :class:`~app.errors.GlossaryInvalidError` for an export
+    that cannot be read, and the storage errors of
+    :func:`file_storage.retain`.
     """
     source = await resolve_source(db, body, user_id=user_id)
     file = LibraryFile(
@@ -201,6 +203,7 @@ async def add(db: AsyncSession, user_id: int, body: LibraryFileCreate) -> Librar
         if parsed is not None:
             await glossary.move_defaults(db, replaced.id, file)
         await glossary.forget(db, [replaced.id])
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, [file.file_key])
     return file
 
 
