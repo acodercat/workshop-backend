@@ -9,7 +9,8 @@
 ```
 浏览器 ─HTTPS→ 华为云 ELB（TLS）─HTTP→ office-prod:8081 nginx
                                         ├─ office-temp.hkgai.net → 前端 :3315 → 后端 :8015
-                                        └─ office-s3.hkgai.net   → RustFS :9000
+                                        ├─ office-s3.hkgai.net    → RustFS :9000
+                                        └─ office-sites.hkgai.net → RustFS 桶 office-sites（发布的站点）
 
 后端 ── 华为云 RDS（库 office）、华为云 DCS Redis（db 0）、RustFS（127.0.0.1:9000）
 worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与测试 worker 共用
@@ -20,8 +21,8 @@ worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与
 | 机器 | `ssh office-prod`（189.1.243.8，经 HKGAI-jump） | Ubuntu 24.04，8 核 / 30G；内网 IP 192.168.22.17 |
 | 后端 | `/root/office-prod/backend`，分支 `office-prod` | uvicorn :8015（2 workers）+ 后台进程，`scripts/deploy.sh` 管理 |
 | 前端 | `/root/office-prod/frontend`，分支 `office-prod` | Next :3315，`serve.sh` 管理；`.env.production` 只有 `BACKEND_API_URL=http://127.0.0.1:8015` |
-| 对象存储 | RustFS 1.0.7，systemd 服务 `rustfs` | 配置 `/etc/default/rustfs`，数据 `/data/rustfs0`；桶 `office-files`（文件）、`office-skills`（技能包） |
-| nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-s3.conf`、`elb-real-ip.conf` |
+| 对象存储 | RustFS 1.0.7，systemd 服务 `rustfs` | 配置 `/etc/default/rustfs`，数据 `/data/rustfs0`；桶 `office-files`（文件）、`office-skills`（技能包）、`office-sites`（发布的站点，对象匿名只读） |
+| nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-s3.conf`、`office-sites.conf`、`elb-real-ip.conf` |
 | 数据库 | 华为云 RDS PostgreSQL 18，库 `office` | 只有华为云 VPC 内可达 |
 | Redis | 华为云 DCS，db 0 | 只有华为云 VPC 内可达，免密 |
 | worker | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker`，分支 `office-prod` | `../axon` 软链到 `../office/axon`，与测试 worker 共用 axon |
@@ -111,6 +112,7 @@ bash scripts/restart_all.sh
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-temp.hkgai.net' http://127.0.0.1:8081/   # 200
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://127.0.0.1:8081/health/live   # 200
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http://127.0.0.1:8081/   # 404（根路径没有内容）
 ```
 
 ## 备份（首次部署时留下的）
@@ -121,12 +123,21 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://1
 | `/root/office-temp.conf.bak-20261210` | 上限改为 200M 之前的应用 nginx 配置 |
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
+| HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
+
+## 发布的站点（2026-12-10 改走 RustFS）
+
+`publish_site` 不再用阿里云 OSS，office-prod 已完全不依赖阿里云。站点存在桶 `office-sites` 的 `{slug}/` 下，地址是 `https://office-sites.hkgai.net/{slug}/`：没有通配域名，所以按路径区分。
+
+- **桶**：桶策略只开匿名 `s3:GetObject`，不能匿名列目录；9000 端口不对外，只经 nginx 读。
+- **nginx**（`conf.d/office-sites.conf`）：`/{slug}` 跳到 `/{slug}/`，以 `/` 结尾补 `index.html`，只放行 GET；丢掉查询串，请求带不了 S3 子资源或 `response-*` 覆盖；隐藏 RustFS 的响应头；不存在的文件返回 404。
+- **隔离**：每个页面带 `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads`，运行在匿名源里，站点之间、站点与应用互相读不到；页面加载自己的资源因此算跨源，所以加 `Access-Control-Allow-Origin: *`。
+- **代价**：站点里不能用根路径引用（`/assets/...`），`publish_site` 发布前检查并拒绝；也不能用 localStorage、cookie、IndexedDB。
+- **配置**：worker `.env` 有 `s3_site_bucket=office-sites`、`site_base_url=https://office-sites.hkgai.net`，没有任何 `oss_*`；后端 `.env` 有 `site_base_url=https://office-sites.hkgai.net`。
 
 ## 上线前还要做的
 
-0. **发布的站点改走 RustFS**（`prod-s3` 改动，未部署）：`publish_site` 不再用阿里云 OSS。worker `.env` 去掉 `oss_endpoint`、`oss_access_key_id`、`oss_access_key_secret`、`oss_preview_bucket_name`、`preview_domain`（留着会启动失败），加 `s3_site_bucket=office-sites`、`site_base_url=https://office-sites.hkgai.net`；后端 `.env` 去掉 `oss_preview_domain`，`site_base_url` 默认即 `https://office-sites.hkgai.net`。另需建 `office-sites` 桶（IAM 用户 `office` 可写）、DNS / ELB 与 nginx 站点（匿名只读、`Content-Security-Policy: sandbox …`、`Access-Control-Allow-Origin: *`）。
-
-1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net` 解析到 ELB，ELB 用这两个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
+1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net`、`office-sites.hkgai.net` 解析到 ELB，ELB 用这三个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
 2. **worker 网络**：HKGAI-sandbox（出口 103.1.34.132）要能访问 RDS 5432、Redis 6379、RustFS 9000；通了之后启动 worker，智能体任务才能运行。若走的不是 `189.1.243.8:9000`，改 worker 的 `s3_endpoint`。
 3. **以后换成正式域名 `office.hkgai.net`**：改后端四个回调地址、nginx `server_name`（RustFS CORS 已包含它）。
 4. 后端 `.env` 里从测试环境带来一条「rotate these」的 TODO，指大模型密钥曾写在源码里，生产可考虑换一把。
