@@ -12,6 +12,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from openai import OpenAIError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
@@ -199,7 +200,12 @@ def _patch(
     monkeypatch.setattr(
         schedule_dispatcher.schedule_mail_accounts, "configured_ids", configured_mailboxes
     )
+
+    async def fake_title(_prompt: str) -> str:
+        return "Today's news"
+
     monkeypatch.setattr(schedule_dispatcher, "_lock", fake_lock)
+    monkeypatch.setattr(schedule_dispatcher, "_session_title", fake_title)
     monkeypatch.setattr(schedule_dispatcher, "build_session", fake_build)
     monkeypatch.setattr(schedule_dispatcher, "queue_user_message", fake_queue)
     return db, calls
@@ -368,6 +374,7 @@ class TestHappyPath:
         assert await schedule_dispatcher._process_one(7, redis=None) is True
 
         assert calls["build"][0]["user_id"] == 42
+        assert calls["build"][0]["title"] == "Today's news"
         assert calls["queue"][0]["content"] == "Summarise today's news"
         run = _runs(db)[0]
         assert run.scheduled_for == occurrence
@@ -383,6 +390,22 @@ class TestHappyPath:
         await schedule_dispatcher._process_one(7, redis=None)
 
         assert db.commits == 0
+
+    async def test_a_schedule_that_moves_while_being_named_is_left_alone(self, monkeypatch):
+        # The name is written with the row lock released, so an edit in that
+        # gap is the owner's. Delivering the occurrence we first saw would
+        # overwrite the clock they just set.
+        schedule = _schedule()
+        _, calls = _patch(monkeypatch, schedule)
+
+        async def move(_prompt: str) -> str:
+            schedule.next_run_at = datetime.now(UTC) + timedelta(hours=1)
+            return "Today's news"
+
+        monkeypatch.setattr(schedule_dispatcher, "_session_title", move)
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is False
+        assert calls["build"] == []
 
     async def test_advances_the_clock_and_clears_the_failure_count(self, monkeypatch):
         schedule = _schedule(consecutive_failures=2)
@@ -837,89 +860,109 @@ class TestUnresolvableTimezone:
 
 
 class TestSessionTitle:
-    """A schedule has no title, so the session each run creates derives one.
+    """A schedule has no title of its own. Each run's session is named the
+    way a typed one is, and the prompt's first line only when that summary
+    cannot be written — a missing name must not cost the run.
 
-    It lands in the sidebar beside typed sessions, and an untitled row there
-    is one the owner cannot pick out. Deliberately not the LLM summariser a
-    typed session gets: that is a paid call per occurrence, repeated daily
-    for months, to name text the user wrote and will recognise.
+    The cases below are that fallback. The summary itself is stubbed to fail,
+    except the one case that checks a summary is what gets kept.
     """
 
-    def test_a_short_prompt_is_the_title(self):
-        assert schedule_dispatcher._session_title("每天总结行业新闻") == "每天总结行业新闻"
+    @pytest.fixture(autouse=True)
+    def _summary_fails(self, monkeypatch):
+        async def fail(_content: str) -> str:
+            raise OpenAIError("down")
 
-    def test_only_the_first_line(self):
+        monkeypatch.setattr(schedule_dispatcher, "generate_title", fail)
+
+    async def test_the_summary_names_the_session(self, monkeypatch):
+        async def summarise(content: str) -> str:
+            assert content == "每天总结行业新闻"
+            return "每日行业新闻"
+
+        monkeypatch.setattr(schedule_dispatcher, "generate_title", summarise)
+
+        assert await schedule_dispatcher._session_title("每天总结行业新闻") == "每日行业新闻"
+
+    async def test_a_failed_summary_uses_the_first_line(self):
+        assert await schedule_dispatcher._session_title("每天总结行业新闻") == "每天总结行业新闻"
+
+    async def test_only_the_first_line(self):
         # A prompt is often a paragraph; the sidebar has room for a phrase.
-        assert schedule_dispatcher._session_title("总结新闻\n\n要求：\n- 三条以内") == "总结新闻"
+        assert (
+            await schedule_dispatcher._session_title("总结新闻\n\n要求：\n- 三条以内") == "总结新闻"
+        )
 
-    def test_surrounding_whitespace_is_dropped(self):
-        assert schedule_dispatcher._session_title("  \n  总结新闻  \n") == "总结新闻"
+    async def test_surrounding_whitespace_is_dropped(self):
+        assert await schedule_dispatcher._session_title("  \n  总结新闻  \n") == "总结新闻"
 
-    def test_a_long_prompt_is_cut_on_a_word_boundary(self):
+    async def test_a_long_prompt_is_cut_on_a_word_boundary(self):
         prompt = "summarise the industry news and funding rounds for today please"
-        title = schedule_dispatcher._session_title(prompt)
+        title = await schedule_dispatcher._session_title(prompt)
         assert title.endswith("…")
         assert len(title) <= FIRST_LINE_TITLE_CHARS + 1
         # Cut between words, so the title reads as a phrase.
         assert not title[:-1].endswith(" ")
         assert prompt.startswith(title[:-1])
 
-    def test_an_early_space_is_not_honoured(self):
+    async def test_an_early_space_is_not_honoured(self):
         # The word-boundary alignment only looks at the second half. A prompt
         # whose first space sits near the start would otherwise yield a title
         # of a few characters — less useful than a mid-word cut that carries
         # the whole forty.
         prompt = "a" * 19 + " " + "b" * 40
-        title = schedule_dispatcher._session_title(prompt)
+        title = await schedule_dispatcher._session_title(prompt)
         assert len(title) == FIRST_LINE_TITLE_CHARS + 1
         assert title.endswith("…")
 
-    def test_a_late_space_is_honoured(self):
+    async def test_a_late_space_is_honoured(self):
         prompt = "a" * 20 + " " + "b" * 40
-        assert schedule_dispatcher._session_title(prompt) == "a" * 20 + "…"
+        assert await schedule_dispatcher._session_title(prompt) == "a" * 20 + "…"
 
-    def test_text_without_spaces_still_gets_a_full_length_title(self):
+    async def test_text_without_spaces_still_gets_a_full_length_title(self):
         # CJK has no word spaces. Honouring any space at all would leave a
         # mostly-empty title; honouring none would be a severed word in
         # English. The rule is "only a space near the end counts".
         prompt = "每天早上九点总结行业新闻并且给出三条最重要的结论然后发送给我谢谢另外附上数据来源和链接便于核对"
-        title = schedule_dispatcher._session_title(prompt)
+        title = await schedule_dispatcher._session_title(prompt)
         assert len(title) == FIRST_LINE_TITLE_CHARS + 1
         assert title[:-1] == prompt[:FIRST_LINE_TITLE_CHARS]
 
-    def test_a_null_byte_would_have_failed_the_insert(self):
+    async def test_a_null_byte_would_have_failed_the_insert(self):
         # ``session.title`` is a ``text`` column and Postgres refuses U+0000
         # in one, so a prompt carrying a null byte would fail the insert and
         # cost the whole occurrence. Models do emit them in garbled output,
         # which a user can paste straight back into a prompt.
-        assert schedule_dispatcher._session_title("总结\x00新闻") == "总结新闻"
+        assert await schedule_dispatcher._session_title("总结\x00新闻") == "总结新闻"
 
-    def test_other_control_characters_are_dropped(self):
+    async def test_other_control_characters_are_dropped(self):
         # A title is rendered; a bell character in the sidebar is noise.
-        assert schedule_dispatcher._session_title("a\x00b\x01c\x1fd") == "abcd"
+        assert await schedule_dispatcher._session_title("a\x00b\x01c\x1fd") == "abcd"
 
-    def test_the_title_always_fits_the_column(self):
+    async def test_the_title_always_fits_the_column(self):
         # 40 chars plus an ellipsis, against a 255-char column — checked
         # because the cap lives in this module and the column in another.
         for prompt in ("x" * 10_000, "总结新闻" * 500, "word " * 2_000):
-            assert len(schedule_dispatcher._session_title(prompt)) <= 255
+            assert len(await schedule_dispatcher._session_title(prompt)) <= 255
 
-    def test_a_prompt_of_format_characters_falls_back_rather_than_raising(self):
+    async def test_a_prompt_of_format_characters_falls_back_rather_than_raising(self):
         # Refused by the schema now, but rows stored before it was can still
         # reach here. This used to index into an empty list and raise, which
         # the dispatcher retried until the occurrence was written off as
         # ``too_late`` — the wrong reason, for a fault in the prompt.
         for prompt in ("\u200b", "\u200b\n\u200b", "\ufeff"):
             assert (
-                schedule_dispatcher._session_title(prompt) == schedule_dispatcher._UNTITLED_SESSION
+                await schedule_dispatcher._session_title(prompt)
+                == schedule_dispatcher._UNTITLED_SESSION
             )
 
-    def test_format_characters_leading_a_line_do_not_hide_it(self):
-        assert schedule_dispatcher._session_title("\u200b\n总结新闻") == "总结新闻"
+    async def test_format_characters_leading_a_line_do_not_hide_it(self):
+        assert await schedule_dispatcher._session_title("\u200b\n总结新闻") == "总结新闻"
 
-    def test_a_whitespace_only_prompt_falls_back(self):
+    async def test_a_whitespace_only_prompt_falls_back(self):
         # Unreachable through the schema (``min_length=1`` plus a strip),
         # but the return type is total either way.
         assert (
-            schedule_dispatcher._session_title("   \n  ") == schedule_dispatcher._UNTITLED_SESSION
+            await schedule_dispatcher._session_title("   \n  ")
+            == schedule_dispatcher._UNTITLED_SESSION
         )

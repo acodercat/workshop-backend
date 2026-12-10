@@ -37,6 +37,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis.asyncio as aioredis
+from openai import OpenAIError
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,7 +65,7 @@ from app.services.schedule import (
     render_run_reminder,
 )
 from app.services.session import build_session, queue_user_message
-from app.services.session.title import title_from_first_line
+from app.services.session.title import generate_title, title_from_first_line
 
 logger = logging.getLogger(__name__)
 
@@ -319,8 +320,21 @@ async def _process_one(
                 # Same answer as the attempt below, without paying for it.
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
 
+            # Read before the session closes: closing releases the row lock,
+            # and the name is written while that lock is not held.
+            prompt = schedule.prompt
+
+        # The summary is a model call. Holding the schedule's row across it
+        # would pin the owner's edit, and a pause, for as long as the model
+        # takes. The occurrence is claimed again below, which is what notices
+        # if it moved on during the call.
+        title = await _session_title(prompt)
+        async with AsyncSessionLocal() as db:
+            schedule = await _relock_for(db, schedule_id, occurrence)
+            if schedule is None:
+                return False
             try:
-                await _enqueue(db, redis, schedule, occurrence)
+                await _enqueue(db, redis, schedule, occurrence, title)
             except ConcurrentTaskLimitError:
                 congested.add(schedule.user_id)
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
@@ -364,15 +378,18 @@ async def _process_one(
         return False
 
 
-def _session_title(prompt: str) -> str:
-    """A name for the session an occurrence creates.
+async def _session_title(prompt: str) -> str:
+    """A short name for the session an occurrence creates.
 
-    A schedule has no title of its own — its prompt is what identifies it —
-    but the session lands in the user's sidebar beside typed ones, and an
-    untitled row there is a row they cannot pick out. So the prompt's first
-    line names it (:func:`~app.services.session.title.title_from_first_line`).
+    The same summary a typed session gets (:func:`~app.services.session.title.generate_title`),
+    so the sidebar shows what the task is about. The prompt's first line is
+    the name when that call fails: a missing title must not cost the run.
     """
-    return title_from_first_line(prompt) or _UNTITLED_SESSION
+    try:
+        return await generate_title(prompt)
+    except OpenAIError:
+        logger.warning("schedule dispatcher: title generation failed", exc_info=True)
+        return title_from_first_line(prompt) or _UNTITLED_SESSION
 
 
 def _zone_is_resolvable(timezone: str) -> bool:
@@ -480,6 +497,7 @@ async def _enqueue(
     redis: aioredis.Redis,
     schedule: Schedule,
     occurrence: datetime,
+    title: str,
 ) -> None:
     """Stand up the session and enqueue the turn.
 
@@ -491,7 +509,7 @@ async def _enqueue(
     session = await build_session(
         db,
         user_id=schedule.user_id,
-        title=_session_title(schedule.prompt),
+        title=title,
         tier=schedule.tier,
         agent_type=schedule.agent_type,
         thinking_effort=schedule.thinking_effort,

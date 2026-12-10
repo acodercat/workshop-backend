@@ -152,8 +152,8 @@ class Schedule(Base):
     # The message text delivered to the agent, verbatim, and the only thing
     # identifying this schedule — there is no separate name. Asking for one
     # was asking the user to summarise what they had just written; the list
-    # shows the prompt, and the session each run creates takes its title
-    # from it too (``domain`` note in ``schedule_dispatcher._enqueue``).
+    # shows the prompt. The session each run creates is named apart from it
+    # (``schedule_dispatcher._session_title``).
     #
     # A scheduled turn has nobody to answer a clarifying question, so a
     # prompt that needs one burns an occurrence producing "which report did

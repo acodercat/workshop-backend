@@ -5,8 +5,8 @@ first line where a model call is not worth making.
 the message's own language, describing what the conversation is about. The
 backend calls it from the ``POST /sessions/titles`` endpoint; there's no DB
 persistence or session awareness here — the caller decides whether to save
-it. :func:`title_from_first_line` names a session a background task opens,
-from the text that started it.
+it. :func:`title_from_first_line` names a session from the text that started
+it when that summary is not asked for, or could not be written.
 
 One shared ``AsyncOpenAI`` client is created per process at import
 time; it reads settings from ``config.settings`` (``llm_base_url``,
@@ -118,10 +118,9 @@ def title_from_first_line(text: str) -> str:
     """The first line of ``text`` as a session title, or ``""`` when it has
     nothing printable.
 
-    For a session no one is watching being created — a scheduled run, a
-    message from a chat app. Deliberately not :func:`generate_title`: that
-    is a paid call per session, to name something whose text the user wrote
-    themselves and will recognise.
+    For a session opened where the summary is not asked for — a message from
+    a chat app — and for a scheduled run whose summary could not be written.
+    Deliberately not :func:`generate_title`: that call has its own caller.
 
     A long line is cut at the limit, and aligned back to a word boundary
     **only when one falls in the second half** of what is kept. That
