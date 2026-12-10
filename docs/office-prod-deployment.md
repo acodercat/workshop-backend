@@ -7,8 +7,8 @@
 ## 拓扑
 
 ```
-浏览器 ─HTTPS→ 华为云 ELB（TLS）─HTTP→ office-prod:8081 nginx
-                                        ├─ office-temp.hkgai.net → 前端 :3315 → 后端 :8015
+浏览器 ─HTTPS→ 华为云 ELB（TLS）─HTTP→ office-prod:80 nginx
+                                        ├─ office.hkgai.ai（及 office-temp.hkgai.net）→ 前端 :3315 → 后端 :8015
                                         ├─ office-s3.hkgai.net    → RustFS :9000
                                         └─ office-sites.hkgai.net → RustFS 桶 office-sites（发布的站点）
 
@@ -48,7 +48,7 @@ worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与
    - 去掉 `oss_*`，加 `s3_endpoint=http://127.0.0.1:9000`、`s3_public_endpoint=https://office-s3.hkgai.net`、`s3_access_key_id`、`s3_secret_access_key`、`s3_document_bucket=office-files`、`s3_skill_bucket=office-skills`；
    - `meeting_service_url=https://hkmeeting.ai`；
    - 新生成 `secret_key` 与 `identity_` / `im_` / `mcp_credential_encryption_key`（worker 用同样的 identity 与 mcp 两把）；
-   - 四个回调地址指向 `https://office-temp.hkgai.net`：`/api/connectors/oauth/callback`、`/api/connectors/client-metadata`、`/api/mail-accounts/callback`、`/api/connectors/composio/callback`；
+   - 四个回调地址指向应用域名（首次部署时是 `https://office-temp.hkgai.net`，2026-12-10 改为 `https://office.hkgai.ai`）：`/api/connectors/oauth/callback`、`/api/connectors/client-metadata`、`/api/mail-accounts/callback`、`/api/connectors/composio/callback`；
    - `im_gateway_enabled=false`，不配 WhatsApp 桥；
    - 大模型、SMTP、Composio 沿用测试环境的配置。
 3. `uv sync`，`uv run alembic upgrade head`（空库，建到 `a4d8c1e07b36`）。
@@ -69,10 +69,10 @@ PORT=3315 ./serve.sh deploy
 ### 5. RustFS 与 nginx
 
 - RustFS 的 IAM 用户 `office` 只对 `office-*` 桶有权限。
-- `RUSTFS_CORS_ALLOWED_ORIGINS="https://office-temp.hkgai.net,https://office.hkgai.net"`，改完要 `systemctl restart rustfs`。
+- `RUSTFS_CORS_ALLOWED_ORIGINS="https://office-temp.hkgai.net,https://office.hkgai.net,https://office.hkgai.ai"`，改完要 `systemctl restart rustfs`。
 - `office-temp.conf`：应用，SSE 两个接口不缓冲、超时 24 小时；`client_max_body_size 200M`，与 200 MiB 的上传上限一致。
 - `office-s3.conf`：按 RustFS 的 nginx 指南，原样透传 `Host`（SigV4 签了它），上传下载不缓冲、不限大小。
-- 两个站点都监听 8081，`X-Forwarded-Proto` 固定为 https（TLS 在 ELB 上结束）。**不要在这台机器上跑前端的 `deploy/install.sh`**，它会写入冲突的 nginx 配置。
+- 三个站点都监听 80（ELB 转发到 80；最初是 8081，后来改了），`X-Forwarded-Proto` 固定为 https（TLS 在 ELB 上结束）。**不要在这台机器上跑前端的 `deploy/install.sh`**，它会写入冲突的 nginx 配置。
 
 ### 6. worker
 
@@ -95,6 +95,7 @@ cd agent-worker && cp ../../office/agent-worker/models.toml . && uv sync
 # 后端
 ssh office-prod
 cd /root/office-prod/backend && git pull --ff-only && PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy
+# deploy / restart / stop 都要带 PORT=8015 WORKERS=2，否则脚本按默认 :8005 起第二套进程
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8015/api/v1/me     # 401
 
 # 前端（锁文件变了先跑上面的 npm ci）
@@ -110,9 +111,9 @@ bash scripts/restart_all.sh
 不经过 DNS 的整体检查（在 office-prod 上）：
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-temp.hkgai.net' http://127.0.0.1:8081/   # 200
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://127.0.0.1:8081/health/live   # 200
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http://127.0.0.1:8081/   # 404（根路径没有内容）
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office.hkgai.ai' http://127.0.0.1/   # 200
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://127.0.0.1/health/live   # 200
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http://127.0.0.1/   # 404（根路径没有内容）
 ```
 
 ## 备份（首次部署时留下的）
@@ -121,6 +122,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 |---|---|
 | `/root/backend.env.bak-20261210` | 填回调地址之前的后端 `.env` |
 | `/root/office-temp.conf.bak-20261210` | 上限改为 200M 之前的应用 nginx 配置 |
+| `/root/backend.env.bak-20261210-domain` | 回调地址改为 office.hkgai.ai 之前的后端 `.env` |
+| `/root/office-sites.conf.bak-20261210-port` | 站点配置改监听 80 之前（8081） |
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
 | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
@@ -147,7 +150,7 @@ cd /root/office-prod/backend && uv run python -m scripts.create_invite_code --un
 
 ## 上线前还要做的
 
-1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net`、`office-sites.hkgai.net` 解析到 ELB，ELB 用这三个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
+1. **DNS 与 ELB**（已完成）：`office.hkgai.ai`、`office-temp.hkgai.net`、`office-s3.hkgai.net`、`office-sites.hkgai.net` 解析到 ELB（119.13.83.182），ELB 做 HTTPS 后转发到 189.1.243.8:80。
 2. **worker 网络**（2026-12-10 已打通）：PostgreSQL 与 Redis 经中转 `10.33.7.186` 的 5432 / 6379，RustFS 经 `https://office-s3.hkgai.net`；worker `.env` 的 `db_uri`、`redis_url`、`s3_endpoint` 已按此填写（改前的备份 `.env.bak-20261210-relay`）。同日已启动（5 个 worker + sandbox-reaper，`bash scripts/restart_all.sh`）。
-3. **以后换成正式域名 `office.hkgai.net`**：改后端四个回调地址、nginx `server_name`（RustFS CORS 已包含它）。
+3. **正式域名 `office.hkgai.ai`**（2026-12-10 已切换）：后端四个回调地址、nginx `server_name`、RustFS CORS、桌面客户端默认地址都已改。再换域名时同样改这四处。若在第三方后台登记过回调地址（Google / Microsoft 邮箱授权、Composio），也要加上新地址；MCP 连接器用 client-metadata 地址自我描述，不用登记。
 4. 后端 `.env` 里从测试环境带来一条「rotate these」的 TODO，指大模型密钥曾写在源码里，生产可考虑换一把。
