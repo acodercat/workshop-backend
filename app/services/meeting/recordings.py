@@ -432,17 +432,13 @@ async def register_upload(
     """Turn an uploaded object into a recording queued for archiving.
 
     The object must exist and fit the size cap (read back from storage —
-    the browser's claim is not trusted), and its orphan tag is cleared
-    *before* the row is written: a recording must never exist whose file
-    the bucket's cleanup rule may still delete. Clearing is idempotent, so
-    a retry after a failure here is safe.
+    the browser's claim is not trusted).
     """
     _require_media(body.filename)
     policy = file_storage.MEETING_MEDIA_POLICY
     if not body.file_key.startswith(policy.key_prefix + "/"):
         raise FileNotUploadedError("That file was not uploaded as a recording.")
     await file_storage.confirmed_sizes(policy, [body.file_key])
-    await file_storage.clear_orphan_tags(policy, [body.file_key])
     recording_id = (
         await db.execute(
             insert(MeetingRecording)

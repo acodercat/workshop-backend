@@ -2,7 +2,7 @@
 
 Upload is a single multipart POST: the client sends the .zip or .md
 file directly, the backend validates, normalizes wrapper zips,
-uploads to OSS, and creates the DB row — one request, one response.
+uploads to storage, and creates the DB row — one request, one response.
 
 The bundle itself is **immutable** through this surface — edits to a
 skill require a new upload (gives the worker a clean cache key and
@@ -92,7 +92,7 @@ async def register_skill(
 
     Accepts a ``.zip`` or ``.md`` file via multipart, in the field ``file``,
     read only once the user is known. The backend validates, normalizes
-    (flattens wrapper zips), uploads to OSS, and creates the DB row.
+    (flattens wrapper zips), uploads to storage, and creates the DB row.
 
     400 if the file is malformed, lacks SKILL.md, or has unsafe entries.
     400 if the file extension isn't in the SKILL_POLICY whitelist.
@@ -270,12 +270,12 @@ async def delete_skill(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Delete a skill row and best-effort drop its OSS bundle.
+    """Delete a skill row and best-effort drop its stored bundle.
 
-    The OSS delete is intentionally outside the DB transaction: a
-    stale OSS object (DB row gone, bundle remains) costs only storage;
-    a missing OSS object with a live DB row would corrupt the worker's
-    staging step. Order: DB first, then OSS.
+    The storage delete is intentionally outside the DB transaction: a
+    stale stored object (DB row gone, bundle remains) costs only storage;
+    a missing stored object with a live DB row would corrupt the worker's
+    staging step. Order: DB first, then storage.
 
     The object is kept while a queued or running turn pins it: a pick
     snapshots ``bundle_key`` at enqueue, or when its message is steered
@@ -304,7 +304,7 @@ async def delete_skill(
         # Don't fail the request — the DB row is gone, which is the
         # user-visible state; a leftover object costs only storage.
         logger.warning(
-            "skill delete: OSS cleanup failed for %s (skill id=%s): %s",
+            "skill delete: storage cleanup failed for %s (skill id=%s): %s",
             bundle_key,
             skill_id,
             exc,
@@ -317,9 +317,9 @@ async def get_skill_download_url(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> DownloadUrlResponse:
-    """Presigned GET URL for downloading the skill bundle from OSS.
+    """Presigned GET URL for downloading the skill bundle from storage.
 
-    The frontend fetches the bundle directly from OSS and parses it
+    The frontend fetches the bundle directly from storage and parses it
     client-side (JSZip for .zip, plain text for .md) to render the
     file tree + content preview.
 

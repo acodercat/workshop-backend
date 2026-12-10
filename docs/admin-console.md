@@ -683,7 +683,7 @@ must contribute nothing), so the spend predicate is asserted against
 the real shape rather than a convenient one.
 
 The skill upload is the one check with a side effect outside the
-throwaway database: it PUTs a real bundle into the real OSS bucket, and
+throwaway database: it PUTs a real bundle into the real storage bucket, and
 teardown has to delete the keys. With no audit trail to read them back
 out of, the smoke must remember what it uploaded. It
 earns that cost by being the only test that pushes **binary** through

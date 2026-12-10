@@ -10,8 +10,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import oss2
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 from app.errors import (
     EmailAttachmentUnavailableError,
@@ -348,9 +348,18 @@ class TestActing:
 
         assert [call[0] for call in outbox.calls] == ["send"]
 
-    async def test_an_attachment_storage_cannot_read_sends_nothing(self, outbox, monkeypatch):
+    @pytest.mark.parametrize(
+        "error",
+        [
+            EndpointConnectionError(endpoint_url="http://storage"),
+            ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject"),
+        ],
+    )
+    async def test_an_attachment_storage_cannot_read_sends_nothing(
+        self, outbox, monkeypatch, error
+    ):
         def unreadable(policy: object, file_key: str) -> bytes:
-            raise oss2.exceptions.RequestError(OSError("unreachable"))
+            raise error
 
         monkeypatch.setattr(email_drafts.file_storage, "download", unreadable)
         db = _db(_blocks(files=[REPORT]))

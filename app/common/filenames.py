@@ -3,7 +3,7 @@
 ``validate_input_filename`` guards user-supplied names — uploads are
 staged by agent-worker under a fixed sandbox input directory, so a name
 accepted here must not later escape it. ``filename_from_key`` recovers a
-display name from an OSS key for rows that store no filename of their own.
+display name from a storage key for rows that store no filename of their own.
 ``fit_filename`` shortens a name to a column's length.
 """
 
@@ -95,7 +95,7 @@ _OUTPUT_INDEX_PREFIX = re.compile(r"^\d+_")
 
 
 def filename_from_key(file_key: str) -> str:
-    """Recover a display filename from an OSS key, for rows that store no
+    """Recover a display filename from a storage key, for rows that store no
     filename of their own.
 
     The name is the key's last segment — the original filename for uploads

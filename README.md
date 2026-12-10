@@ -304,7 +304,7 @@ ASSISTANT message. The answer is an ordinary USER message.
 Both directions of `files` use the **same** file-ref shape:
 `{file_key, filename, mime_type, size_bytes}`. Frontend download flow
 is identical — USER uploads and ASSISTANT outputs both go through
-presigned OSS URLs.
+presigned object-storage URLs.
 
 ### Edge cases
 

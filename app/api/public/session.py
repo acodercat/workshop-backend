@@ -545,7 +545,7 @@ async def create_session_upload_url(
     before the URL is issued. While use is limited
     (``usage_limits_enabled``), also enforces a per-user upload quota
     (total size, with a file-count backstop) so a single account can't
-    squat OSS by accumulating files across sessions. The eventual
+    squat storage by accumulating files across sessions. The eventual
     file→session binding happens when the message is enqueued
     (``services/session/enqueue.py`` inserts the ``session_files`` row);
     this endpoint is purely the "mint me a presigned URL" step.
@@ -1670,7 +1670,7 @@ async def delete_share(
 async def get_download_url(
     request: Request,
     session_id: uuid.UUID,
-    file_key: Annotated[str, Query(description="OSS file key returned from the upload step")],
+    file_key: Annotated[str, Query(description="File key returned from the upload step")],
     filename: Annotated[str, Query(description="Filename for Content-Disposition")],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
@@ -1716,7 +1716,7 @@ async def get_download_url(
 async def get_preview_url(
     request: Request,
     session_id: uuid.UUID,
-    file_key: Annotated[str, Query(description="OSS file key of the HTML file to preview")],
+    file_key: Annotated[str, Query(description="File key of the HTML file to preview")],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ):
@@ -1725,7 +1725,7 @@ async def get_preview_url(
     Parallel to :func:`get_download_url`, but the minted URL carries
     ``inline`` disposition so it loads as a page inside an ``<iframe
     src>`` instead of triggering a save-as — the frontend uses it to
-    preview HTML on the OSS origin, where its relative links can't
+    preview HTML on the storage origin, where its relative links can't
     navigate back into the app (the iframe-nesting fix). No ``filename``
     param: there's no save-as name for an inline render.
 
@@ -1734,7 +1734,7 @@ async def get_preview_url(
     Same two-step authorization as the download variant, and like it any
     file of the session — an upload as much as a deliverable, since the
     agent can be asked to deliver any HTML verbatim. What keeps a page from
-    acting as the app is the origin it renders on (``oss_document_domain``),
+    acting as the app is the origin it renders on (``s3_public_endpoint``),
     not who wrote it.
     """
     session = await _readable_or_404(db, session_id, current_user.id)

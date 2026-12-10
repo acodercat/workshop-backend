@@ -18,7 +18,7 @@ that rule intact: nothing this surface reads is a customer's.
 
 Upload goes through
 :func:`~app.services.skill_registration.register_platform_skill_bundle`,
-the same funnel ``scripts/upload_skill.py`` uses — validation, the OSS
+the same funnel ``scripts/upload_skill.py`` uses — validation, the storage
 write and the compensating delete are not re-implemented here, so a
 browser upload and a script upload produce the same row and the same
 object. The script stays as the recovery path for a console that is
@@ -265,7 +265,7 @@ async def read_skill_download_url(ctx: StaffContext, skill_id: int) -> DownloadU
     """Presigned GET URL for a platform bundle, for save-as in a browser.
 
     Presigned rather than streamed through this process: the bundle is
-    already in OSS, and proxying megabytes through the API to re-serve
+    already in storage, and proxying megabytes through the API to re-serve
     them would buy nothing but a slower download and a busier worker.
     The URL expires — see ``file_storage._DOWNLOAD_URL_TTL_SECONDS``.
 

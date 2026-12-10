@@ -21,8 +21,9 @@ buckets that must NOT be synced from metaseq:
    `credit_rates` must have an entry for every whitelisted model (incl. `glm-5.1`).
 3. **Brand + deploy** — "HKGAI Office" / 香港生成式人工智能研发中心 wherever they appear;
    `scripts/deploy.sh` (hkgai uvicorn worker count).
-   OSS buckets / domains are `.env`-driven (Huawei OBS `agent-workshop-*` / `.hkgai.net`), so
-   `config.py`'s metaseq-flavored defaults are harmless — env overrides at runtime.
+   Object storage is `.env`-driven: `s3_*` (RustFS, S3-compatible) replaces metaseq's `oss_*`
+   file settings — keep hkgai's `file_storage.py` (boto3) and drop `oss2` and any orphan
+   tagging a merge brings back. `oss_preview_domain` (published sites) stays.
 
 4. **A BEARER catalog entry takes the user's token at add time** (`5c923d4`). Metaseq's
    catalog offers NONE and OAUTH only. Here `INSTANTIABLE_AUTH_TYPES` includes BEARER,

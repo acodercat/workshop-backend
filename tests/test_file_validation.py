@@ -1,6 +1,7 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 from pydantic import ValidationError
 
 from app.common.filenames import (
@@ -10,6 +11,7 @@ from app.common.filenames import (
     numbered_names_prefix,
     validate_input_filename,
 )
+from app.errors import FileNotUploadedError
 from app.schemas.session import FileRef, MessageCreate
 from app.services import file_storage
 from config import settings
@@ -89,184 +91,202 @@ def test_file_ref_rejects_unsafe_filename(filename):
         FileRef(file_key="documents/key", filename=filename)
 
 
-def test_generate_upload_url_rejects_unsafe_filename_before_bucket_access():
-    with patch("app.services.file_storage.get_bucket") as get_bucket:
-        with pytest.raises(InvalidFilenameError):
-            file_storage.generate_upload_url("../evil.pdf", 1, file_storage.SESSION_FILE_POLICY)
+@pytest.fixture
+def s3(monkeypatch):
+    """One mock standing in for both the ops and the signing client."""
+    client = MagicMock()
+    client.generate_presigned_url.return_value = "https://files.test/signed"
+    monkeypatch.setattr(file_storage, "_ops_client", lambda: client)
+    monkeypatch.setattr(file_storage, "_signing_client", lambda: client)
+    return client
 
-    get_bucket.assert_not_called()
+
+def _presign_call(client: MagicMock) -> tuple[str, dict, int]:
+    call = client.generate_presigned_url.call_args
+    return call.args[0], call.kwargs["Params"], call.kwargs["ExpiresIn"]
 
 
-def test_generate_upload_url_uses_sanitized_basename_in_key():
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/upload"
+def test_generate_upload_url_rejects_unsafe_filename_before_signing(s3):
+    with pytest.raises(InvalidFilenameError):
+        file_storage.generate_upload_url("../evil.pdf", 1, file_storage.SESSION_FILE_POLICY)
 
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        response = file_storage.generate_upload_url(
-            "report.pdf", 1, file_storage.SESSION_FILE_POLICY
-        )
+    s3.generate_presigned_url.assert_not_called()
 
+
+def test_generate_upload_url_signs_a_put_with_the_content_type(s3):
+    response = file_storage.generate_upload_url("report.pdf", 1, file_storage.SESSION_FILE_POLICY)
+
+    method, params, expires_in = _presign_call(s3)
+    assert method == "put_object"
+    # Signed in, so the browser must PUT exactly this Content-Type, which
+    # becomes the object's stored type.
+    assert params == {
+        "Bucket": file_storage.SESSION_FILE_POLICY.bucket_name,
+        "Key": response.file_key,
+        "ContentType": "application/pdf",
+    }
+    assert expires_in == response.expires_in == file_storage.UPLOAD_URL_TTL_SECONDS
+    assert response.upload_url == "https://files.test/signed"
     assert response.file_key.startswith("session-files/")
     assert response.file_key.endswith("/report.pdf")
-    bucket.sign_url.assert_called_once()
 
 
-def test_generate_upload_url_omits_tagging_when_feature_off(monkeypatch):
-    monkeypatch.setattr(file_storage.settings, "oss_orphan_tagging_enabled", False)
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/upload"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        response = file_storage.generate_upload_url(
-            "report.pdf", 1, file_storage.SESSION_FILE_POLICY
-        )
-
-    assert response.tagging_header is None
-    # The signed headers must NOT include x-oss-tagging (else the client,
-    # which sends nothing, would fail the signature).
-    signed_headers = bucket.sign_url.call_args.kwargs["headers"]
-    assert "x-oss-tagging" not in signed_headers
-
-
-def test_generate_upload_url_signs_tagging_when_feature_on(monkeypatch):
-    monkeypatch.setattr(file_storage.settings, "oss_orphan_tagging_enabled", True)
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/upload"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        response = file_storage.generate_upload_url(
-            "report.pdf", 1, file_storage.SESSION_FILE_POLICY
-        )
-
-    # Response value and signed header must match exactly (signature contract).
-    assert response.tagging_header == file_storage.ORPHAN_TAGGING_HEADER
-    signed_headers = bucket.sign_url.call_args.kwargs["headers"]
-    assert signed_headers["x-oss-tagging"] == file_storage.ORPHAN_TAGGING_HEADER
-
-
-def test_generate_inline_url_signs_inline_disposition_not_attachment(monkeypatch):
-    # The whole point of the inline URL: it must render in an iframe, not
-    # trigger a save-as. Attachment disposition would download instead —
-    # the exact bug that forced the in-memory ``srcDoc`` workaround.
-    # No custom domain configured → falls back to the default endpoint.
-    monkeypatch.setattr(file_storage.settings, "oss_document_domain", None)
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/inline"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        url, expires_in = file_storage.generate_inline_url(
-            file_storage.SESSION_FILE_POLICY, "session-files/x/page.html"
-        )
-
-    assert url == "https://oss/inline"
-    assert expires_in == file_storage._DOWNLOAD_URL_TTL_SECONDS
-    params = bucket.sign_url.call_args.kwargs["params"]
-    assert params["response-content-disposition"] == "inline"
-    # Must NOT override Content-Type: Aliyun OSS rejects
-    # ``response-content-type`` on a presigned GET (error 0017-00000902).
-    # Rendering relies on the object's stored text/html type.
-    assert "response-content-type" not in params
-
-
-def test_generate_inline_url_signs_against_custom_domain_when_set(monkeypatch):
-    # A bound custom domain is required for inline rendering: the default
-    # ``*.aliyuncs.com`` endpoint force-downloads HTML in mainland regions.
-    # When configured, the URL must be signed against it (via the CNAME
-    # bucket — get_bucket(cname_domain=...)).
-    monkeypatch.setattr(file_storage.settings, "oss_document_domain", "https://files.example.com")
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://files.example.com/inline"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket) as get:
-        url, _ = file_storage.generate_inline_url(
-            file_storage.SESSION_FILE_POLICY, "session-files/x/page.html"
-        )
-
-    get.assert_called_once_with(
-        file_storage.SESSION_FILE_POLICY.bucket_name,
-        cname_domain="https://files.example.com",
-    )
-    assert url == "https://files.example.com/inline"
-    assert bucket.sign_url.call_args.kwargs["params"] == {"response-content-disposition": "inline"}
-
-
-def test_generate_upload_url_accepts_any_extension():
+def test_generate_upload_url_accepts_any_extension(s3):
     # Uploads are no longer gated on extension. An unknown one still mints a
     # URL; it just carries the inert generic Content-Type, which is what
     # later keeps a browser from rendering it.
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/upload"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        response = file_storage.generate_upload_url(
-            "notes.sqlite3", 1, file_storage.SESSION_FILE_POLICY
-        )
+    response = file_storage.generate_upload_url(
+        "notes.sqlite3", 1, file_storage.SESSION_FILE_POLICY
+    )
 
     assert response.content_type == "application/octet-stream"
+    assert _presign_call(s3)[1]["ContentType"] == "application/octet-stream"
     assert response.file_key.endswith("/notes.sqlite3")
 
 
-def test_generate_upload_url_keeps_known_content_type():
-    # The table is still consulted where it has an answer — the signed
-    # Content-Type becomes the stored one, and ``.html`` rendering in the
-    # preview iframe depends on it being ``text/html``.
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/upload"
+def test_generate_upload_url_refuses_a_file_over_the_cap(s3):
+    policy = file_storage.SESSION_FILE_POLICY
+    with pytest.raises(file_storage.FileTooLargeError):
+        file_storage.generate_upload_url("big.zip", policy.max_bytes + 1, policy)
 
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        response = file_storage.generate_upload_url(
-            "report.pdf", 1, file_storage.SESSION_FILE_POLICY
-        )
-
-    assert response.content_type == "application/pdf"
+    s3.generate_presigned_url.assert_not_called()
 
 
-def test_generate_inline_url_refuses_unvetted_extension():
+def test_generate_inline_url_signs_inline_disposition_not_attachment(s3):
+    # The whole point of the inline URL: it must render in an iframe, not
+    # trigger a save-as. The response Content-Type is the stored one.
+    url, expires_in = file_storage.generate_inline_url(
+        file_storage.SESSION_FILE_POLICY, "session-files/x/page.html"
+    )
+
+    method, params, signed_expiry = _presign_call(s3)
+    assert method == "get_object"
+    assert params == {
+        "Bucket": file_storage.SESSION_FILE_POLICY.bucket_name,
+        "Key": "session-files/x/page.html",
+        "ResponseContentDisposition": "inline",
+    }
+    assert (url, expires_in) == ("https://files.test/signed", signed_expiry)
+    assert expires_in == file_storage._DOWNLOAD_URL_TTL_SECONDS
+
+
+def test_generate_inline_url_refuses_unvetted_extension(s3):
     # The inline gate is an allow-list precisely because uploads are open:
     # anything nobody vetted downloads instead of rendering as active
-    # content on the document origin. A deny-list would need to predict
+    # content on the storage origin. A deny-list would need to predict
     # every scriptable type a browser might execute.
-    with patch("app.services.file_storage.get_bucket") as get_bucket:
-        with pytest.raises(file_storage.InlinePreviewNotAllowedError):
-            file_storage.generate_inline_url(
-                file_storage.SESSION_FILE_POLICY, "session-files/x/page.xhtml"
-            )
-    get_bucket.assert_not_called()
-
-
-def test_generate_inline_url_refuses_svg():
-    # An SVG served inline on the OSS document origin is stored XSS (SVG can
-    # carry <script>). The single-chokepoint minter must refuse it before
-    # signing, so neither preview endpoint can mint one.
-    with patch("app.services.file_storage.get_bucket") as get_bucket:
-        with pytest.raises(file_storage.InlinePreviewNotAllowedError):
-            file_storage.generate_inline_url(
-                file_storage.SESSION_FILE_POLICY, "session-files/x/diagram.SVG"
-            )
-    # Rejected before any bucket access — case-insensitive on the extension.
-    get_bucket.assert_not_called()
-
-
-def test_generate_download_url_keeps_attachment_disposition():
-    # Guards the distinction from ``generate_inline_url``: the download
-    # button must still save-as, never render inline.
-    bucket = MagicMock()
-    bucket.sign_url.return_value = "https://oss/download"
-
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        file_storage.generate_download_url(
-            file_storage.SESSION_FILE_POLICY, "session-files/x/page.html", "page.html"
+    with pytest.raises(file_storage.InlinePreviewNotAllowedError):
+        file_storage.generate_inline_url(
+            file_storage.SESSION_FILE_POLICY, "session-files/x/page.xhtml"
         )
-
-    params = bucket.sign_url.call_args.kwargs["params"]
-    assert params["response-content-disposition"].startswith("attachment;")
+    s3.generate_presigned_url.assert_not_called()
 
 
-def test_clear_orphan_tag_deletes_object_tagging():
-    bucket = MagicMock()
-    with patch("app.services.file_storage.get_bucket", return_value=bucket):
-        file_storage.clear_orphan_tag(file_storage.SESSION_FILE_POLICY, "session-files/x/y.pdf")
-    bucket.delete_object_tagging.assert_called_once_with("session-files/x/y.pdf")
+def test_generate_inline_url_refuses_svg(s3):
+    # An SVG served inline on the storage origin is stored XSS (SVG can
+    # carry <script>). Refused before signing, case-insensitively.
+    with pytest.raises(file_storage.InlinePreviewNotAllowedError):
+        file_storage.generate_inline_url(
+            file_storage.SESSION_FILE_POLICY, "session-files/x/diagram.SVG"
+        )
+    s3.generate_presigned_url.assert_not_called()
+
+
+def test_generate_download_url_signs_attachment_with_the_given_name(s3):
+    url, expires_in = file_storage.generate_download_url(
+        file_storage.SESSION_FILE_POLICY, "session-files/x/page.html", "报告 1.html"
+    )
+
+    method, params, signed_expiry = _presign_call(s3)
+    assert method == "get_object"
+    assert params["Key"] == "session-files/x/page.html"
+    assert params["ResponseContentDisposition"] == (
+        "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A%201.html"
+    )
+    assert (url, expires_in, signed_expiry) == (
+        "https://files.test/signed",
+        file_storage._DOWNLOAD_URL_TTL_SECONDS,
+        file_storage._DOWNLOAD_URL_TTL_SECONDS,
+    )
+
+
+def test_generate_download_url_honours_a_longer_expiry(s3):
+    week = 7 * 24 * 3600
+    _, expires_in = file_storage.generate_download_url(
+        file_storage.SESSION_FILE_POLICY, "k.pdf", "k.pdf", expires_in=week
+    )
+    assert expires_in == _presign_call(s3)[2] == week
+
+
+def test_presigned_urls_are_signed_for_the_public_endpoint(monkeypatch):
+    # SigV4 signs the host, so a browser URL must be minted by a client on
+    # the host the browser fetches — path-style, since RustFS is.
+    monkeypatch.setattr(file_storage.settings, "s3_endpoint", "http://127.0.0.1:9000")
+    monkeypatch.setattr(file_storage.settings, "s3_public_endpoint", "https://files.example.com")
+    url, _ = file_storage.generate_download_url(
+        file_storage.SESSION_FILE_POLICY, "session-files/x/a.pdf", "a.pdf"
+    )
+
+    bucket = file_storage.SESSION_FILE_POLICY.bucket_name
+    assert url.startswith(f"https://files.example.com/{bucket}/session-files/x/a.pdf?")
+    assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in url
+
+
+def test_head_size_reads_the_content_length(s3):
+    s3.head_object.return_value = {"ContentLength": 42}
+
+    assert file_storage.head_size(file_storage.SESSION_FILE_POLICY, "k") == 42
+    s3.head_object.assert_called_once_with(
+        Bucket=file_storage.SESSION_FILE_POLICY.bucket_name, Key="k"
+    )
+
+
+def test_head_size_maps_a_404_to_object_not_found(s3):
+    # A HEAD 404 has no body, so botocore reports only the status code.
+    s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+
+    with pytest.raises(file_storage.FileObjectNotFoundError) as caught:
+        file_storage.head_size(file_storage.SESSION_FILE_POLICY, "missing")
+    assert caught.value.file_key == "missing"
+
+
+def test_head_size_lets_a_missing_bucket_propagate(s3):
+    # A deployment fault, not a missing upload — though its HEAD 404 looks
+    # the same as a missing key's.
+    s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+    s3.head_bucket.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadBucket")
+
+    with pytest.raises(ClientError) as caught:
+        file_storage.head_size(file_storage.SESSION_FILE_POLICY, "k")
+    assert caught.value.operation_name == "HeadBucket"
+
+
+def test_upload_stores_the_policy_content_type(s3):
+    file_storage.upload(file_storage.SKILL_POLICY, "user_skills/u/a.zip", b"PK")
+
+    s3.put_object.assert_called_once_with(
+        Bucket=file_storage.SKILL_POLICY.bucket_name,
+        Key="user_skills/u/a.zip",
+        Body=b"PK",
+        ContentType="application/zip",
+    )
+
+
+async def test_confirmed_sizes_reports_a_missing_upload(s3):
+    s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+
+    with pytest.raises(FileNotUploadedError, match="was not uploaded"):
+        await file_storage.confirmed_sizes(file_storage.SESSION_FILE_POLICY, ["missing"])
+
+
+async def test_confirmed_sizes_keeps_the_order_given(s3):
+    sizes = {"a": 1, "b": 2}
+    s3.head_object.side_effect = lambda Bucket, Key: {"ContentLength": sizes[Key]}
+
+    assert await file_storage.confirmed_sizes(file_storage.SESSION_FILE_POLICY, ["b", "a"]) == [
+        2,
+        1,
+    ]
 
 
 def test_file_ref_rejects_declared_size_above_cap():

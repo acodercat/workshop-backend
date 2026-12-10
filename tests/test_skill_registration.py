@@ -1,4 +1,4 @@
-"""Registration-level tests for skill uploads — DB and OSS are mocked,
+"""Registration-level tests for skill uploads — DB and storage are mocked,
 so these exercise ``register_skill_bundle``'s dispatch/normalization
 without touching Postgres or object storage. Bundle *parsing* itself is
 covered by ``test_skill_bundle.py``.
@@ -84,7 +84,7 @@ async def test_a_platform_flush_failure_removes_the_upload_and_leaves_the_rollba
         skill_registration.file_storage, "upload", lambda policy, key, data: uploaded.append(key)
     )
     monkeypatch.setattr(
-        skill_registration, "_best_effort_delete_oss", AsyncMock(side_effect=deleted.append)
+        skill_registration, "_best_effort_delete_bundle", AsyncMock(side_effect=deleted.append)
     )
 
     with pytest.raises(RuntimeError, match="flush failed"):

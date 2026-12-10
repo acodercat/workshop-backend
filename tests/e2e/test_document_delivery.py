@@ -1,4 +1,4 @@
-"""End-to-end test: agent generates a document and delivers it via OSS.
+"""End-to-end test: agent generates a document and delivers it via object storage.
 
 For each of PPTX / DOCX / PDF, drive the agent to:
 
@@ -7,7 +7,7 @@ For each of PPTX / DOCX / PDF, drive the agent to:
    ``pdflatex`` / libreoffice — see the worker's
    ``SANDBOX_DESCRIPTION`` for what's pre-installed).
 2. Hand it off to the user via the framework's ``deliver_file`` tool,
-   which the worker translates into an OSS upload + a
+   which the worker translates into a storage upload + a
    :class:`agent_worker.domain.files.FileAsset` riding on the
    ``agent.tool_result.files`` field.
 
@@ -20,11 +20,11 @@ Verifies, in order:
 - **deliver_file actually fired**: at least one tool_use carries
   ``tool == "deliver_file"`` and its result lists a file with the
   expected extension.
-- **The file landed in OSS**: presign a download URL for the file_key
+- **The file landed in storage**: presign a download URL for the file_key
   and range-fetch the first 16 bytes; assert they start with the
   format's magic bytes (``PK`` for the zip-based PPTX/DOCX, ``%PDF-``
   for PDF). This is the only part of the test that proves the bytes
-  the agent generated actually round-tripped through the worker's OSS
+  the agent generated actually round-tripped through the worker's storage
   uploader to a URL the frontend would download from.
 - **Persisted state + cleanup**: session ends in ``COMPLETE`` with
   USER+ASSISTANT messages, then DELETE returns 204 and a follow-up
@@ -165,9 +165,9 @@ async def test_document_generation_and_delivery(
         f"tools_called={called_tools}"
     )
 
-    # 6. The file actually exists in OSS — presign a download URL and
+    # 6. The file actually exists in storage — presign a download URL and
     #    range-fetch the first 16 bytes to verify the format's magic
-    #    bytes. This is the part that proves the worker's OSS upload
+    #    bytes. This is the part that proves the worker's storage upload
     #    + key shape + presign path all line up.
     target = matching[0]
     resp = await http_client.get(
@@ -180,19 +180,19 @@ async def test_document_generation_and_delivery(
     assert resp.status_code == 200, resp.text
     download_url = resp.json()["download_url"]
 
-    # The presigned URL points at the raw OSS endpoint, not the
+    # The presigned URL points at the raw storage endpoint, not the
     # backend — use a fresh httpx client without the bearer header so
-    # OSS doesn't see (and reject) our bearer token in its signed
+    # storage doesn't see (and reject) our bearer token in its signed
     # request validation.
     async with httpx.AsyncClient(timeout=30.0) as raw:
         head_resp = await raw.get(
             download_url,
             headers={"Range": "bytes=0-15"},
         )
-    # OSS returns 206 for a successful Range request, 200 for a full
+    # Storage returns 206 for a successful Range request, 200 for a full
     # GET on a small object — either is fine here.
     assert head_resp.status_code in (200, 206), (
-        f"OSS GET failed: {head_resp.status_code} {head_resp.text!r}"
+        f"Storage GET failed: {head_resp.status_code} {head_resp.text!r}"
     )
     assert head_resp.content.startswith(magic), (
         f"{ext} file at {target['file_key']!r} does not start with "

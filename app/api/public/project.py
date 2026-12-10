@@ -346,7 +346,7 @@ async def delete_project(
     deleted project counts as none (see ``Schedule.project_id``).
 
     The project's files go with it: their rows stay, unreadable behind the
-    deleted project, and their OSS objects stay too, as a deleted session's
+    deleted project, and their stored objects stay too, as a deleted session's
     uploads do.
 
     The project row is locked first, as every write that changes what a
@@ -481,7 +481,7 @@ async def delete_project_file(
 ) -> None:
     """Remove a file — every version of its name — from the project.
 
-    The OSS object stays, as a deleted session's uploads do: another
+    The stored object stays, as a deleted session's uploads do: another
     session or schedule may bind the same key. Editors only.
     """
     project, _ = await project_access.require_project(

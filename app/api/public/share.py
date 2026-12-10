@@ -9,7 +9,7 @@ Four routes, all under ``/shares/{token}``:
 - ``POST /shares/{token}/access-tokens`` — exchange the share password
   for a short-lived view-token (rate-limited to slow brute-force).
 - ``GET  /shares/{token}/files/download-url`` and
-  ``GET  /shares/{token}/files/preview-url`` — mint a presigned OSS URL
+  ``GET  /shares/{token}/files/preview-url`` — mint a presigned storage URL
   (save-as vs inline) for a file the share's session owns, verified via
   ``session_files``. The ``file_key`` rides as a query param, not a path
   segment, so a key containing slashes needs no escaping.
@@ -208,7 +208,7 @@ async def create_share_access_token(
 async def get_share_file_url(
     request: Request,
     token: str,
-    file_key: Annotated[str, Query(description="OSS file key returned from the upload step")],
+    file_key: Annotated[str, Query(description="File key returned from the upload step")],
     filename: Annotated[str, Query(description="Filename for Content-Disposition")],
     credentials: _ShareViewCredentials = None,
     db: AsyncSession = Depends(get_db),
@@ -223,7 +223,7 @@ async def get_share_file_url(
     Authorization gate: same as :func:`get_share`. Additionally
     verifies via ``session_files`` that ``file_key`` is bound to
     ``share.session_id`` — without this, anyone holding a share token
-    could use the share endpoint as an oracle for arbitrary OSS files.
+    could use the share endpoint as an oracle for arbitrary stored files.
     """
     share, session = await _resolve_share(db, token)
     await _require_view_access(share, credentials)
@@ -253,14 +253,14 @@ async def get_share_file_url(
 async def get_share_file_preview_url(
     request: Request,
     token: str,
-    file_key: Annotated[str, Query(description="OSS file key of the HTML deliverable to preview")],
+    file_key: Annotated[str, Query(description="File key of the HTML deliverable to preview")],
     credentials: _ShareViewCredentials = None,
     db: AsyncSession = Depends(get_db),
 ) -> PreviewUrlResponse:
     """Mint a presigned GET URL that renders a shared HTML deliverable inline.
 
     Share-side mirror of :func:`get_preview_url`: ``inline`` disposition
-    so the file loads as a page inside an ``<iframe src>`` on the OSS
+    so the file loads as a page inside an ``<iframe src>`` on the storage
     origin (the iframe-nesting fix), not a save-as. Same authorization
     gate as :func:`get_share_file_url`.
     """

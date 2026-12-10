@@ -5,7 +5,7 @@ A library file is uploaded here or saved from one of the caller's sessions,
 and is theirs alone until they publish it; then every signed-in user may
 open it and reference it, and still only its owner changes it. The rules —
 one live file per name, what a save checks and in what order — live in :mod:`app.services.library.files`. An
-upload's bytes go to OSS through ``POST /sessions/upload-url``, as a
+upload's bytes go to storage through ``POST /sessions/upload-url``, as a
 message attachment's and a project file's do; this surface only records
 the result.
 """

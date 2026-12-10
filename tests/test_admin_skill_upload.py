@@ -5,7 +5,7 @@ the response: that a same-named upload *replaces* instead of failing,
 that the displaced bundle key is logged, and that
 uploading is not publishing.
 
-OSS is stubbed — the object store is not what these assert. Bundle
+Storage is stubbed — the object store is not what these assert. Bundle
 parsing is real, so the fixtures are real zips.
 """
 

@@ -220,6 +220,30 @@ uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 - **先部署再发布**：旧代码（服务器后端、worker）不认得没有 URL 的连接器，有人连上这种连接器后，旧后端列他的连接器会出错。所以服务器后端和 worker 都换上新代码之前，不要发布这些目录项，本地也不要去连。
 - **部署共用授权流程那一版（`composio_grants`）时**：进行中的授权（邮箱和应用连接器）存在 Redis 里的键名变了，部署那一刻正停在授权页的用户回来会看到「授权已过期」，重新连接即可；旧键 10 分钟后自然过期。
 
+## office-prod 对象存储（RustFS）
+
+office-prod 的文件（会话附件、交付物、项目与资料库文件、会议录音、技能包）存在 RustFS 1.0.7（S3 兼容），不再用阿里云 OSS；发布的站点（`oss_preview_domain`）不变。旧数据不迁移。
+
+- **寻址**：path-style（`endpoint/bucket/key`），不要设 `RUSTFS_SERVER_DOMAINS`；签名 SigV4，region `us-east-1`。
+- **两个桶**：`agent-files`（文件）和 `agent-skills`（技能包），部署前建好（`mc mb` 或 boto3 `create_bucket`）。
+- **换掉默认的 `rustfsadmin` 密钥**：`RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`。
+- **公网地址**：nginx 给 RustFS 一个 HTTPS 域名，且和应用**不同源**（如 `files.<域名>`）——内联预览的 HTML 在这个源上渲染，同源就能冒充应用。它必须公网可达：Office Online 会直接拉签名 URL。nginx 不要改写 `Host`（SigV4 签了它），`client_max_body_size` 不小于上传上限。
+- **CORS**：`RUSTFS_CORS_ALLOWED_ORIGINS=<应用的源>`，如 `https://office.example.com`。浏览器会带 `Content-Type` 直接 PUT，并 GET / HEAD / Range 读文件。
+- **后端 `.env`**：
+
+```bash
+s3_endpoint=http://127.0.0.1:9000          # 后端自己访问 RustFS 的地址
+s3_access_key_id=…
+s3_secret_access_key=…
+s3_public_endpoint=https://files.<域名>     # 浏览器拿到的签名 URL 用这个 host
+# s3_region=us-east-1
+# s3_document_bucket=agent-files
+# s3_skill_bucket=agent-skills
+```
+
+- 签名 URL 只对签它的 host 和方法有效：用内网地址签的 URL 换成公网 host 会 403，GET 签的 URL 拿去 HEAD 也是 403。
+- 已知问题：RustFS 1.0.7 起 GET 变慢（rustfs/rustfs#10137），大文件下载和预览要留意，升级前看这个 issue 的进展。
+
 ## 更新 worker（只在 agent-worker 有改动时）
 
 ```bash

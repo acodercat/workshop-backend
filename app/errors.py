@@ -579,19 +579,6 @@ class FileNotOwnedError(AppError):
     error_type = "file_not_owned"
 
 
-class FileRetentionFailedError(AppError):
-    """Object storage would not take an upload off the orphan-reaping rule.
-
-    Raised only where keeping the file is a precondition of the save: a
-    project file may not be read for weeks, and one still tagged when the
-    ~1-day lifecycle rule runs is deleted underneath a project that reports
-    it added. 502 — the storage service failed, and the same request can
-    simply be sent again."""
-
-    status_code = status.HTTP_502_BAD_GATEWAY
-    error_type = "file_retention_failed"
-
-
 # ── Experts ─────────────────────────────────────────────────────────────────
 
 

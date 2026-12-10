@@ -14,7 +14,6 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.errors import (
-    FileRetentionFailedError,
     LibraryFileNameConflictError,
     LibraryFileNotFoundError,
     LibraryFilePublishedError,
@@ -187,7 +186,7 @@ def steps(monkeypatch):
     """Everything ``add`` calls around its own logic, recording the order
     into the database double's ``steps``."""
     # ``scalar`` answers which file has the name: none here.
-    state = SimpleNamespace(refuse_clear=False, db=_Db(None))
+    state = SimpleNamespace(db=_Db(None))
 
     async def owned(_db, *, user_id, file_keys):
         state.db.steps.append("owned")
@@ -196,26 +195,20 @@ def steps(monkeypatch):
         state.db.steps.append("sized")
         return [123 for _ in keys]
 
-    async def clear(_policy, keys):
-        state.db.steps.append("cleared")
-        if state.refuse_clear:
-            raise FileRetentionFailedError("storage refused")
-
     monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
-    monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
     return state
 
 
 class TestAdd:
-    async def test_an_upload_is_checked_sized_and_written_then_kept(self, steps) -> None:
+    async def test_an_upload_is_checked_sized_and_written(self, steps) -> None:
         file = await library_files.add(steps.db, 7, _upload())
 
-        assert steps.db.steps == ["owned", "sized", "flushed", "cleared"]
+        assert steps.db.steps == ["owned", "sized", "flushed"]
         assert steps.db.added == [file]
         assert file.origin is LibraryFileOrigin.UPLOAD
         assert file.origin_session_id is None
-        # OSS's size, never the client's.
+        # Storage's size, never the client's.
         assert (file.user_id, file.size_bytes) == (7, 123)
 
     async def test_a_meeting_is_an_upload_listed_as_a_meeting(self, steps) -> None:
@@ -232,8 +225,6 @@ class TestAdd:
             await library_files.add(steps.db, 7, _upload("a.md"))
         assert held.deleted_at is None
         assert steps.db.added == []
-        # Clearing the tag cannot be taken back, so the refusal comes first.
-        assert "cleared" not in steps.db.steps
         (sql,) = steps.db.statements
         assert "library_file.user_id = 7" in sql
         assert "library_file.filename = 'a.md'" in sql
@@ -246,7 +237,7 @@ class TestAdd:
 
         assert held.deleted_at is not None
         # Gone before the new file is written, for the one-name index.
-        assert steps.db.steps == ["owned", "sized", "flushed", "flushed", "cleared"]
+        assert steps.db.steps == ["owned", "sized", "flushed", "flushed"]
         assert steps.db.added == [file]
         assert file.published_at is None
         # The replaced file's glossary, if it was one, goes with it.
@@ -336,15 +327,8 @@ class TestAdd:
         assert file.filename == "a" * 252 + ".md"
 
     async def test_a_save_of_the_name_that_landed_first_is_a_conflict(self, steps) -> None:
-        # Clearing the tag cannot be taken back, so the index refuses first.
         steps.db.refusal = refusal("uq_library_file_user_id_filename_live")
         with pytest.raises(LibraryFileNameConflictError):
-            await library_files.add(steps.db, 7, _upload())
-        assert "cleared" not in steps.db.steps
-
-    async def test_storage_refusing_to_keep_it_fails_the_save(self, steps) -> None:
-        steps.refuse_clear = True
-        with pytest.raises(FileRetentionFailedError):
             await library_files.add(steps.db, 7, _upload())
 
 

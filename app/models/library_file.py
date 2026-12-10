@@ -2,7 +2,7 @@
 
 A library file is one the user chose to keep — uploaded on the library's
 page, or saved from a session or a meeting — as against the files that pile up in
-sessions on their own. Rows reference an OSS object by ``file_key`` rather
+sessions on their own. Rows reference a stored object by ``file_key`` rather
 than copying it, as ``session_files`` and ``project_file`` do: the object
 is stored once and may be bound many times, and nothing deletes it, so a
 file saved from a session outlives that session.
@@ -83,7 +83,7 @@ class LibraryFile(Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_key: Mapped[str] = mapped_column(String, nullable=False)
     mime_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # What OSS reported when the file was saved, never a client's claim: the
+    # What storage reported when the file was saved, never a client's claim: the
     # upload quota sums this column.
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     origin: Mapped[LibraryFileOrigin] = mapped_column(

@@ -171,7 +171,7 @@ def normalize_bundle(data: bytes) -> bytes:
     own headers to the worker, and a header understating its entry — with a
     CRC forged to match the part it declares — passes every check made here.
 
-    Also ensures all bundles in OSS share one layout regardless of how the
+    Also ensures all bundles in storage share one layout regardless of how the
     user zipped them, so the worker and frontend never need to handle
     wrapper dirs — or Finder's ``__MACOSX/`` tree, which is the archiver's,
     not the skill's.

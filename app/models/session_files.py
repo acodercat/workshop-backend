@@ -1,4 +1,4 @@
-"""SessionFile — first-class binding between an OSS file_key and the
+"""SessionFile — first-class binding between a storage file_key and the
 session that owns it.
 
 Backs file-download authorization: every file_key the backend will
@@ -90,7 +90,7 @@ class SessionFile(Base):
     user_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=True
     )
-    # The OSS object. Keys are globally unique by construction (user uploads
+    # The stored object. Keys are globally unique by construction (user uploads
     # use ``session-files/{uuid4}/...`` — older rows still have the legacy
     # ``documents/...`` prefix; tool outputs use
     # ``outputs/{session_uuid}/{tool_use_id}/{idx}_{filename}``), but a key

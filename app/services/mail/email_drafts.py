@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import oss2
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -468,7 +468,7 @@ async def _read_attachments(
                 for attachment in attachments
             )
         )
-    except oss2.exceptions.OssError as error:
+    except (BotoCoreError, ClientError) as error:
         raise EmailAttachmentUnavailableError(
             f"Could not read an attachment: {type(error).__name__}"
         ) from error

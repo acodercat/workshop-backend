@@ -1,6 +1,6 @@
 """Pure-function tests for the skill-bundle validator + parser.
 
-No DB / no OSS — exercises :func:`app.services.skill_bundle.parse_bundle`
+No DB / no storage — exercises :func:`app.services.skill_bundle.parse_bundle`
 (metadata extraction) and :func:`validate_zip_structure` (safety guards
 that the endpoint must run before any decompression) over in-memory
 zips. Covers each rejection path explicitly so a future relaxation
