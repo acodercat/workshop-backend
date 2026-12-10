@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     # to it: the browser and the frontend proxy hold a backend-issued token
     # and never a Meeting credential.
     meeting_service_url: str = Field(
-        default="https://hkmeeting.net",
+        default="https://hkmeeting.ai",
         description=(
             "Origin of the Meeting service. Also the ``issuer`` every identity "
             "it vouches for is filed under, so repointing it at a different "
@@ -177,7 +177,7 @@ class Settings(BaseSettings):
         # one canonical form: https, no path, no trailing slash.
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.netloc or url != f"https://{parts.netloc}":
-            raise ValueError("must be a bare https origin, e.g. https://hkmeeting.net")
+            raise ValueError("must be a bare https origin, e.g. https://hkmeeting.ai")
         return url
 
     meeting_app_id: str = Field(

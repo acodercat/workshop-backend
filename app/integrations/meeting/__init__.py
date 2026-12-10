@@ -1,4 +1,4 @@
-"""The Meeting service (hkmeeting.net): its HTTP protocol, and only that.
+"""The Meeting service (hkmeeting.ai): its HTTP protocol, and only that.
 
 - :mod:`.transport` — sessions, headers, the response envelope, cookie
   rotation. Every call goes through it.
