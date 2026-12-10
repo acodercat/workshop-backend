@@ -163,15 +163,11 @@ async def record_cancel_request(
     stop at once; this is what delivers it when that message is lost —
     pub/sub keeps nothing for a subscriber that is reconnecting.
 
-    The caller runs this after it has committed and released the session's
-    row lock: the worker's terminal write locks the turn and then the
-    session, so writing the turn while holding the session deadlocks the
-    two. In that gap the turn can end and the session's next one start, so
-    the stop is fenced on the id read under the lock (:func:`running_turn_id`)
-    and on ``RUNNING``. Returns whether it was recorded; ``False`` means the
-    turn has ended, and the caller must not publish either — the channel is
-    the session's, and the next turn's worker would take the stop. Does not
-    commit.
+    Called after the session's row lock is released (the worker locks the
+    turn, then the session), so it is fenced on the id read under that lock.
+    Returns whether it was recorded; ``False`` means the turn has ended, and
+    the caller must not publish either, or the next turn would take the
+    stop. Does not commit.
     """
     result = await db.execute(
         update(SessionTurn)

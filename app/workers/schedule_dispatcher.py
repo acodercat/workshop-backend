@@ -372,11 +372,8 @@ async def _process_one(
 def _session_title(prompt: str) -> str:
     """The name the session an occurrence creates starts with.
 
-    A schedule has no title of its own — its prompt is what identifies it —
-    but the session lands in the user's sidebar beside typed ones, and an
-    untitled row there is a row they cannot pick out. So the prompt's first
-    line names it (:func:`~app.services.session.title.title_from_first_line`)
-    until :func:`_rename` replaces it with a summary.
+    The prompt's first line, until :func:`_rename` replaces it with a
+    summary.
     """
     return title_from_first_line(prompt) or _UNTITLED_SESSION
 
