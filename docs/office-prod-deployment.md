@@ -22,6 +22,7 @@ worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与
 | 后端 | `/root/office-prod/backend`，分支 `office-prod` | uvicorn :8015（2 workers）+ 后台进程，`scripts/deploy.sh` 管理 |
 | 前端 | `/root/office-prod/frontend`，分支 `office-prod` | Next :3315，`serve.sh` 管理；`.env.production` 只有 `BACKEND_API_URL=http://127.0.0.1:8015` |
 | 对象存储 | RustFS 1.0.7，systemd 服务 `rustfs` | 配置 `/etc/default/rustfs`，数据 `/data/rustfs0`；桶 `office-files`（文件）、`office-skills`（技能包）、`office-sites`（发布的站点，对象匿名只读） |
+| WhatsApp 桥 | Docker，`backend/deploy/whatsapp-bridge` | WAHA，`127.0.0.1:3080`，账号数据在 `sessions/` |
 | nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-s3.conf`、`office-sites.conf`、`elb-real-ip.conf` |
 | 数据库 | 华为云 RDS PostgreSQL 18，库 `office` | 只有华为云 VPC 内可达 |
 | Redis | 华为云 DCS，db 0 | 只有华为云 VPC 内可达，免密 |
@@ -124,6 +125,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 | `/root/office-temp.conf.bak-20261210` | 上限改为 200M 之前的应用 nginx 配置 |
 | `/root/backend.env.bak-20261210-domain` | 回调地址改为 office.hkgai.ai 之前的后端 `.env` |
 | `/root/office-sites.conf.bak-20261210-port` | 站点配置改监听 80 之前（8081） |
+| `/root/backend.env.bak-20261210-im` | 打开 IM 网关、接上 WhatsApp 桥之前的后端 `.env` |
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
 | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
@@ -147,6 +149,18 @@ cd /root/office-prod/backend && uv run python -m scripts.create_invite_code --un
 ```
 
 2026-12-10 发了一个不限次数、不过期的初始码（码本身不写在这里，查库 `select code from invite_code where note='初始注册码'`）。以后要按批次发码就加 `--max-uses=N`。用户注册后各自有推荐码。Meeting 那边的邀请码是后端配置 `meeting_invitation_code`（`GR283K`），注册时自动带上，用户看不到。
+
+## IM 机器人（2026-12-10 开启）
+
+微信、企业微信、WhatsApp 三个平台都已开放。IM 网关在后端的后台进程里运行（`im_gateway_enabled=true`），负责维持各个账号的连接。生产库只有这一套后端在连，所以只能在这里开网关。
+
+WhatsApp 要经过同机的 WAHA 桥，按 `deploy/whatsapp-bridge/README.md` 部署：
+
+- **Docker**：用 Ubuntu 源里的 `docker.io` 和 `docker-compose-v2`，systemd 开机自启；容器的重启策略是 `unless-stopped`。
+- **桥**：在 `/root/office-prod/backend/deploy/whatsapp-bridge` 目录里 `docker compose up -d`，镜像 `devlikeapro/waha:gows-2026.11.1`，只监听 `127.0.0.1:3080`。
+- **密钥**：桥的 `.env` 只存密钥的 SHA-512，原始密钥在后端 `.env` 的 `im_whatsapp_bridge_api_key` 里；`im_whatsapp_bridge_url=http://127.0.0.1:3080`。
+- **`sessions/` 就是所有已绑定的 WhatsApp 账号**，要和数据库一起备份；丢了所有用户都得重新扫码。它和 `.env` 都已被 git 忽略。
+- **检查**：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/api/server/version` 返回 401；带 `X-Api-Key` 头时返回版本号和 `"engine":"GOWS"`。后台进程日志里有 `im gateway: ENABLED`。
 
 ## 上线前还要做的
 
