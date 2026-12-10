@@ -96,7 +96,7 @@ async def register_skill_bundle(
     # Upload to storage under a user-scoped key, then INSERT the row in a
     # try/except that compensates the upload if the INSERT fails (DB
     # constraint, race, transient error). Without this an
-    # ``IntegrityError`` would leave an orphan bundle paying for storage
+    # ``IntegrityError`` would leave a leftover bundle in storage
     # forever.
     #
     # The key's filename segment is **derived** — parsed name + canonical
@@ -172,8 +172,7 @@ async def register_platform_skill_bundle(
     **Flushes but does not commit** — the caller owns the commit. A flush
     failure compensates the storage upload and re-raises, leaving the rollback
     to that caller like every other failure; a failure in the caller's
-    *commit* leaves the object for bucket lifecycle to collect, which is the
-    accepted trade (the alternative is deleting an object a concurrent turn
+    *commit* leaves the object in place, which is the accepted trade (the alternative is deleting an object a concurrent turn
     may be staging).
 
     The previous bundle object is **left in storage** on a replace, for that
@@ -366,9 +365,8 @@ async def _best_effort_delete_bundle(bundle_key: str) -> None:
     """Compensating delete after a failed register_skill DB write.
 
     Failures here are logged and swallowed — the DB rolled back, so
-    the user-visible state is "upload didn't happen"; an orphan stored
-    object is only a storage-cost issue and should be picked up by a
-    bucket lifecycle rule.
+    the user-visible state is "upload didn't happen"; a leftover object
+    only costs storage.
     """
     try:
         await asyncio.to_thread(file_storage.delete, SKILL_POLICY, bundle_key)

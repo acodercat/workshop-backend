@@ -273,8 +273,8 @@ async def delete_skill(
     """Delete a skill row and best-effort drop its stored bundle.
 
     The storage delete is intentionally outside the DB transaction: a
-    stale stored object (DB row gone, bundle remains) costs only storage;
-    a missing stored object with a live DB row would corrupt the worker's
+    leftover object (DB row gone, bundle remains) costs only storage;
+    a missing object with a live DB row would corrupt the worker's
     staging step. Order: DB first, then storage.
 
     The object is kept while a queued or running turn pins it: a pick
