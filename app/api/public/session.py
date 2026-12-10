@@ -1330,8 +1330,8 @@ async def interrupt_with_queued_message(
 ):
     """Stop the running turn and send this waiting message as the next one.
 
-    409 ``session_idle`` when no turn runs: there is nothing to stop, and
-    the client sends the message as it would any other. A running turn is
+    409 ``session_idle`` when no turn runs: there is nothing to stop; the
+    message stays queued, and the client stands down the turn it showed. A running turn is
     stopped the way ``POST …/cancel`` stops one — the queue is held, an
     unclaimed turn is cancelled here, a claimed one is signalled — and the
     message is marked ``interrupt`` so the dispatcher sends it once the

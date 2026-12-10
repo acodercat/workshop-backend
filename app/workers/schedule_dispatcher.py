@@ -414,7 +414,11 @@ async def _rename(
             session = (
                 await db.execute(
                     update(Session)
-                    .where(Session.id == session_id, Session.title == _session_title(prompt))
+                    .where(
+                        Session.id == session_id,
+                        Session.deleted_at.is_(None),
+                        Session.title == _session_title(prompt),
+                    )
                     # A name is not activity: the session keeps its place.
                     .values(title=title, updated_at=Session.updated_at)
                     .returning(Session)

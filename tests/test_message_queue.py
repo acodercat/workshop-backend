@@ -523,7 +523,7 @@ class TestInterrupt:
         assert result.message.id == queued.id
 
     async def test_with_nothing_running_there_is_nothing_to_interrupt(self, monkeypatch) -> None:
-        # The client sends it as an ordinary message instead.
+        # The message stays queued; the client stands its view down.
         queued = _queued(1)
         db = await self._interrupt(monkeypatch, status=SessionStatus.COMPLETE, queued=queued)
 
