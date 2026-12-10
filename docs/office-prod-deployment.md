@@ -138,6 +138,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 ## 上线前还要做的
 
 1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net`、`office-sites.hkgai.net` 解析到 ELB，ELB 用这三个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
-2. **worker 网络**：HKGAI-sandbox（出口 103.1.34.132）要能访问 RDS 5432、Redis 6379、RustFS 9000；通了之后启动 worker，智能体任务才能运行。若走的不是 `189.1.243.8:9000`，改 worker 的 `s3_endpoint`。
+2. **worker 网络**（2026-12-10 已打通）：PostgreSQL 与 Redis 经中转 `10.33.7.186` 的 5432 / 6379，RustFS 经 `https://office-s3.hkgai.net`；worker `.env` 的 `db_uri`、`redis_url`、`s3_endpoint` 已按此填写（改前的备份 `.env.bak-20261210-relay`）。剩下的只是启动 worker：`bash scripts/restart_all.sh`。
 3. **以后换成正式域名 `office.hkgai.net`**：改后端四个回调地址、nginx `server_name`（RustFS CORS 已包含它）。
 4. 后端 `.env` 里从测试环境带来一条「rotate these」的 TODO，指大模型密钥曾写在源码里，生产可考虑换一把。
