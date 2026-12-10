@@ -1221,6 +1221,10 @@ async def create_queued_message(
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)
+    # Its files are bound only when it goes out, which may be days away.
+    await file_storage.retain(
+        file_storage.SESSION_FILE_POLICY, [file_ref.file_key for file_ref in body.files]
+    )
     await db.flush()
     # ``steer`` is derived, so the database answers it — before the commit,
     # while the row is still this transaction's alone.

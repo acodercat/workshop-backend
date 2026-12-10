@@ -97,7 +97,7 @@ async def test_bind_session_files_inserts_each_new_key_once(stub_head_size) -> N
     session_id = uuid4()
     db = _Db()
 
-    await bind_session_files(
+    bound = await bind_session_files(
         db,
         session_id=session_id,
         user_id=7,
@@ -105,6 +105,8 @@ async def test_bind_session_files_inserts_each_new_key_once(stub_head_size) -> N
     )
 
     assert [obj.file_key for obj in db.added] == ["documents/a", "documents/b"]
+    # The keys the caller retains once nothing else can refuse the message.
+    assert bound == ["documents/a", "documents/b"]
     assert all(isinstance(obj, SessionFile) for obj in db.added)
     assert all(obj.session_id == session_id for obj in db.added)
     # The owner is denormalized onto every row from the session.
@@ -164,7 +166,7 @@ async def test_bind_session_files_skips_key_already_bound_to_same_session(
 ) -> None:
     db = _Db(bound_here=["documents/a"])
 
-    await bind_session_files(
+    bound = await bind_session_files(
         db,
         session_id=uuid4(),
         user_id=7,
@@ -172,6 +174,7 @@ async def test_bind_session_files_skips_key_already_bound_to_same_session(
     )
 
     assert db.added == []
+    assert bound == []
 
 
 async def test_bind_session_files_lets_an_owner_rebind_in_another_session(
@@ -291,6 +294,14 @@ async def test_files_are_bound_before_the_user_row_is_locked(run_enqueue) -> Non
     steps = await run_enqueue(AsyncMock())
 
     assert steps.index("bind_session_files") < steps.index("reserve_for_turn")
+
+
+async def test_bound_files_are_retained_after_every_refusal(run_enqueue) -> None:
+    # A refused message must leave its uploads to expire; retaining them
+    # first would keep them forever, unreferenced.
+    steps = await run_enqueue(AsyncMock())
+
+    assert steps.index("retain") > steps.index("reserve_for_turn")
 
 
 class TestSchema:

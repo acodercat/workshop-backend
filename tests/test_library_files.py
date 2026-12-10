@@ -195,8 +195,12 @@ def steps(monkeypatch):
         state.db.steps.append("sized")
         return [123 for _ in keys]
 
+    async def retained(_policy, keys):
+        state.db.steps.append("retained")
+
     monkeypatch.setattr(session_files, "assert_files_owned_by", owned)
     monkeypatch.setattr(file_storage, "confirmed_sizes", sizes)
+    monkeypatch.setattr(file_storage, "retain", retained)
     return state
 
 
@@ -204,7 +208,7 @@ class TestAdd:
     async def test_an_upload_is_checked_sized_and_written(self, steps) -> None:
         file = await library_files.add(steps.db, 7, _upload())
 
-        assert steps.db.steps == ["owned", "sized", "flushed"]
+        assert steps.db.steps == ["owned", "sized", "flushed", "retained"]
         assert steps.db.added == [file]
         assert file.origin is LibraryFileOrigin.UPLOAD
         assert file.origin_session_id is None
@@ -225,6 +229,8 @@ class TestAdd:
             await library_files.add(steps.db, 7, _upload("a.md"))
         assert held.deleted_at is None
         assert steps.db.added == []
+        # Refused before the upload is retained: it is left to expire.
+        assert "retained" not in steps.db.steps
         (sql,) = steps.db.statements
         assert "library_file.user_id = 7" in sql
         assert "library_file.filename = 'a.md'" in sql
@@ -237,7 +243,7 @@ class TestAdd:
 
         assert held.deleted_at is not None
         # Gone before the new file is written, for the one-name index.
-        assert steps.db.steps == ["owned", "sized", "flushed", "flushed"]
+        assert steps.db.steps == ["owned", "sized", "flushed", "flushed", "retained"]
         assert steps.db.added == [file]
         assert file.published_at is None
         # The replaced file's glossary, if it was one, goes with it.

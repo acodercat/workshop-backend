@@ -235,7 +235,12 @@ office-prod 的文件（会话附件、交付物、项目与资料库文件、�
 - **两个桶**：`agent-files`（文件）和 `agent-skills`（技能包），部署前建好（`mc mb` 或 boto3 `create_bucket`）。
 - **换掉默认的 `rustfsadmin` 密钥**：`RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`。
 - **公网地址**：nginx 给 RustFS 一个 HTTPS 域名，且和应用**不同源**（如 `files.<域名>`）——内联预览的 HTML 在这个源上渲染，同源就能冒充应用。它必须公网可达：Office Online 会直接拉签名 URL。nginx 不要改写 `Host`（SigV4 签了它），`client_max_body_size` 不小于上传上限。
-- **CORS**：`RUSTFS_CORS_ALLOWED_ORIGINS=<应用的源>`，如 `https://office.example.com`。浏览器会带 `Content-Type` 直接 PUT，并 GET / HEAD / Range 读文件。
+- **CORS**：`RUSTFS_CORS_ALLOWED_ORIGINS=<应用的源>`，如 `https://office.example.com`。浏览器会带 `Content-Type` 和 `x-amz-tagging` 两个请求头直接 PUT，并 GET / HEAD / Range 读文件。RustFS 用环境变量配的 CORS 回 `Access-Control-Allow-Headers: *`，两个头都放行；前面若有 nginx 自己答预检，也要放行 `x-amz-tagging`。
+- **孤儿上传清理**：浏览器上传的对象带 `lifecycle=orphan` 标签，被会话、排队消息、项目、资料库、录音或反馈引用时后端去掉标签；桶的生命周期规则一天后删掉仍带标签的对象，并清理一天未完成的分片上传。建桶后跑一次（可重复跑，会整体替换该桶的生命周期配置并打印结果）：
+
+```bash
+uv run python -m scripts.setup_bucket_lifecycle
+```
 - **后端 `.env`**：
 
 ```bash
