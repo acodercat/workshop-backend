@@ -109,7 +109,7 @@ class UploadPolicy:
     allowed_types: dict[str, str]
 
 
-# Session file uploads (any extension, 100 MiB cap). The
+# Session file uploads (any extension, capped by ``max_file_bytes``). The
 # ``key_prefix`` matches the ``SessionFile`` DB model. Pre-existing
 # objects keep their ``documents/...`` keys — file_storage operations
 # read full keys from the DB and never parse the prefix, so the two
