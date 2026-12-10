@@ -7,15 +7,14 @@ turn only when it goes out, through the same ``queue_user_message`` a message
 sent to an idle session takes; while it only waits, nothing is reserved and
 nothing is bound.
 
-Or its owner steers the session's open turn with it (``steer_turn_id``):
-its files are bound to the session and its skills resolved then
-(``skill_snapshots``), and the worker takes it into that turn before the
-agent's next model call. The request is for that turn alone: once it ends
-untaken, the message waits as any other.
+Or its owner interrupts the running turn with it (``interrupt``): the
+turn is stopped and this message goes out as the next one, rather than
+waiting for the turn to finish.
 
-Or its owner interrupts that turn with it (``interrupt``): the turn is
-stopped and this message goes out as the next one, rather than waiting
-for the turn to finish or being taken into it.
+The steer columns (``steer_turn_id``, ``steer_taken``, ``skill_snapshots``)
+are what is left of steering, which had the worker take a message into the
+running turn before the agent's next model call. Nothing writes a steer any
+more; the worker's take still reads them, until a migration drops them.
 
 Not a ``session_turn`` status: that table is the worker's claim contract,
 and a row the user can still take back is no turn yet.
@@ -35,16 +34,14 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
-    exists,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, column_property, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
 from app.models.session import THINKING_EFFORT_LENGTH, ThinkingEffort, thinking_effort_check
-from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
 
 
 class QueuedMessage(Base):
@@ -65,7 +62,7 @@ class QueuedMessage(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # ``FileRef`` dicts, as on ``session_turn.files``. Not bound to the
-    # session until the message goes out, or is marked to steer.
+    # session until the message goes out.
     files: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,
@@ -109,14 +106,6 @@ class QueuedMessage(Base):
     # clears this.
     interrupt: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
-    )
-    # Whether the message is still to reach that turn: it has not ended.
-    # Derived, so a turn that ends untaken leaves nothing to clear.
-    steer: Mapped[bool] = column_property(
-        exists().where(
-            SessionTurn.id == steer_turn_id,
-            SessionTurn.status.in_(OPEN_TURN_STATUSES),
-        )
     )
     # ``skills`` resolved when the owner steered with this message, as
     # ``session_turn.skills`` snapshots them — the worker takes a steered

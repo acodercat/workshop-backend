@@ -38,6 +38,7 @@ from app.models.user import User
 from app.rate_limit import limiter
 
 SESSION_ID = uuid.uuid4()
+TURN_ID = 31
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +65,8 @@ def _app(monkeypatch, status: SessionStatus, redis) -> TestClient:
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(session_api, "hold_queue", AsyncMock())
-    monkeypatch.setattr(session_api, "record_cancel_request", AsyncMock())
+    monkeypatch.setattr(session_api, "running_turn_id", AsyncMock(return_value=TURN_ID))
+    monkeypatch.setattr(session_api, "record_cancel_request", AsyncMock(return_value=True))
 
     app = FastAPI()
     install_error_handlers(app)
@@ -158,7 +160,12 @@ def test_stopping_a_running_session_holds_its_queue(monkeypatch):
     client = _app(monkeypatch, SessionStatus.RUNNING, redis)
     client.app.dependency_overrides[get_db] = lambda: db
     session_api.hold_queue.side_effect = lambda *_args: calls.append("hold")
-    session_api.record_cancel_request.side_effect = lambda *_args, **_kwargs: calls.append("record")
+
+    async def record(*_args, **_kwargs) -> bool:
+        calls.append("record")
+        return True
+
+    session_api.record_cancel_request.side_effect = record
 
     response = client.post(f"/sessions/{SESSION_ID}/cancel")
 
@@ -168,7 +175,10 @@ def test_stopping_a_running_session_holds_its_queue(monkeypatch):
     # here and the hold.
     assert session_api._get_or_404.await_args.kwargs == {"for_update": True}
     session_api.hold_queue.assert_awaited_once_with(db, SESSION_ID)
-    assert calls == ["hold", "record", "commit", "publish"]
+    # The hold commits, releasing the session's row, before the turn is
+    # written: the worker's terminal write locks the turn and then the
+    # session, and the other order can deadlock the two.
+    assert calls == ["hold", "commit", "record", "commit", "publish"]
 
 
 def test_a_running_turns_stop_is_recorded_on_it(monkeypatch):
@@ -180,9 +190,26 @@ def test_a_running_turns_stop_is_recorded_on_it(monkeypatch):
 
     client.post(f"/sessions/{SESSION_ID}/cancel")
 
+    # By the id read under the lock: the session's next turn is not this
+    # stop's to touch.
+    session_api.running_turn_id.assert_awaited_once_with(db, SESSION_ID)
     session_api.record_cancel_request.assert_awaited_once_with(
-        db, session_id=SESSION_ID, reason=TerminationReason.USER_CANCELLED
+        db, turn_id=TURN_ID, reason=TerminationReason.USER_CANCELLED
     )
+
+
+def test_a_turn_that_ended_before_the_stop_is_not_signalled(monkeypatch):
+    """Between the commit that releases the session and the stop, the turn
+    can end and the session's next one start. The cancel channel is the
+    session's, so a publish then would stop that next turn."""
+    redis = AsyncMock()
+    client = _app(monkeypatch, SessionStatus.RUNNING, redis)
+    session_api.record_cancel_request.return_value = False
+
+    response = client.post(f"/sessions/{SESSION_ID}/cancel")
+
+    assert response.status_code == 202
+    redis.publish.assert_not_awaited()
 
 
 def test_a_failed_publish_is_not_an_error(monkeypatch):

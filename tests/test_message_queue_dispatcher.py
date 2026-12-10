@@ -292,9 +292,9 @@ async def test_an_interrupt_at_the_running_task_cap_keeps_its_flag(monkeypatch) 
 
 
 async def test_an_interrupt_goes_out_before_the_ordinary_queue(monkeypatch) -> None:
-    # The same session can match both scans once its turn completed and
-    # the hold was cleared by nothing — the armed message, not the head,
-    # is the one that goes, and it goes once.
+    # Arming an interrupt holds the queue, so the ordinary scan should not
+    # select that session as well. Should it, the armed message, not the
+    # head, is the one that goes, and it goes once.
     armed, ordinary = uuid4(), uuid4()
     interrupt_attempts: list = []
     ordinary_attempts: list = []

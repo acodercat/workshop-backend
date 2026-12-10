@@ -48,7 +48,7 @@ UPDATE matching zero rows.
 import logging
 import uuid
 
-from sqlalchemy import or_, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
@@ -135,28 +135,50 @@ async def fail_abandoned_turn(
     return True
 
 
+async def running_turn_id(db: AsyncSession, session_id: uuid.UUID) -> int | None:
+    """The id of the session's claimed (``RUNNING``) turn, if it has one.
+
+    A plain read, which takes no lock: the stop endpoints call it under the
+    session's row lock, and locking the turn there would invert the order
+    the worker's terminal write takes (turn, then session).
+    """
+    return await db.scalar(
+        select(SessionTurn.id).where(
+            SessionTurn.session_id == session_id,
+            SessionTurn.status == SessionTurnStatus.RUNNING,
+        )
+    )
+
+
 async def record_cancel_request(
     db: AsyncSession,
     *,
-    session_id: uuid.UUID,
+    turn_id: int,
     reason: TerminationReason,
-) -> None:
-    """Record a stop for the session's running turn (``cancel_reason``).
+) -> bool:
+    """Record a stop for the claimed turn ``turn_id`` (``cancel_reason``).
 
     Its worker reads the column with each lease renewal and stops the turn.
     The ``cancel:*`` publish the caller sends after committing delivers the
     stop at once; this is what delivers it when that message is lost —
-    pub/sub keeps nothing for a subscriber that is reconnecting. Runs in the
-    caller's transaction without committing.
+    pub/sub keeps nothing for a subscriber that is reconnecting.
+
+    The caller runs this after it has committed and released the session's
+    row lock: the worker's terminal write locks the turn and then the
+    session, so writing the turn while holding the session deadlocks the
+    two. In that gap the turn can end and the session's next one start, so
+    the stop is fenced on the id read under the lock (:func:`running_turn_id`)
+    and on ``RUNNING``. Returns whether it was recorded; ``False`` means the
+    turn has ended, and the caller must not publish either — the channel is
+    the session's, and the next turn's worker would take the stop. Does not
+    commit.
     """
-    await db.execute(
+    result = await db.execute(
         update(SessionTurn)
-        .where(
-            SessionTurn.session_id == session_id,
-            SessionTurn.status == SessionTurnStatus.RUNNING,
-        )
+        .where(SessionTurn.id == turn_id, SessionTurn.status == SessionTurnStatus.RUNNING)
         .values(cancel_reason=reason)
     )
+    return bool(result.rowcount)  # type: ignore[attr-defined]  # UPDATE returns a CursorResult
 
 
 async def cancel_unclaimed_turn(

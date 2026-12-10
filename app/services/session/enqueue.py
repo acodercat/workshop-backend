@@ -46,7 +46,7 @@ from typing import Any
 from uuid import UUID
 
 import redis.asyncio as aioredis
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
@@ -383,16 +383,23 @@ async def queue_user_message(
 
 
 async def _release_held_queue(db: AsyncSession, session_id: UUID) -> None:
-    """Release the session's message queue if the dispatcher held it.
+    """Release the session's message queue if it was held, and drop any
+    interrupt still armed on it.
 
     A held queue waits for the session's next turn to start, which is this
-    one; it now waits on this turn and moves on if it completes. See
-    ``app/workers/message_queue_dispatcher.py``.
+    one; it now waits on this turn and moves on if it completes. An
+    interrupt asked for the message to go out after the turn it stopped;
+    this turn started first, so the request is spent — left armed, it would
+    stop nothing and send the message ahead of the queue once this turn
+    ends. See ``app/workers/message_queue_dispatcher.py``.
     """
     await db.execute(
         update(QueuedMessage)
-        .where(QueuedMessage.session_id == session_id, QueuedMessage.held_at.is_not(None))
-        .values(held_at=None)
+        .where(
+            QueuedMessage.session_id == session_id,
+            or_(QueuedMessage.held_at.is_not(None), QueuedMessage.interrupt),
+        )
+        .values(held_at=None, interrupt=False)
     )
 
 
@@ -557,8 +564,7 @@ async def filter_invokable_skills(
     *,
     official_only: bool = False,
 ) -> list[dict[str, str | int]]:
-    """Return immutable snapshots of the skills the user can invoke this turn
-    — at enqueue, or when they steer a running turn with a queued message.
+    """Return immutable snapshots of the skills the user can invoke this turn.
 
     Each element is ``{"id", "name", "bundle_key"}`` — pinned to the
     skill row that existed then so the worker loads the

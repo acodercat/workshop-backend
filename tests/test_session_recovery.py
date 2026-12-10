@@ -96,17 +96,25 @@ async def test_session_flip_is_running_guarded() -> None:
 # --- record_cancel_request (the stop a running turn's worker reads back) ---
 
 
-async def test_a_requested_stop_is_recorded_on_the_running_turn_only() -> None:
+async def test_a_requested_stop_is_recorded_on_that_turn_while_it_runs() -> None:
     db = _FakeDb(rowcounts=[1])
-    session_id = uuid.uuid4()
 
-    await record_cancel_request(db, session_id=session_id, reason=TerminationReason.USER_CANCELLED)
+    assert await record_cancel_request(db, turn_id=31, reason=TerminationReason.USER_CANCELLED)
 
     sql = compiled_sql(db.statements[0])
     assert "cancel_reason='user_cancelled'" in sql
+    # That turn, not the session's: written after the session's lock is
+    # released, by when the session may be running its next turn.
+    assert "session_turn.id = 31" in sql
     # A PENDING turn is cancelled outright instead (cancel_unclaimed_turn);
     # a terminal one is not the request's to touch.
     assert "status = 'RUNNING'" in sql
+
+
+async def test_a_turn_that_has_ended_records_no_stop() -> None:
+    db = _FakeDb(rowcounts=[0])
+
+    assert not await record_cancel_request(db, turn_id=31, reason=TerminationReason.USER_CANCELLED)
 
 
 # --- cancel_unclaimed_turn (user stops a turn still PENDING in the queue) ---

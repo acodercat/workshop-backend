@@ -292,28 +292,7 @@ async def _dispatch_interrupt(session_id: UUID, redis: aioredis.Redis) -> bool:
         queued = await _interrupt_message(db, session_id)
         if queued is None:
             return False
-        # Read now: a failed attempt is rolled back, which expires the row.
-        queued_id = queued.id
-        try:
-            await dispatch_queued_message(db, redis, session, queued)
-        except ConcurrentTaskLimitError:
-            raise
-        except Exception as failure:
-            await db.rollback()
-            await _hold(db, queued_id, clear_interrupt=True)
-            if isinstance(failure, AppError):
-                logger.info(
-                    "message queue: session %s interrupt held — %s",
-                    session_id,
-                    failure.error_type,
-                )
-            else:
-                logger.exception(
-                    "message queue: session %s interrupt held — send failed",
-                    session_id,
-                )
-            return False
-        return True
+        return await _send_or_hold(db, redis, session, queued)
 
 
 async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
@@ -339,27 +318,35 @@ async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
         queue = await list_queued_messages(db, session_id)
         if not queue:
             return False
-        head = queue[0]
-        # Read now: a failed attempt is rolled back, which expires the row.
-        head_id = head.id
-
         if await _turn_awaits_answer(db, session_id):
-            await _hold(db, head_id)
+            await _hold(db, queue[0].id)
             return False
-        try:
-            await dispatch_queued_message(db, redis, session, head)
-        except ConcurrentTaskLimitError:
-            raise
-        except Exception as failure:
-            await db.rollback()
-            await _hold(db, head_id)
-            # A refusal is an ordinary answer; anything else is a fault to see.
-            if isinstance(failure, AppError):
-                logger.info("message queue: session %s held — %s", session_id, failure.error_type)
-            else:
-                logger.exception("message queue: session %s held — send failed", session_id)
-            return False
-        return True
+        return await _send_or_hold(db, redis, session, queue[0])
+
+
+async def _send_or_hold(
+    db: AsyncSession, redis: aioredis.Redis, session: Session, queued: QueuedMessage
+) -> bool:
+    """Send ``queued`` on, or hold the queue at it when the send is refused
+    or fails. Returns whether it went out. Raises
+    :class:`ConcurrentTaskLimitError`, with nothing changed: congestion
+    holds nothing."""
+    # Read now: a failed attempt is rolled back, which expires both rows.
+    session_id, queued_id = session.id, queued.id
+    try:
+        await dispatch_queued_message(db, redis, session, queued)
+    except ConcurrentTaskLimitError:
+        raise
+    except Exception as failure:
+        await db.rollback()
+        await _hold(db, queued_id)
+        # A refusal is an ordinary answer; anything else is a fault to see.
+        if isinstance(failure, AppError):
+            logger.info("message queue: session %s held — %s", session_id, failure.error_type)
+        else:
+            logger.exception("message queue: session %s held — send failed", session_id)
+        return False
+    return True
 
 
 async def _turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
@@ -379,17 +366,16 @@ async def _turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
     )
 
 
-async def _hold(db: AsyncSession, queued_message_id: int, *, clear_interrupt: bool = False) -> None:
+async def _hold(db: AsyncSession, queued_message_id: int) -> None:
     """Hold the queue at this message until the session's next turn starts.
 
-    ``clear_interrupt`` also drops the flag: a refused interrupt must not
-    be tried again every tick. The running-task cap does not come through
-    here, so its flag stays.
+    Its interrupt, if it had one, is dropped too: a refused interrupt must
+    not be tried again every tick. The running-task cap does not come
+    through here, so its flag stays.
     """
-    values: dict[str, object] = {"held_at": func.now()}
-    if clear_interrupt:
-        values["interrupt"] = False
     await db.execute(
-        update(QueuedMessage).where(QueuedMessage.id == queued_message_id).values(**values)
+        update(QueuedMessage)
+        .where(QueuedMessage.id == queued_message_id)
+        .values(held_at=func.now(), interrupt=False)
     )
     await db.commit()
