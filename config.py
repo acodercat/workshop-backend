@@ -216,7 +216,7 @@ class Settings(BaseSettings):
     # user never sees it: the invite code they type is this app's own
     # (``invite_code`` table), checked and redeemed here. Empty sends none.
     meeting_invitation_code: str = Field(
-        default="1DY6AS",
+        default="GR283K",
         description="The invitation code every registration presents to Meeting",
     )
     meeting_request_timeout_seconds: float = Field(
