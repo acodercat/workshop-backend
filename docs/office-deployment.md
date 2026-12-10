@@ -249,17 +249,9 @@ s3_public_endpoint=https://files.<域名>     # 浏览器拿到的签名 URL 用
 - 签名 URL 只对签它的 host 和方法有效：用内网地址签的 URL 换成公网 host 会 403，GET 签的 URL 拿去 HEAD 也是 403。
 - 已知问题：RustFS 1.0.7 起 GET 变慢（rustfs/rustfs#10137），大文件下载和预览要留意，升级前看这个 issue 的进展。
 
-## office-prod 生产环境（2026-12-10 首次部署）
+## office-prod 生产环境
 
-- **机器**：`ssh office-prod`（189.1.243.8，经 HKGAI-jump），Ubuntu 24.04。RustFS 1.0.7 是 systemd 服务 `rustfs`，配置在 `/etc/default/rustfs`，桶 `office-files` / `office-skills`。
-- **代码**：`/root/office-prod/{backend,frontend}`，都在 `office-prod` 分支，用各仓库的只读 deploy key 拉（`~/.ssh/config` 的 `github-backend` / `github-frontend`）。
-- **后端**：`cd /root/office-prod/backend && git pull --ff-only && PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy`，`curl 127.0.0.1:8015/api/v1/me` 应为 401。库是华为云 RDS 的 `office`，Redis 是华为云 DCS 的 db 0。
-- **前端**：`cd /root/office-prod/frontend && git pull --ff-only`；锁文件变了先 `npx -y npm@12.2.0 ci --registry=https://registry.npmmirror.com`，再 `PORT=3315 ./serve.sh deploy`，看 `/api/release`。
-- **nginx**：nginx.org 版，`/etc/nginx/conf.d/`：`office-temp.conf`（应用，`office-temp.hkgai.net`）与 `office-s3.conf`（RustFS，`office-s3.hkgai.net`），都监听 8081，负载均衡做 TLS。不要在这台机器上跑前端的 `deploy/install.sh`。
-- **worker**：HKGAI-sandbox 的 `~/sandbox/agent-workers/office-prod/agent-worker`，`../axon` 软链到 `office/axon`，与测试 worker 共用沙箱服务（回收只看自己库里的行）。
-- **平台技能**：首次部署时从测试库导入 48 个（原 id、原 key）；桶生命周期已由 `scripts/setup_bucket_lifecycle.py` 配好。
-- **对象存储地址**：浏览器拿到的签名 URL 用 `s3_public_endpoint=https://office-s3.hkgai.net`；RustFS 的 CORS 放行 `https://office-temp.hkgai.net` 与 `https://office.hkgai.net`。
-- **待办**：两个域名的解析与负载均衡；worker 机器到 RDS / Redis / RustFS 的网络，通了再启动 worker；四个 OAuth 回调地址等正式域名定下再填。
+见 [office-prod-deployment.md](office-prod-deployment.md)。
 
 ## 更新 worker（只在 agent-worker 有改动时）
 

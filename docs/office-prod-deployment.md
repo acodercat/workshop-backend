@@ -1,0 +1,130 @@
+# office-prod 生产环境部署记录
+
+2026-12-10 首次部署。本文记录生产环境的组成、当时的部署步骤，以及之后怎么更新。测试环境（office-test）见 [office-deployment.md](office-deployment.md)，两套环境互不共用数据。
+
+文中不写任何密码与密钥：它们只在各机器的 `.env` / `/etc/default/rustfs` 里。
+
+## 拓扑
+
+```
+浏览器 ─HTTPS→ 华为云 ELB（TLS）─HTTP→ office-prod:8081 nginx
+                                        ├─ office-temp.hkgai.net → 前端 :3315 → 后端 :8015
+                                        └─ office-s3.hkgai.net   → RustFS :9000
+
+后端 ── 华为云 RDS（库 office）、华为云 DCS Redis（db 0）、RustFS（127.0.0.1:9000）
+worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与测试 worker 共用
+```
+
+| 组件 | 位置 | 说明 |
+|---|---|---|
+| 机器 | `ssh office-prod`（189.1.243.8，经 HKGAI-jump） | Ubuntu 24.04，8 核 / 30G；内网 IP 192.168.22.17 |
+| 后端 | `/root/office-prod/backend`，分支 `office-prod` | uvicorn :8015（2 workers）+ 后台进程，`scripts/deploy.sh` 管理 |
+| 前端 | `/root/office-prod/frontend`，分支 `office-prod` | Next :3315，`serve.sh` 管理；`.env.production` 只有 `BACKEND_API_URL=http://127.0.0.1:8015` |
+| 对象存储 | RustFS 1.0.7，systemd 服务 `rustfs` | 配置 `/etc/default/rustfs`，数据 `/data/rustfs0`；桶 `office-files`（文件）、`office-skills`（技能包） |
+| nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-s3.conf`、`elb-real-ip.conf` |
+| 数据库 | 华为云 RDS PostgreSQL 18，库 `office` | 只有华为云 VPC 内可达 |
+| Redis | 华为云 DCS，db 0 | 只有华为云 VPC 内可达，免密 |
+| worker | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker`，分支 `office-prod` | `../axon` 软链到 `../office/axon`，与测试 worker 共用 axon |
+
+## 首次部署做了什么
+
+### 1. 代码
+
+- 三个仓库的 `office-prod` 分支：文件存储从阿里云 OSS 换成 S3（RustFS，boto3、path-style、SigV4）；worker 的 `publish_site` 仍走 OSS。
+- 孤儿上传按 S3 标准做法清理：浏览器直传签上 `x-amz-tagging: lifecycle=orphan`，文件被引用时去掉标签；`office-files` 的生命周期规则删除仍带标签、超过 1 天的对象，并清理 1 天未完成的分片上传。
+- Meeting 服务地址改为 `https://hkmeeting.ai`。
+
+### 2. 机器准备
+
+- 装了 Node 22（NodeSource）、uv（装到 `/usr/local/bin`）、nginx（后改为 nginx.org 版本）。
+- 为 `workshop-backend`、`workshop-frontend` 各加了一把**只读** deploy key，私钥在 `/root/.ssh/deploy_{backend,frontend}`，`/root/.ssh/config` 里的别名是 `github-backend` / `github-frontend`。
+
+### 3. 后端
+
+1. `git clone -b office-prod github-backend:acodercat/workshop-backend.git /root/office-prod/backend`
+2. `.env` 以测试环境后端为底，改动如下：
+   - `db_uri`、`redis_url` 指向华为云 RDS / DCS；
+   - 去掉 `oss_*`，加 `s3_endpoint=http://127.0.0.1:9000`、`s3_public_endpoint=https://office-s3.hkgai.net`、`s3_access_key_id`、`s3_secret_access_key`、`s3_document_bucket=office-files`、`s3_skill_bucket=office-skills`；
+   - `meeting_service_url=https://hkmeeting.ai`；
+   - 新生成 `secret_key` 与 `identity_` / `im_` / `mcp_credential_encryption_key`（worker 用同样的 identity 与 mcp 两把）；
+   - 四个回调地址指向 `https://office-temp.hkgai.net`：`/api/connectors/oauth/callback`、`/api/connectors/client-metadata`、`/api/mail-accounts/callback`、`/api/connectors/composio/callback`；
+   - `im_gateway_enabled=false`，不配 WhatsApp 桥；
+   - 大模型、SMTP、Composio 沿用测试环境的配置。
+3. `uv sync`，`uv run alembic upgrade head`（空库，建到 `a4d8c1e07b36`）。
+4. 平台技能：从测试库导出 `user_id IS NULL` 的 48 行 `skill`（原 id），技能包从 OSS `axon-skills` 按原 key 复制到 `office-skills` 并核对大小，再把 `skill.id` 序列设到最大值。用户数据一概不迁。
+5. `uv run python -m scripts.setup_bucket_lifecycle` 给 `office-files` 装上生命周期规则。
+6. `PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy`。
+
+### 4. 前端
+
+```bash
+git clone -b office-prod github-frontend:acodercat/workshop-frontend.git /root/office-prod/frontend
+cd /root/office-prod/frontend
+echo 'BACKEND_API_URL=http://127.0.0.1:8015' > .env.production
+npx -y npm@12.2.0 ci --registry=https://registry.npmmirror.com   # 锁文件需要 npm 12
+PORT=3315 ./serve.sh deploy
+```
+
+### 5. RustFS 与 nginx
+
+- RustFS 的 IAM 用户 `office` 只对 `office-*` 桶有权限。
+- `RUSTFS_CORS_ALLOWED_ORIGINS="https://office-temp.hkgai.net,https://office.hkgai.net"`，改完要 `systemctl restart rustfs`。
+- `office-temp.conf`：应用，SSE 两个接口不缓冲、超时 24 小时；`client_max_body_size 200M`，与 200 MiB 的上传上限一致。
+- `office-s3.conf`：按 RustFS 的 nginx 指南，原样透传 `Host`（SigV4 签了它），上传下载不缓冲、不限大小。
+- 两个站点都监听 8081，`X-Forwarded-Proto` 固定为 https（TLS 在 ELB 上结束）。**不要在这台机器上跑前端的 `deploy/install.sh`**，它会写入冲突的 nginx 配置。
+
+### 6. worker
+
+```bash
+cd ~/sandbox/agent-workers && mkdir office-prod && cd office-prod
+ln -s ../office/axon axon
+git clone -b office-prod git@github-agent-worker:acodercat/agent-worker.git agent-worker
+cd agent-worker && cp ../../office/agent-worker/models.toml . && uv sync
+```
+
+`.env` 以测试 worker 为底：库与 Redis 换成生产的，去掉 `oss_document_bucket_name`，加 `s3_*`（`s3_endpoint=http://189.1.243.8:9000`），`meeting_service_url` 与两把加密密钥同后端；`publish_site` 用的 `oss_*` 与 `preview_domain` 保留。
+
+与测试 worker 共用沙箱服务没有冲突：sandbox reaper 只回收自己库里记录的沙箱，PID 文件在各自目录的 `run/` 下。
+
+**尚未启动**：worker 机器目前连不上生产 RDS / Redis / RustFS。
+
+## 日常更新
+
+```bash
+# 后端
+ssh office-prod
+cd /root/office-prod/backend && git pull --ff-only && PORT=8015 WORKERS=2 bash scripts/deploy.sh deploy
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8015/api/v1/me     # 401
+
+# 前端（锁文件变了先跑上面的 npm ci）
+cd /root/office-prod/frontend && git pull --ff-only && PORT=3315 ./serve.sh deploy
+curl -s http://127.0.0.1:3315/api/release                                    # 当前提交
+
+# worker（在 HKGAI-sandbox 上）
+export PATH=$HOME/.local/bin:$PATH
+cd ~/sandbox/agent-workers/office-prod/agent-worker && git pull --ff-only && uv sync
+bash scripts/restart_all.sh
+```
+
+不经过 DNS 的整体检查（在 office-prod 上）：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-temp.hkgai.net' http://127.0.0.1:8081/   # 200
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://127.0.0.1:8081/health/live   # 200
+```
+
+## 备份（首次部署时留下的）
+
+| 文件 | 内容 |
+|---|---|
+| `/root/backend.env.bak-20261210` | 填回调地址之前的后端 `.env` |
+| `/root/office-temp.conf.bak-20261210` | 上限改为 200M 之前的应用 nginx 配置 |
+| `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
+| `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
+
+## 上线前还要做的
+
+1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net` 解析到 ELB，ELB 用这两个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
+2. **worker 网络**：HKGAI-sandbox（出口 103.1.34.132）要能访问 RDS 5432、Redis 6379、RustFS 9000；通了之后启动 worker，智能体任务才能运行。若走的不是 `189.1.243.8:9000`，改 worker 的 `s3_endpoint`。
+3. **以后换成正式域名 `office.hkgai.net`**：改后端四个回调地址、nginx `server_name`（RustFS CORS 已包含它）。
+4. 后端 `.env` 里从测试环境带来一条「rotate these」的 TODO，指大模型密钥曾写在源码里，生产可考虑换一把。
