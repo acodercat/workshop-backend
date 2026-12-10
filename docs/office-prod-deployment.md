@@ -135,6 +135,16 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 - **代价**：站点里不能用根路径引用（`/assets/...`），`publish_site` 发布前检查并拒绝；也不能用 localStorage、cookie、IndexedDB。
 - **配置**：worker `.env` 有 `s3_site_bucket=office-sites`、`site_base_url=https://office-sites.hkgai.net`，没有任何 `oss_*`；后端 `.env` 有 `site_base_url=https://office-sites.hkgai.net`。
 
+## 邀请码
+
+在 office 注册要填 office 自己的邀请码（和 Meeting 无关）。生产环境没有管理后台，所以首个系统码用脚本发：
+
+```bash
+cd /root/office-prod/backend && uv run python -m scripts.create_invite_code --unlimited --note="初始注册码"
+```
+
+2026-12-10 发了一个不限次数、不过期的初始码（码本身不写在这里，查库 `select code from invite_code where note='初始注册码'`）。以后要按批次发码就加 `--max-uses=N`。用户注册后各自有推荐码。Meeting 那边的邀请码是后端配置 `meeting_invitation_code`（`GR283K`），注册时自动带上，用户看不到。
+
 ## 上线前还要做的
 
 1. **DNS 与 ELB**：`office-temp.hkgai.net`、`office-s3.hkgai.net`、`office-sites.hkgai.net` 解析到 ELB，ELB 用这三个域名的证书做 HTTPS，转发到 189.1.243.8:8081（安全组放行 8081）。做完这一步网页就能打开、登录、上传与预览文件。
