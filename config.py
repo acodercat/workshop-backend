@@ -594,7 +594,6 @@ class Settings(BaseSettings):
     # row's slug rather than storing it, so a host change can't strand
     # stale columns.
     site_base_url: str = Field(
-        default="https://office-sites.hkgai.net",
         description="Origin serving published sites, e.g. https://office-sites.hkgai.net",
     )
 
