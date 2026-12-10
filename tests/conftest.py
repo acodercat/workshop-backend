@@ -40,6 +40,7 @@ _TEST_DEFAULTS = {
     "s3_endpoint": "http://storage.test",
     "s3_access_key_id": "test-s3-key-id",
     "s3_secret_access_key": "test-s3-secret",
+    "site_base_url": "https://sites.test",
     "llm_base_url": "https://test.llm.example.com/v1",
     "llm_api_key": "test-llm-key",
     # A well-formed Fernet key (``Settings`` refuses anything else at boot),
