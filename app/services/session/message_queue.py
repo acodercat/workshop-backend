@@ -3,8 +3,9 @@
 A message sent while a turn runs waits as a ``queued_message`` row (see
 :mod:`app.models.queued_message`). This module holds the rules about the
 queue that are more than a query: which rows are still waiting, what
-sending one on means, what steering the running turn with one means, and
-when a finished turn is waiting on the user rather than on the queue.
+sending one on means, what steering the running turn with one means, what
+interrupting that turn so one goes out next means, and when a finished
+turn is waiting on the user rather than on the queue.
 Adding, reordering and deleting are plain row edits and live with the
 endpoints.
 
@@ -162,6 +163,40 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     await db.refresh(queued, ["steer"])
     await db.commit()
     await retain_bound_files(session.id, newly_bound_keys)
+
+
+async def mark_interrupt(db: AsyncSession, session_id: UUID, queued: QueuedMessage) -> bool:
+    """Mark ``queued`` to go out once the session is not running, and no
+    other message of the session. Clears any steer on it, so the worker
+    does not take it into the turn that is about to be stopped.
+
+    Returns whether the row was still waiting. A turn that took it between
+    the read and this update leaves it to that turn: there is nothing to
+    arm, and the caller does not stop the turn on the strength of a
+    message it no longer holds. Does not commit. ``queued`` is expired
+    when this marks it, so the caller reads it back before answering.
+    """
+    await db.execute(
+        update(QueuedMessage)
+        .where(QueuedMessage.session_id == session_id, QueuedMessage.id != queued.id)
+        .values(interrupt=False)
+    )
+    marked = await db.execute(
+        update(QueuedMessage)
+        .where(
+            QueuedMessage.id == queued.id,
+            QueuedMessage.session_id == session_id,
+            waiting(),
+        )
+        .values(interrupt=True, steer_turn_id=None, steer_taken=False)
+        .returning(QueuedMessage.id)
+    )
+    if marked.scalar_one_or_none() is None:
+        return False
+    # The update above does not refresh the identity map, and a later flush
+    # of the stale object would write the flag back off.
+    db.expire(queued)
+    return True
 
 
 def awaits_answer(blocks: list[dict[str, Any]]) -> bool:

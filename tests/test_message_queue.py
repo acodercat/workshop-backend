@@ -467,3 +467,188 @@ class TestHoldQueue:
         assert "WHERE queued_message.session_id = " in sql
         assert statement.compile().params["session_id_1"] == session_id
         db.commit.assert_not_awaited()
+
+
+class _ScriptedDb:
+    """Records statements. The second one is the mark, and ``found`` is what
+    its ``RETURNING`` yields — ``None`` when the message was no longer waiting."""
+
+    def __init__(self, found: int | None) -> None:
+        self.statements: list = []
+        self.found = found
+        self.expired = False
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        found = self.found if len(self.statements) > 1 else None
+        return SimpleNamespace(scalar_one_or_none=lambda: found)
+
+    def expire(self, _queued) -> None:
+        self.expired = True
+
+
+class TestMarkInterrupt:
+    async def test_marks_that_message_and_clears_every_other(self) -> None:
+        queued = _queued(4)
+        db = _ScriptedDb(found=4)
+
+        assert await message_queue.mark_interrupt(db, queued.session_id, queued)
+
+        cleared, marked = (compiled_sql(statement) for statement in db.statements)
+        assert "interrupt=false" in cleared
+        assert f"queued_message.id != {queued.id}" in cleared
+        # Still waiting, and no longer steered into the turn being stopped.
+        assert "interrupt=true" in marked
+        assert "steer_turn_id=NULL" in marked or "steer_turn_id=null" in marked
+        assert "steer_taken=false" in marked
+        assert "queued_message.steer_taken" in marked
+        assert db.expired
+
+    async def test_one_the_turn_already_took_is_not_marked(self) -> None:
+        queued = _queued(4, steer_taken=True)
+        db = _ScriptedDb(found=None)
+
+        assert not await message_queue.mark_interrupt(db, queued.session_id, queued)
+
+        assert not db.expired
+
+
+def compiled_sql(statement) -> str:
+    from tests.compiled_sql import compiled_sql as compile_statement
+
+    return compile_statement(statement)
+
+
+class TestInterrupt:
+    async def _interrupt(self, monkeypatch, *, status: SessionStatus, queued: QueuedMessage):
+        db = _endpoint_db(monkeypatch, status=status, queue=[])
+        monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
+        self.session = endpoint._get_or_404.return_value
+        self.order: list[str] = []
+
+        async def mark(_db, _session_id, _queued) -> bool:
+            self.order.append("mark")
+            return self.marked
+
+        async def hold(_db, _session_id) -> None:
+            self.order.append("hold")
+
+        async def unclaimed(_db, *, session_id) -> bool:
+            self.order.append("unclaimed")
+            return self.was_unclaimed
+
+        async def record(_db, *, session_id, reason) -> None:
+            self.order.append("record")
+            self.reason = reason
+
+        self.dispatch = AsyncMock()
+        self.publish_status = AsyncMock()
+        monkeypatch.setattr(endpoint, "mark_interrupt", mark)
+        monkeypatch.setattr(endpoint, "hold_queue", hold)
+        monkeypatch.setattr(endpoint, "cancel_unclaimed_turn", unclaimed)
+        monkeypatch.setattr(endpoint, "record_cancel_request", record)
+        monkeypatch.setattr(endpoint, "dispatch_queued_message", self.dispatch)
+        monkeypatch.setattr(endpoint, "publish_session_status", self.publish_status)
+        self.redis = AsyncMock()
+        self.marked = True
+        self.was_unclaimed = False
+
+        async def refresh(obj, _attribute_names=None) -> None:
+            # What the database would read back: the mark, and ``steer``
+            # derived. A transient row has neither until then.
+            obj.interrupt = True
+            obj.__dict__["steer"] = False
+
+        db.refresh = refresh
+
+        async def commit() -> None:
+            self.order.append("commit")
+
+        db.commit = commit
+        return db
+
+    async def test_a_running_turn_is_stopped_and_the_message_marked(self, monkeypatch) -> None:
+        from app.models.session_turn import TerminationReason
+
+        queued = _queued(1, steer_turn_id=9)
+        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
+
+        result = await endpoint.interrupt_with_queued_message.__wrapped__(
+            request=None,
+            session_id=self.session.id,
+            queued_message_id=queued.id,
+            db=db,
+            redis=self.redis,
+            current_user=SimpleNamespace(id=7),
+        )
+
+        # The mark commits, and drops the session lock, before the claimed
+        # turn is stopped: the worker's terminal write locks the turn and
+        # then the session, and the other order deadlocks.
+        assert self.order == ["mark", "hold", "unclaimed", "commit", "record", "commit"]
+        assert self.reason is TerminationReason.USER_CANCELLED
+        self.dispatch.assert_not_awaited()
+        self.redis.publish.assert_awaited_once()
+        assert result.sent is False
+        assert result.stopped is False
+        assert result.message is not None
+        assert result.message.id == queued.id
+        assert result.message.interrupt is True
+
+    async def test_an_unclaimed_turn_is_cancelled_here(self, monkeypatch) -> None:
+        # No worker will send ``agent.stopped``, so the answer says the
+        # turn is already stopped and the client stands its stream down.
+        queued = _queued(1)
+        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
+        self.was_unclaimed = True
+
+        result = await endpoint.interrupt_with_queued_message.__wrapped__(
+            request=None,
+            session_id=self.session.id,
+            queued_message_id=queued.id,
+            db=db,
+            redis=self.redis,
+            current_user=SimpleNamespace(id=7),
+        )
+
+        assert self.order == ["mark", "hold", "unclaimed", "commit"]
+        self.redis.publish.assert_not_awaited()
+        self.publish_status.assert_awaited_once()
+        assert result.stopped is True
+        assert result.message is not None
+        assert result.message.id == queued.id
+
+    async def test_with_nothing_running_the_message_goes_out_now(self, monkeypatch) -> None:
+        queued = _queued(1)
+        db = await self._interrupt(monkeypatch, status=SessionStatus.COMPLETE, queued=queued)
+
+        result = await endpoint.interrupt_with_queued_message.__wrapped__(
+            request=None,
+            session_id=self.session.id,
+            queued_message_id=queued.id,
+            db=db,
+            redis=self.redis,
+            current_user=SimpleNamespace(id=7),
+        )
+
+        assert self.order == []
+        self.dispatch.assert_awaited_once_with(db, self.redis, self.session, queued)
+        assert result.sent is True
+        assert result.message is None
+
+    async def test_one_the_turn_already_took_is_not_found(self, monkeypatch) -> None:
+        queued = _queued(1)
+        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
+        self.marked = False
+
+        with pytest.raises(QueuedMessageNotFoundError):
+            await endpoint.interrupt_with_queued_message.__wrapped__(
+                request=None,
+                session_id=self.session.id,
+                queued_message_id=queued.id,
+                db=db,
+                redis=self.redis,
+                current_user=SimpleNamespace(id=7),
+            )
+
+        assert self.order == ["mark"]

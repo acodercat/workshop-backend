@@ -92,6 +92,7 @@ from app.schemas.session import (
     MessageQueuedResponse,
     MessageResponse,
     QueuedMessageCreate,
+    QueuedMessageInterruptResponse,
     QueuedMessageOrder,
     QueuedMessageResponse,
     SessionCreate,
@@ -137,6 +138,7 @@ from app.services.session.message_queue import (
     dispatch_queued_message,
     hold_queue,
     list_queued_messages,
+    mark_interrupt,
     queue_is_moving,
     steer_open_turn,
     waiting,
@@ -1345,6 +1347,79 @@ async def steer_with_queued_message(
     queued = await _queued_message_or_404(db, session_id, queued_message_id)
     await steer_open_turn(db, session, queued)
     return queued
+
+
+@router.post(
+    "/sessions/{session_id}/queued-messages/{queued_message_id}/interrupt",
+    response_model=QueuedMessageInterruptResponse,
+)
+@limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
+async def interrupt_with_queued_message(
+    request: Request,
+    session_id: uuid.UUID,
+    queued_message_id: int,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+    current_user: User = Depends(authenticate_and_get_user),
+):
+    """Stop the running turn and send this waiting message as the next one.
+
+    Nothing running: there is nothing to stop, so the message goes out now,
+    as ``POST …/dispatch`` would. A running turn is stopped the way
+    ``POST …/cancel`` stops one — the queue is held, an unclaimed turn is
+    cancelled here, a claimed one is signalled — and the message is marked
+    ``interrupt`` so the dispatcher sends it once the session is no longer
+    running. The request does not itself send it: the stop is asynchronous,
+    and a send during ``RUNNING`` is refused.
+
+    The mark is this message alone. Its steer, if it had one, is cleared,
+    so the worker does not take it into the turn being stopped. One the
+    turn already took is 404, and the turn is left running.
+
+    A claimed turn's ``cancel_reason`` is written only after this request
+    commits and drops the session row lock. The worker's terminal write
+    locks the turn and then the session; writing the turn while this
+    request still holds the session deadlocks the two.
+    """
+    session = await _get_or_404(db, session_id, current_user.id, for_update=True)
+    queued = await _queued_message_or_404(db, session_id, queued_message_id)
+    if session.status != SessionStatus.RUNNING:
+        await dispatch_queued_message(db, redis, session, queued)
+        return QueuedMessageInterruptResponse(sent=True)
+    if not await mark_interrupt(db, session.id, queued):
+        raise QueuedMessageNotFoundError("Queued message not found.")
+    await hold_queue(db, session.id)
+    # An unclaimed turn has no worker in a terminal write, so cancelling it
+    # under the session lock does not invert the worker's lock order. A
+    # claimed turn does: that stop is the next transaction, below.
+    unclaimed = await cancel_unclaimed_turn(db, session_id=session.id)
+    await db.refresh(queued)
+    await db.commit()
+    if not unclaimed:
+        await record_cancel_request(
+            db, session_id=session.id, reason=TerminationReason.USER_CANCELLED
+        )
+        await db.commit()
+        try:
+            await redis.publish(
+                cancel_channel(str(session_id)),
+                TerminationReason.USER_CANCELLED.value,
+            )
+        except RedisError:
+            logger.warning(
+                "interrupt: publish failed for session %s; the worker reads the stop "
+                "with its next lease renewal",
+                session_id,
+                exc_info=True,
+            )
+        return QueuedMessageInterruptResponse(message=queued)
+    await publish_session_status(
+        redis,
+        user_id=current_user.id,
+        session_id=session_id,
+        status=SessionStatus.CANCELLED,
+    )
+    return QueuedMessageInterruptResponse(stopped=True, message=queued)
 
 
 @router.post(

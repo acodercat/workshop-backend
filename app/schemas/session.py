@@ -375,8 +375,26 @@ class QueuedMessageResponse(BaseModel):
     # the agent's next model call. For that turn alone: false again once it
     # ends without taking the message.
     steer: bool
+    # The owner asked to stop the running turn and send this message next.
+    # True until it goes out, or the send is refused.
+    interrupt: bool
 
     model_config = {"from_attributes": True}
+
+
+class QueuedMessageInterruptResponse(BaseModel):
+    """Body of ``POST …/queued-messages/{id}/interrupt``.
+
+    ``sent`` means the message has already gone out as the next turn —
+    nothing was running. Otherwise ``message`` is the row, marked, and the
+    dispatcher sends it once the turn has stopped. ``stopped`` means that
+    turn was cancelled in this request (it had not been claimed), so no
+    ``agent.stopped`` is coming and the client stands its stream down.
+    """
+
+    sent: bool = False
+    stopped: bool = False
+    message: QueuedMessageResponse | None = None
 
 
 class MessageQueuedResponse(BaseModel):

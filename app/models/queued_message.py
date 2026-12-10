@@ -13,6 +13,10 @@ its files are bound to the session and its skills resolved then
 agent's next model call. The request is for that turn alone: once it ends
 untaken, the message waits as any other.
 
+Or its owner interrupts that turn with it (``interrupt``): the turn is
+stopped and this message goes out as the next one, rather than waiting
+for the turn to finish or being taken into it.
+
 Not a ``session_turn`` status: that table is the worker's claim contract,
 and a row the user can still take back is no turn yet.
 """
@@ -97,6 +101,13 @@ class QueuedMessage(Base):
     # That turn has taken it (the worker's write): off the queue while the
     # turn runs (``app.services.session.message_queue.waiting``).
     steer_taken: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false"), default=False
+    )
+    # The owner asked to stop the running turn and send this message next.
+    # The dispatcher sends it once the session is not RUNNING, even while
+    # the queue is held. One row of a session at a time: arming another
+    # clears this.
+    interrupt: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
     )
     # Whether the message is still to reach that turn: it has not ended.
