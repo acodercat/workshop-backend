@@ -350,10 +350,8 @@ class TestSteer:
         monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
         self.session = endpoint._get_or_404.return_value
         self.bind = AsyncMock(return_value=[_FILE["file_key"]])
-        self.retain = AsyncMock()
         self.resolve_skills = AsyncMock(return_value=[_PDF_SNAPSHOT] if queued.skills else [])
         monkeypatch.setattr(message_queue, "bind_session_files", self.bind)
-        monkeypatch.setattr(message_queue, "retain_bound_files", self.retain)
         monkeypatch.setattr(message_queue, "filter_invokable_skills", self.resolve_skills)
         # ``__wrapped__``: the handler beneath the rate limiter.
         await endpoint.steer_with_queued_message.__wrapped__(
@@ -389,9 +387,7 @@ class TestSteer:
         bound = self.bind.await_args.kwargs
         assert [file.file_key for file in bound["files"]] == [_FILE["file_key"]]
         assert (bound["session_id"], bound["user_id"]) == (self.session.id, 7)
-        # Kept from the reaper only once the binding stands.
         db.commit.assert_awaited_once()
-        self.retain.assert_awaited_once_with(self.session.id, [_FILE["file_key"]])
 
     async def test_its_skills_are_resolved_for_the_worker_to_load(self, monkeypatch) -> None:
         # Resolved as ``queue_user_message`` would: the same authorization,

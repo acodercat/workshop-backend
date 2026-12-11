@@ -30,7 +30,6 @@ from app.services.session.enqueue import (
     bind_session_files,
     filter_invokable_skills,
     queue_user_message,
-    retain_bound_files,
 )
 
 # The tool a turn ends on when the agent asks the user something. Its name
@@ -147,7 +146,7 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     ).scalar_one_or_none()
     if open_turn_id is None:
         raise SessionIdleError("No open turn to steer.")
-    newly_bound_keys = await bind_session_files(
+    await bind_session_files(
         db,
         session_id=session.id,
         user_id=session.user_id,
@@ -161,7 +160,6 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     await db.flush()
     await db.refresh(queued, ["steer"])
     await db.commit()
-    await retain_bound_files(session.id, newly_bound_keys)
 
 
 def awaits_answer(blocks: list[dict[str, Any]]) -> bool:

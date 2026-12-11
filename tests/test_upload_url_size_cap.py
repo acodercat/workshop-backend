@@ -73,8 +73,8 @@ async def test_a_video_over_its_cap_is_refused_at_registration(monkeypatch):
     # minted for.
     size = settings.meeting_max_video_bytes + 1
     monkeypatch.setattr(file_storage, "confirmed_sizes", AsyncMock(return_value=[size]))
-    clear = AsyncMock()
-    monkeypatch.setattr(file_storage, "clear_orphan_tags", clear)
+    retain = AsyncMock()
+    monkeypatch.setattr(file_storage, "retain", retain)
     body = MediaRegistration(
         file_key=f"{file_storage.MEETING_MEDIA_POLICY.key_prefix}/x/talk.mp4",
         filename="talk.mp4",
@@ -85,4 +85,4 @@ async def test_a_video_over_its_cap_is_refused_at_registration(monkeypatch):
     with pytest.raises(file_storage.FileTooLargeError):
         await register_upload(AsyncMock(), 7, body, session_id=uuid.uuid4())
 
-    clear.assert_not_called()
+    retain.assert_not_called()
