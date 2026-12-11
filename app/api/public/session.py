@@ -132,7 +132,11 @@ from app.services.session import (
     stream_events,
     upgrade_agent_type,
 )
-from app.services.session.files import assert_file_belongs_to_session, assert_upload_quota
+from app.services.session.files import (
+    assert_file_belongs_to_session,
+    assert_files_owned_by,
+    assert_upload_quota,
+)
 from app.services.session.message_queue import (
     dispatch_queued_message,
     hold_queue,
@@ -1210,6 +1214,8 @@ async def create_queued_message(
         raise SessionIdleError("Nothing in this session to wait for.")
     if len(queue) >= QUEUED_MESSAGES_MAX:
         raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
+    file_keys = [file_ref.file_key for file_ref in body.files]
+    await assert_files_owned_by(db, user_id=current_user.id, file_keys=file_keys)
     queued = QueuedMessage(
         session_id=session_id,
         position=queue[-1].position + 1 if queue else 0,
@@ -1221,9 +1227,7 @@ async def create_queued_message(
     )
     db.add(queued)
     # Its files are bound only when it goes out, which may be days away.
-    await file_storage.retain(
-        file_storage.SESSION_FILE_POLICY, [file_ref.file_key for file_ref in body.files]
-    )
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, file_keys)
     await db.flush()
     # ``steer`` is derived, so the database answers it — before the commit,
     # while the row is still this transaction's alone.

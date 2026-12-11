@@ -462,7 +462,8 @@ async def bind_session_files(
 ) -> list[str]:
     """Bind uploaded file keys to this session exactly once, and return the
     keys newly bound — the caller retains them (:func:`file_storage.retain`)
-    once nothing else can refuse the message.
+    once nothing else can refuse the message. A steered message's files need
+    no retaining here: that happened when it was queued.
 
     Each new row records ``user_id`` (the session owner) denormalized from
     the session for per-user queries.

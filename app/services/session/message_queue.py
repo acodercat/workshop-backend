@@ -131,8 +131,9 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     What ``queue_user_message`` would do for its files and skills is done
     here: a message the worker takes into a running turn passes through no
     such call. Its files are bound to the session, for the worker to stage
-    what the row names; its skills are resolved and snapshotted
-    (``skill_snapshots``), for the worker to load. Both again without harm
+    what the row names (they were retained when it was queued); its skills
+    are resolved and snapshotted (``skill_snapshots``), for the worker to
+    load. Both again without harm
     if the turn ends first and the message goes out as a turn of its own
     after all. ``queued`` comes back with ``steer`` read, under the lock.
     """

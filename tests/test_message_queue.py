@@ -18,6 +18,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.public import session as endpoint
 from app.errors import (
+    FileNotOwnedError,
     QueuedMessageLimitError,
     QueuedMessageNotFoundError,
     SessionIdleError,
@@ -209,6 +210,36 @@ async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> Que
 
 
 class TestCreate:
+    async def test_keeps_its_files_once_the_caller_may_reference_them(self, monkeypatch) -> None:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        owned = AsyncMock()
+        retain = AsyncMock()
+        monkeypatch.setattr(endpoint, "assert_files_owned_by", owned)
+        monkeypatch.setattr(endpoint.file_storage, "retain", retain)
+
+        await _create(db, QueuedMessageCreate.model_validate({"content": "next", "files": [_FILE]}))
+
+        owned.assert_awaited_once_with(db, user_id=7, file_keys=[_FILE["file_key"]])
+        retain.assert_awaited_once_with(
+            endpoint.file_storage.SESSION_FILE_POLICY, [_FILE["file_key"]]
+        )
+
+    async def test_someone_elses_upload_is_not_kept(self, monkeypatch) -> None:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        monkeypatch.setattr(
+            endpoint, "assert_files_owned_by", AsyncMock(side_effect=FileNotOwnedError("x"))
+        )
+        retain = AsyncMock()
+        monkeypatch.setattr(endpoint.file_storage, "retain", retain)
+
+        with pytest.raises(FileNotOwnedError):
+            await _create(
+                db, QueuedMessageCreate.model_validate({"content": "next", "files": [_FILE]})
+            )
+
+        retain.assert_not_awaited()
+        db.add.assert_not_called()
+
     async def test_joins_the_end_of_the_queue(self, monkeypatch) -> None:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[_queued(1, 4)])
 

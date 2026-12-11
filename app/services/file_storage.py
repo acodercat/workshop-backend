@@ -346,9 +346,13 @@ def _untag(policy: UploadPolicy, file_key: str) -> None:
     try:
         _ops_client().delete_object_tagging(Bucket=policy.bucket_name, Key=file_key)
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+        if _is_not_found(exc):
             raise FileObjectNotFoundError(file_key) from exc
         raise
+
+
+def _is_not_found(exc: ClientError) -> bool:
+    return exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
 
 
 def download(policy: UploadPolicy, file_key: str) -> bytes:
@@ -369,7 +373,7 @@ def head_size(policy: UploadPolicy, file_key: str) -> int:
     try:
         head = client.head_object(Bucket=policy.bucket_name, Key=file_key)
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+        if not _is_not_found(exc):
             raise
         # A HEAD 404 has no body, so a missing bucket looks the same; this
         # raises for one.
