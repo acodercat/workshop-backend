@@ -989,20 +989,25 @@ class Settings(BaseSettings):
         description="Customer-facing RMB price of 1 credit at top-up. ¥0.1 → ¥100 buys 1000 credits.",
     )
     # Composer dictation. The browser records a short clip; this process
-    # sends it to HKGAI OpenSpeech and returns the text. The address, path,
-    # and key must all be configured to use dictation.
-    speech_recognize_base_url: str = Field(
+    # sends it to HKGAI OpenSpeech and returns the text. Dictation is off
+    # until both the address and the key are set.
+    speech_recognize_url: str = Field(
         default="",
-        description="HTTPS origin of the speech_recognize service",
-    )
-    speech_recognize_path: str = Field(
-        default="",
-        description="Path of the speech_recognize endpoint on that origin",
+        description="HTTPS address of the OpenSpeech speech_recognize endpoint",
     )
     speech_recognize_api_key: SecretStr = Field(
         default=SecretStr(""),
         description="API key sent as the raw Authorization header.",
     )
+
+    @field_validator("speech_recognize_url")
+    @classmethod
+    def _an_https_address_when_set(cls, url: str) -> str:
+        # The key travels with every request, so never over plain HTTP.
+        if url and (urlsplit(url).scheme != "https" or not urlsplit(url).hostname):
+            raise ValueError("speech_recognize_url must be an https:// address")
+        return url
+
     speech_recognize_timeout_seconds: float = Field(
         default=45.0,
         gt=0,

@@ -7,12 +7,19 @@ nothing is filed, and the only thing that comes back is ``data.result``.
 import asyncio
 import base64
 import logging
+import struct
 import uuid
-from urllib.parse import urlsplit
+import wave
+from io import BytesIO
 
 import httpx
 
-from app.errors import SpeechNotConfiguredError, SpeechUnavailableError
+from app.errors import (
+    SpeechAudioEmptyError,
+    SpeechAudioInvalidError,
+    SpeechNotConfiguredError,
+    SpeechUnavailableError,
+)
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -39,28 +46,30 @@ def read_transcript(payload: object) -> str:
     return result.strip()
 
 
+def check_clip(clip: bytes) -> None:
+    """Refuse anything but a complete, non-empty 16 kHz mono PCM WAV."""
+    if not clip:
+        raise SpeechAudioEmptyError("The recording is empty.")
+    try:
+        with wave.open(BytesIO(clip), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16_000, 1, 2):
+                raise SpeechAudioInvalidError("Expected 16 kHz mono PCM WAV.")
+            frames = wav.getnframes()
+            if not frames:
+                raise SpeechAudioEmptyError("The recording is empty.")
+            if len(wav.readframes(frames)) != frames * 2:
+                raise SpeechAudioInvalidError("The recording is truncated.")
+    except (wave.Error, EOFError, struct.error) as exc:
+        raise SpeechAudioInvalidError("Expected 16 kHz mono PCM WAV.") from exc
+
+
 async def transcribe(content: bytes) -> str:
-    """Recognize ``content``. The caller has already bounded its size."""
-    key = settings.speech_recognize_api_key.get_secret_value().strip()
-    path = settings.speech_recognize_path.strip().lstrip("/")
-    base_url = settings.speech_recognize_base_url.strip()
-    if not key or not path or not base_url:
+    """Recognize ``content``. The caller has already checked it."""
+    url = settings.speech_recognize_url
+    key = settings.speech_recognize_api_key.get_secret_value()
+    if not url or not key:
         raise SpeechNotConfiguredError("Speech recognition is not configured.")
 
-    try:
-        origin = urlsplit(base_url)
-        if (
-            origin.scheme != "https"
-            or not origin.hostname
-            or origin.username is not None
-            or origin.path not in ("", "/")
-            or origin.query
-            or origin.fragment
-        ):
-            raise ValueError
-    except ValueError:
-        raise SpeechNotConfiguredError("Speech recognition requires an HTTPS origin.") from None
-    url = f"{origin.scheme}://{origin.netloc}/{path}"
     body = {
         "request_id": str(uuid.uuid4()),
         "resource": {

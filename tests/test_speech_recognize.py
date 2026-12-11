@@ -9,7 +9,7 @@ from wave import open as open_wave
 import httpx
 import pytest
 from fastapi import FastAPI
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from app.api.dependencies import get_db
 from app.api.public import speech as speech_api
@@ -169,8 +169,9 @@ def _client(response: httpx.Response | Exception) -> AsyncMock:
 
 def _ready(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "speech_recognize_api_key", SecretStr("test-key"))
-    monkeypatch.setattr(settings, "speech_recognize_base_url", "https://openspeech.example")
-    monkeypatch.setattr(settings, "speech_recognize_path", "/api/v1/speech_recognize")
+    monkeypatch.setattr(
+        settings, "speech_recognize_url", "https://openspeech.example/api/v1/speech_recognize"
+    )
 
 
 def test_an_empty_result_is_silence() -> None:
@@ -191,10 +192,8 @@ def test_an_unreadable_envelope_is_a_failure(payload: object) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("speech_recognize_api_key", SecretStr("  ")),
-        ("speech_recognize_path", "  "),
-        ("speech_recognize_base_url", "  "),
-        ("speech_recognize_base_url", "http://openspeech.example"),
+        ("speech_recognize_api_key", SecretStr("")),
+        ("speech_recognize_url", ""),
     ],
 )
 async def test_missing_configuration_does_not_call_out(
@@ -209,16 +208,20 @@ async def test_missing_configuration_does_not_call_out(
         await speech.transcribe(b"wav")
 
 
-async def test_transcribe_uses_the_path_and_key_from_dotenv(
+def test_a_plain_http_address_is_refused_at_startup() -> None:
+    with pytest.raises(ValidationError):
+        Settings(speech_recognize_url="http://openspeech.example/api/v1/speech_recognize")
+
+
+async def test_transcribe_uses_the_address_and_key_from_dotenv(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    for name in ("speech_recognize_api_key", "speech_recognize_path", "speech_recognize_base_url"):
+    for name in ("speech_recognize_api_key", "speech_recognize_url"):
         monkeypatch.delenv(name, raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text(
         "speech_recognize_api_key=key-from-dotenv\n"
-        "speech_recognize_path=/custom/transcribe\n"
-        "speech_recognize_base_url=https://openspeech.example/\n",
+        "speech_recognize_url=https://openspeech.example/custom/transcribe\n",
         encoding="utf-8",
     )
     configuration = Settings(_env_file=(".env", env_file))
