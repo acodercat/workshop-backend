@@ -296,14 +296,12 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 | 部分 | 现在跑的 | 部署时间 |
 |---|---|---|
-| 服务器后端 | `office@6e72bab` | 2026-12-11 16:14，跑了迁移 `e5b9c2d4f781`（删掉 `queued_message.interrupt`） |
-| 服务器前端 | `office@112887c` | 2026-12-11 16:22 |
-| sandbox worker | `hkgai-office@6ea53b4`，axon `master@875009c` | 2026-12-11 16:30 重启，5 个 worker + reaper |
+| 服务器后端 | `office@a55b3d4` | 2026-12-11 20:19，无新迁移 |
+| 服务器前端 | `office@5bd1888` | 2026-12-11 20:22 |
+| sandbox worker | `hkgai-office@6430ff8`，axon `master@875009c` | 2026-12-11 20:22 重启，5 个 worker + reaper |
 | 共享库 `hkgai_office` | `e5b9c2d4f781`（head） | — |
 
-`office` 上已有、尚未部署：`56170ab`（新密码规则，同事提交）。
-
-**存储切换到一半（2026-12-11）**：RustFS 的桶、生命周期规则、站点 nginx 都已就绪，数据已复制；服务器后端、本地后端、sandbox worker 的 `.env` 都已换成 `s3_*`（去掉了 `oss_*`，备份 `.env.bak-20261211-s3`），但 S3 的代码还没部署。正在跑的进程仍用启动时读到的旧配置，照常工作；**在部署新代码之前不要重启任何一个**——旧代码缺 `oss_*` 起不来（worker 还会因为不认识 `s3_*` 拒绝启动）。部署时：推送三个仓库 → 重跑一次 `/root/office-oss-to-rustfs.py`，补上切换前新传到 OSS 的文件与新发布的站点 → 部署后端、前端 → 重启 worker → 本地后端在新代码上重启。`office-test-sites.hkgai.net` 还要有人把 DNS / 负载均衡指到本机 8081。
+**存储已切到 RustFS（2026-12-11 20:19 起）**：三处都跑在 S3 代码与 `s3_*` 配置上，阿里云 OSS 不再使用。切换前最后一次补拷多了 1 个文档。`office-test-sites.hkgai.net` 已经通过负载均衡指到本机，迁来的站点能打开。本地后端（8015）要在拉到新代码后重启。
 
 **配置**
 
