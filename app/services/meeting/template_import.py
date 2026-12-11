@@ -595,16 +595,16 @@ def _headings_from_lines(lines: list[_PdfLine]) -> list[str]:
 
 
 def _drop_running_headers(lines: list[_PdfLine]) -> list[_PdfLine]:
-    """Without the running headers: a line printed on every page, or on
-    three pages or more. It is not a section."""
+    """``lines`` without running headers. A line printed on every page, or
+    on three pages or more, is one, and not a section."""
     page_count = max((line.page for line in lines), default=0) + 1
     if page_count < 2:
         return lines
     pages_by_text: dict[str, set[int]] = {}
     for line in lines:
         pages_by_text.setdefault(line.text, set()).add(line.page)
-    repeated = min(page_count, 3)
-    return [line for line in lines if len(pages_by_text[line.text]) < repeated]
+    header_pages = min(page_count, 3)
+    return [line for line in lines if len(pages_by_text[line.text]) < header_pages]
 
 
 def _numbered_title(text: str) -> str | None:

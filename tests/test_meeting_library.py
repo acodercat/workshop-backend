@@ -291,7 +291,7 @@ def test_a_pdf_with_too_many_pages_is_refused() -> None:
         import_template("book.pdf", _blank_pdf(_MAX_PDF_PAGES + 1))
 
 
-def test_pdfs_imported_at_once_are_each_read_whole() -> None:
+def test_pdfs_imported_at_once_each_get_their_own_sections() -> None:
     # Imports run on a thread pool, and PDFium crashes when two threads
     # enter it at once.
     outlined = _pdf(bookmarks=["出席者", "Decisions"])
