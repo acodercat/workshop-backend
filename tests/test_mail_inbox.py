@@ -635,27 +635,6 @@ async def test_an_outlook_attachment_is_read_by_its_id(monkeypatch) -> None:
     )
 
 
-async def test_an_outlook_attachment_answer_may_carry_its_bytes() -> None:
-    inbox, _ = _inbox_by_slug(
-        {
-            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
-                {"value": [{"id": "att-2", "name": "minutes.pdf", "size": 4}]}
-            ),
-            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
-                {
-                    "contentBytes": base64.b64encode(b"%PDF").decode(),
-                    "contentType": "application/pdf",
-                }
-            ),
-        }
-    )
-
-    file = await inbox.read_attachment(OUTLOOK, "AAMk-1=", "att-2")
-
-    assert file.content == b"%PDF"
-    assert file.mime_type == "application/pdf"
-
-
 async def test_a_gmail_attachment_is_found_by_its_name_when_its_id_changed(monkeypatch) -> None:
     async def download(http: httpx.AsyncClient, url: str) -> bytes:
         return b"%PDF"
@@ -724,30 +703,3 @@ async def test_a_different_filename_is_not_that_attachment() -> None:
         await inbox.read_attachment(GMAIL, "19b1", "nope", "other.pdf")
 
     assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
-
-
-async def test_an_outlook_attachment_without_an_id_on_the_list_still_downloads(monkeypatch) -> None:
-    async def download(http: httpx.AsyncClient, url: str) -> bytes:
-        return b"xlsx"
-
-    monkeypatch.setattr(composio_inbox, "_read_https", download)
-    inbox, tools = _inbox_by_slug(
-        {
-            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
-                {
-                    "value": [
-                        {"name": "plan.xlsx", "size": 4, "contentType": "application/vnd.ms-excel"}
-                    ]
-                }
-            ),
-            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
-                {"file": {"s3url": "https://composio.example/plan"}}
-            ),
-        }
-    )
-
-    file = await inbox.read_attachment(OUTLOOK, "AAMk-1=", "att-1", "plan.xlsx")
-
-    assert file.content == b"xlsx"
-    assert file.filename == "plan.xlsx"
-    assert tools.calls[1][1]["attachment_id"] == "att-1"

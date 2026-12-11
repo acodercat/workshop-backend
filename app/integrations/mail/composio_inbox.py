@@ -239,7 +239,7 @@ class ComposioMailInbox:
             return AttachmentFile(
                 filename=found.filename,
                 mime_type=found.mime_type,
-                content=_decode_attachment(found.data, urlsafe=True),
+                content=_decode_attachment(found.data),
             )
         if not found.attachment_id:
             raise MailAttachmentNotFound(attachment_id)
@@ -263,26 +263,28 @@ class ComposioMailInbox:
         self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str
     ) -> AttachmentFile:
         """The file ``attachment_id`` or ``filename`` names. The list (without
-        bytes) says which file and how large it is. A list that names the
-        file but not its id — the projection that omits ids — still downloads
-        with the id the page was given. The download is that one file."""
+        bytes) says which file and how large it is; the download is that one
+        file."""
         data = await self._run(
             mailbox,
             _OUTLOOK_ATTACHMENTS,
             {"message_id": message_id, "response_detail": "minimal"},
             reading=True,
         )
-        matched = _outlook_match(_attachment_records(data), attachment_id, filename)
-        if matched is None:
+        found = _outlook_match(_attachment_records(data), attachment_id, filename)
+        if found is None:
             raise MailAttachmentNotFound(attachment_id)
-        found, fresh_id = matched
         name = _text(found.get("name")) or filename or "attachment"
         size = found.get("size")
         _refuse_large(size if isinstance(size, int) else None)
         answer = await self._run(
             mailbox,
             _OUTLOOK_ATTACHMENT,
-            {"message_id": message_id, "attachment_id": fresh_id, "file_name": name},
+            {
+                "message_id": message_id,
+                "attachment_id": _outlook_attachment_id(found),
+                "file_name": name,
+            },
         )
         content, mime_type = await _bytes_of(answer)
         listed = _text(found.get("contentType")).split(";", 1)[0].strip().lower()
@@ -619,22 +621,18 @@ def _attachment_records(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _outlook_match(
     records: list[dict[str, Any]], attachment_id: str, filename: str
-) -> tuple[dict[str, Any], str] | None:
-    """The record to download and the id to ask for. A list that names the
-    file but not its id still uses the id the page was given."""
-    files = [record for record in records if _outlook_file(record)]
+) -> dict[str, Any] | None:
+    """The file to download: the one with ``attachment_id``, else the one
+    named ``filename``."""
+    files = [
+        record for record in records if _outlook_file(record) and _outlook_attachment_id(record)
+    ]
     for record in files:
-        if attachment_id and _outlook_attachment_id(record) == attachment_id:
-            return record, attachment_id
+        if _outlook_attachment_id(record) == attachment_id:
+            return record
     if not filename:
         return None
-    for record in files:
-        if _text(record.get("name")) != filename:
-            continue
-        fresh = _outlook_attachment_id(record) or attachment_id
-        if fresh:
-            return record, fresh
-    return None
+    return next((record for record in files if _text(record.get("name")) == filename), None)
 
 
 def _outlook_file(record: dict[str, Any]) -> bool:
@@ -681,13 +679,13 @@ def _refuse_large(size: int | None) -> None:
         raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
 
 
-def _decode_attachment(value: str, *, urlsafe: bool) -> bytes:
+def _decode_attachment(value: str) -> bytes:
     """``value`` decoded, refused when it cannot be or is past the cap.
     The length is checked before decoding so a huge string is not allocated
     as bytes first."""
     if len(value) > (_MAX_ATTACHMENT_BYTES // 3) * 4 + 8:
         raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
-    data = _base64(value, urlsafe=urlsafe)
+    data = _base64(value, urlsafe=True)
     if not data:
         raise MailUnavailable("attachment is not base64")
     if len(data) > _MAX_ATTACHMENT_BYTES:
@@ -696,24 +694,17 @@ def _decode_attachment(value: str, *, urlsafe: bool) -> bytes:
 
 
 async def _bytes_of(answer: dict[str, Any]) -> tuple[bytes, str]:
-    """An attachment tool's bytes and the media type it names. Gmail hands
-    over a download URL; Outlook the same, or the bytes themselves."""
+    """An attachment tool's bytes and the media type it names. Both
+    providers' tools answer ``{"file": {"s3url", "mimetype", …}}``: a
+    download URL for Composio's copy."""
     file = answer.get("file")
     file = file if isinstance(file, dict) else {}
-    mime_type = (
-        _text(file.get("mimetype"))
-        or _text(file.get("mimeType"))
-        or _text(answer.get("contentType"))
-    )
-    mime_type = mime_type.split(";", 1)[0].strip().lower()
-    url = _text(file.get("s3url")) or _text(answer.get("s3url"))
-    if url:
-        async with httpx.AsyncClient(timeout=_ATTACHMENT_TIMEOUT) as http:
-            return await _read_https(http, url), mime_type
-    encoded = _text(file.get("contentBytes")) or _text(answer.get("contentBytes"))
-    if encoded:
-        return _decode_attachment(encoded, urlsafe=False), mime_type
-    raise MailUnavailable("attachment answer has no file")
+    url = _text(file.get("s3url"))
+    if not url:
+        raise MailUnavailable("attachment answer has no file")
+    mime_type = _text(file.get("mimetype")).split(";", 1)[0].strip().lower()
+    async with httpx.AsyncClient(timeout=_ATTACHMENT_TIMEOUT) as http:
+        return await _read_https(http, url), mime_type
 
 
 async def _read_https(http: httpx.AsyncClient, url: str) -> bytes:
