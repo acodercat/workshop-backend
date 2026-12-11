@@ -922,6 +922,22 @@ class MailMessageNotFoundError(AppError):
     error_type = "mail_message_not_found"
 
 
+class MailAttachmentNotFoundError(AppError):
+    """No file under that id on the message: removed since it was listed,
+    or not an id of one of its files."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "mail_attachment_not_found"
+
+
+class MailAttachmentTooLargeError(AppError):
+    """The file is past the size the page will fetch. The mailbox itself
+    still has it."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_type = "mail_attachment_too_large"
+
+
 class EmailDraftNotFoundError(AppError):
     """No email the agent drafted in this session by that call: none was
     made, or the agent's call was refused."""

@@ -130,14 +130,15 @@ class MailMessagePage(BaseModel):
 
 
 class ReceivedAttachmentResponse(BaseModel):
-    """A file attached to a message, listed by name: the page does not
-    download it."""
+    """A file attached to a message. ``id`` fetches its bytes; empty when
+    this page cannot."""
 
     model_config = ConfigDict(from_attributes=True)
 
     filename: str
     mime_type: str
     size_bytes: int | None
+    id: str = ""
 
 
 class MailMessageResponse(MailMessageSummary):

@@ -16,6 +16,8 @@ from app.integrations.mail import composio_inbox
 from app.integrations.mail.composio_inbox import ComposioMailInbox
 from app.integrations.mail.protocol import (
     MailAccessLost,
+    MailAttachmentNotFound,
+    MailAttachmentTooLarge,
     Mailbox,
     MailContact,
     MailFolder,
@@ -351,6 +353,7 @@ async def test_an_outlook_html_body_takes_its_images_from_the_attachment_list() 
                             "contentBytes": base64.b64encode(_GIF).decode(),
                         },
                         {
+                            "id": "att-budget",
                             "name": "budget.pdf",
                             "size": 5,
                             "contentType": "application/pdf",
@@ -372,7 +375,9 @@ async def test_an_outlook_html_body_takes_its_images_from_the_attachment_list() 
     assert "data:image/gif;base64," in message.html.html
     assert message.body == "Budget"
     assert message.attachments == (
-        ReceivedAttachment(filename="budget.pdf", mime_type="application/pdf", size_bytes=5),
+        ReceivedAttachment(
+            filename="budget.pdf", mime_type="application/pdf", size_bytes=5, id="att-budget"
+        ),
     )
 
 
@@ -425,8 +430,12 @@ async def test_a_gmail_messages_files_are_listed_by_name() -> None:
     # Listing them costs no call; an image the body does not show is a file.
     assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
     assert message.attachments == (
-        ReceivedAttachment(filename="logo.gif", mime_type="image/gif", size_bytes=len(_GIF)),
-        ReceivedAttachment(filename="minutes.pdf", mime_type="application/pdf", size_bytes=2048),
+        ReceivedAttachment(
+            filename="logo.gif", mime_type="image/gif", size_bytes=len(_GIF), id="ANGj-1"
+        ),
+        ReceivedAttachment(
+            filename="minutes.pdf", mime_type="application/pdf", size_bytes=2048, id="ANGj-2"
+        ),
     )
 
 
@@ -436,7 +445,16 @@ async def test_an_outlook_messages_files_are_listed_without_their_bytes() -> Non
         {
             "OUTLOOK_GET_MESSAGE": _ok(resource),
             "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
-                {"value": [{"name": "plan.xlsx", "size": 900, "contentType": "application/x"}]}
+                {
+                    "value": [
+                        {
+                            "id": "att-plan",
+                            "name": "plan.xlsx",
+                            "size": 900,
+                            "contentType": "application/x",
+                        }
+                    ]
+                }
             ),
         }
     )
@@ -448,7 +466,9 @@ async def test_an_outlook_messages_files_are_listed_without_their_bytes() -> Non
         {"message_id": "AAMk-1=", "response_detail": "minimal"},
     )
     assert message.attachments == (
-        ReceivedAttachment(filename="plan.xlsx", mime_type="application/x", size_bytes=900),
+        ReceivedAttachment(
+            filename="plan.xlsx", mime_type="application/x", size_bytes=900, id="att-plan"
+        ),
     )
 
 
@@ -485,3 +505,249 @@ async def test_an_embedded_image_that_cannot_be_shown_is_listed(monkeypatch) -> 
 
     # Not in the body, so not hidden: the user still learns it is there.
     assert [file.filename for file in message.attachments] == ["logo.gif"]
+    assert message.attachments[0].id == "ANGj-1"
+
+
+async def test_a_gmail_attachment_held_inline_is_decoded() -> None:
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "text/plain",
+            "filename": "note.txt",
+            "body": {"attachmentId": "ANGj-3", "data": _b64url("hello"), "size": 5},
+        }
+    )
+    inbox, tools = _inbox_by_slug({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record)})
+
+    file = await inbox.read_attachment(GMAIL, "19b1", "ANGj-3")
+
+    assert file.content == b"hello"
+    assert (file.filename, file.mime_type) == ("note.txt", "text/plain")
+    assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+
+
+async def test_a_gmail_attachment_is_read_from_its_download(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        assert url == "https://composio.example/minutes"
+        return b"%PDF"
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "application/pdf",
+            "filename": "minutes.pdf",
+            "body": {"attachmentId": "ANGj-2", "size": 4},
+        }
+    )
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record),
+            "GMAIL_GET_ATTACHMENT": _ok(
+                {
+                    "file": {
+                        "s3url": "https://composio.example/minutes",
+                        "mimetype": "application/pdf",
+                    }
+                }
+            ),
+        }
+    )
+
+    file = await inbox.read_attachment(GMAIL, "19b1", "ANGj-2")
+
+    assert file.content == b"%PDF"
+    assert file.mime_type == "application/pdf"
+    assert tools.calls[1] == (
+        "GMAIL_GET_ATTACHMENT",
+        {"message_id": "19b1", "attachment_id": "ANGj-2", "file_name": "minutes.pdf"},
+    )
+
+
+async def test_an_attachment_past_the_cap_is_refused_before_it_is_fetched() -> None:
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "application/pdf",
+            "filename": "big.pdf",
+            "body": {"attachmentId": "ANGj-9", "size": 26 * 1024 * 1024},
+        }
+    )
+    inbox, tools = _inbox_by_slug({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record)})
+
+    with pytest.raises(MailAttachmentTooLarge):
+        await inbox.read_attachment(GMAIL, "19b1", "ANGj-9")
+
+    assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+
+
+async def test_an_unknown_attachment_is_not_on_the_message() -> None:
+    inbox, _ = _inbox_by_slug(
+        {"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(_gmail_html_record("<p>Hi</p>"))}
+    )
+
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(GMAIL, "19b1", "nope")
+
+
+async def test_an_outlook_attachment_is_read_by_its_id(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        assert url == "https://composio.example/plan"
+        return b"xlsx"
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    inbox, tools = _inbox_by_slug(
+        {
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
+                {
+                    "value": [
+                        {
+                            "id": "att-1",
+                            "name": "plan.xlsx",
+                            "size": 4,
+                            "contentType": "application/vnd.ms-excel",
+                        }
+                    ]
+                }
+            ),
+            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
+                {
+                    "file": {
+                        "s3url": "https://composio.example/plan",
+                        "mimetype": "application/vnd.ms-excel",
+                    }
+                }
+            ),
+        }
+    )
+
+    file = await inbox.read_attachment(OUTLOOK, "AAMk-1=", "att-1")
+
+    assert file.content == b"xlsx"
+    assert (file.filename, file.mime_type) == ("plan.xlsx", "application/vnd.ms-excel")
+    assert tools.calls[0] == (
+        "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS",
+        {"message_id": "AAMk-1=", "response_detail": "minimal"},
+    )
+    assert tools.calls[1] == (
+        "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT",
+        {"message_id": "AAMk-1=", "attachment_id": "att-1", "file_name": "plan.xlsx"},
+    )
+
+
+async def test_an_outlook_attachment_answer_may_carry_its_bytes() -> None:
+    inbox, _ = _inbox_by_slug(
+        {
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
+                {"value": [{"id": "att-2", "name": "minutes.pdf", "size": 4}]}
+            ),
+            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
+                {
+                    "contentBytes": base64.b64encode(b"%PDF").decode(),
+                    "contentType": "application/pdf",
+                }
+            ),
+        }
+    )
+
+    file = await inbox.read_attachment(OUTLOOK, "AAMk-1=", "att-2")
+
+    assert file.content == b"%PDF"
+    assert file.mime_type == "application/pdf"
+
+
+async def test_a_gmail_attachment_is_found_by_its_name_when_its_id_changed(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        return b"%PDF"
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "application/pdf",
+            "filename": "minutes.pdf",
+            "body": {"attachmentId": "ANGj-fresh", "size": 4},
+        }
+    )
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/minutes"}}),
+        }
+    )
+
+    file = await inbox.read_attachment(GMAIL, "19b1", "ANGj-stale", "minutes.pdf")
+
+    assert file.content == b"%PDF"
+    assert tools.calls[1][1]["attachment_id"] == "ANGj-fresh"
+
+
+async def test_a_gmail_attachment_id_may_live_only_on_the_list(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        return b"%PDF"
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {"mimeType": "application/pdf", "filename": "minutes.pdf", "body": {"size": 4}}
+    )
+    record["attachmentList"] = [{"filename": "minutes.pdf", "attachmentId": "ANGj-2"}]
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/minutes"}}),
+        }
+    )
+
+    message = await inbox.read_message(GMAIL, "19b1")
+    listed = next(item for item in message.attachments if item.filename == "minutes.pdf")
+    assert listed.id == "ANGj-2"
+
+    file = await inbox.read_attachment(GMAIL, "19b1", "ANGj-stale", "minutes.pdf")
+
+    assert file.content == b"%PDF"
+    assert tools.calls[-1][1]["attachment_id"] == "ANGj-2"
+
+
+async def test_a_different_filename_is_not_that_attachment() -> None:
+    record = _gmail_html_record("<p>Hi</p>")
+    record["payload"]["parts"].append(
+        {
+            "mimeType": "application/pdf",
+            "filename": "minutes.pdf",
+            "body": {"attachmentId": "ANGj-2", "size": 4},
+        }
+    )
+    inbox, tools = _inbox_by_slug({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record)})
+
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(GMAIL, "19b1", "nope", "other.pdf")
+
+    assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+
+
+async def test_an_outlook_attachment_without_an_id_on_the_list_still_downloads(monkeypatch) -> None:
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        return b"xlsx"
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    inbox, tools = _inbox_by_slug(
+        {
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok(
+                {
+                    "value": [
+                        {"name": "plan.xlsx", "size": 4, "contentType": "application/vnd.ms-excel"}
+                    ]
+                }
+            ),
+            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
+                {"file": {"s3url": "https://composio.example/plan"}}
+            ),
+        }
+    )
+
+    file = await inbox.read_attachment(OUTLOOK, "AAMk-1=", "att-1", "plan.xlsx")
+
+    assert file.content == b"xlsx"
+    assert file.filename == "plan.xlsx"
+    assert tools.calls[1][1]["attachment_id"] == "att-1"

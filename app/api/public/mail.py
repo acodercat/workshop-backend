@@ -12,8 +12,13 @@ change has committed, so a rollback never leaves a row naming a revoked
 grant.
 """
 
+import re
+from typing import Annotated
+from urllib.parse import quote
+
 import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request, status
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_redis
@@ -141,6 +146,35 @@ async def read_mail_message(
     return MailMessageResponse.of(message)
 
 
+@router.get("/mail-accounts/{mailbox_id}/messages/{message_id}/attachments")
+@limiter.limit("60/minute")
+async def read_mail_attachment(
+    request: Request,
+    mailbox_id: int,
+    attachment_id: Annotated[str, Query(alias="id", min_length=1, max_length=8192)],
+    filename: Annotated[str, Query(max_length=1024)] = "",
+    message_id: MailMessageId = Path(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> Response:
+    """One file of a message in the caller's mailbox. The bytes themselves:
+    the page previews or saves them, and the provider's address stays here.
+    ``filename`` finds the file when this read of the message does not carry
+    ``id``. Reading it does not mark the message read."""
+    file = await inbox.read_attachment(
+        db, current_user.id, mailbox_id, message_id, attachment_id, filename
+    )
+    return Response(
+        content=file.content,
+        media_type=_media_type(file.mime_type),
+        headers={
+            "Content-Disposition": _disposition(file.filename),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
 @router.post(
     "/mail-accounts/{mailbox_id}/messages/{message_id}/replies",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -175,3 +209,26 @@ async def list_email_draft_outcomes(
         items=[EmailDraftOutcomeSummary.of(outcome, title) for outcome, title in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
+
+
+_MEDIA_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}$")
+
+
+def _media_type(value: str) -> str:
+    """``value`` when it is a single media type, else a generic one. A
+    parameter (``text/plain; charset=...``) is dropped: the bytes are the
+    file, and a reflected parameter is a header the page does not need."""
+    media = value.split(";", 1)[0].strip().lower()
+    return media if _MEDIA_TYPE.fullmatch(media) else "application/octet-stream"
+
+
+def _disposition(filename: str) -> str:
+    """``Content-Disposition`` that saves ``filename``. Control characters
+    and quotes cannot leave the header; the UTF-8 form keeps the real name."""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable() and ch not in {'"', "\\"})
+    name = name.strip() or "attachment"
+    ascii_name = "".join(
+        ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\"} else "_" for ch in name
+    )
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
