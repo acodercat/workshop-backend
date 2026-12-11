@@ -75,7 +75,7 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 5
-# Long enough for the largest recording (``meeting_max_upload_bytes``) to
+# Long enough for the largest recording (``meeting_max_audio_bytes``) to
 # be uploaded and filed; a crashed archiver's claim lapses after this.
 _LEASE = timedelta(minutes=15)
 

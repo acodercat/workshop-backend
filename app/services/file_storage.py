@@ -167,11 +167,12 @@ SESSION_FILE_POLICY = UploadPolicy(
 # archiver has put them into Meeting's own storage, or the recording fails
 # for good; deleted either way. Unlike session files, ``allowed_types`` is
 # an allow-list here (``recordings.media_extension`` enforces it): Meeting
-# transcribes audio and video, nothing else.
+# transcribes audio and video, nothing else. ``max_bytes`` is the larger of
+# the audio and video caps; ``recordings`` holds each file to its own.
 MEETING_MEDIA_POLICY = UploadPolicy(
     bucket_name=settings.oss_document_bucket_name,
     key_prefix="meeting-media",
-    max_bytes=settings.meeting_max_upload_bytes,
+    max_bytes=max(settings.meeting_max_audio_bytes, settings.meeting_max_video_bytes),
     allowed_types={
         ".mp3": "audio/mpeg",
         ".mpga": "audio/mpeg",

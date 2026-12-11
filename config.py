@@ -268,11 +268,17 @@ class Settings(BaseSettings):
     meeting_llm_timeout_seconds: float = Field(
         default=120.0, gt=0, description="Timeout for one meeting-AI completion"
     )
+    # The largest recording of each kind, as Meeting itself takes them.
     # Recordings are read whole into memory to be handed to Meeting.
-    meeting_max_upload_bytes: int = Field(
-        default=200 * 1024 * 1024,
+    meeting_max_audio_bytes: int = Field(
+        default=600 * 1024 * 1024,
         gt=0,
-        description="Largest meeting recording that can be uploaded",
+        description="Largest meeting audio recording, uploaded or recorded live",
+    )
+    meeting_max_video_bytes: int = Field(
+        default=500 * 1024 * 1024,
+        gt=0,
+        description="Largest meeting video recording that can be uploaded",
     )
     # A live recording that receives no audio for this long without being
     # finished — the browser closed, the network died — is closed by the
