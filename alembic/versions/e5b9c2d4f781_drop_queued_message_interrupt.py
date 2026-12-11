@@ -1,7 +1,7 @@
 """queued message: drop interrupt
 
-"Stop and send" is gone; the queue's row steers the running turn again.
-Any armed row is simply waiting.
+"Stop and send" is withdrawn and a queued message steers the running turn
+again. Nothing reads the flag any more, so a row still marked just waits.
 
 Revision ID: e5b9c2d4f781
 Revises: a4d8c1e07b36
