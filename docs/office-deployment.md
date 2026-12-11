@@ -12,11 +12,13 @@
 | 前端（服务器） | `159.138.155.17:/root/ai-computer/office-frontend` | `office`（2026-12-10 起；此前的 `office-meetingos-layout` 改名为 `office`，原来的 `office` 改名为 `office-workshop`，不再维护） | `next start`，`127.0.0.1:3315` | `frontend.log` |
 | nginx（服务器） | `/etc/nginx/sites-enabled/office-test` | — | `office-test.hkgai.net` 监听 8081 → `127.0.0.1:3315`；`/api/sessions/*/stream` 与 `/api/users/me/events` 关 `proxy_buffering`、`proxy_read_timeout 24h`；`client_max_body_size 50M`；`set_real_ip_from 100.125.0.0/16` + `real_ip_header X-Forwarded-For` + `real_ip_recursive on`，从右往左跳过负载均衡器取用户 IP，限流才按每个用户计（没有它，所有请求的来源都是负载均衡器）。改前的备份：`/root/office-test.nginx.bak-20261206` | — |
 | WhatsApp 桥（服务器） | `159.138.155.17:/root/ai-computer/office-backend/deploy/whatsapp-bridge`，Docker 容器（WAHA，GOWS 引擎，镜像版本固定在 `compose.yaml` 里） | — | `127.0.0.1:3080`；数据目录 `sessions/` | `docker compose logs` |
+| 对象存储（服务器） | RustFS 1.0.7，systemd 服务 `rustfs`；配置 `/etc/default/rustfs`，数据 `/data/rustfs0`（系统盘） | — | `:9000`；nginx `sites-enabled/office-test-s3` 把 `office-test-s3.hkgai.net`（8081）原样转给它 | `journalctl -u rustfs` |
+| 发布的站点（服务器） | nginx `sites-enabled/office-test-sites` | — | `office-test-sites.hkgai.net`（8081）按路径读桶 `office-sites` | — |
 | Worker | `HKGAI-sandbox`（10.33.7.182，用户 `hkgai`，密码登录，经 `ProxyJump HKGAI-H800`）`~/sandbox/agent-workers/office/` | `agent-worker`：`hkgai-office`；`axon`：`master` | `./scripts/restart_all.sh` 起 5 个 worker + sandbox-reaper | 见该目录 |
 | 后端（本地开发） | `hkgai/backend-office` | `office` | `0.0.0.0:8015`，局域网同事也连它 | `logs/uvicorn.log` |
 | 前端（本地开发） | `hkgai/frontend/office`（独立 clone） | `office` | `next dev` `:3366`；`.env.local` 指向 `http://localhost:8015` | — |
 
-**共享数据**：本地后端、服务器后端、sandbox worker 用**同一个** Postgres 库 `hkgai_office` 和同一个 Redis（db 3）。
+**共享数据**：本地后端、服务器后端、sandbox worker 用**同一个** Postgres 库 `hkgai_office`、同一个 Redis（db 3）和同一套 RustFS 桶。
 - 后端 `.env` 的 `db_uri` 指向 `192.168.8.71:5432/hkgai_office`（本地与服务器相同，本地需要连着内网 / VPN）。
 - Redis：服务器后端用 `127.0.0.1:6380/3`；本地后端用 `159.138.155.17:6380/3`；sandbox 经 `10.33.4.105` 访问同一套 Postgres / Redis。
 - 账号密码只在各自的 `.env` 里。**不要打印 `.env` 的值**，查看时只看键名，或者把 `://user:pass@` 打码。
@@ -227,35 +229,30 @@ uv run python -m scripts.manage_connector_catalog publish --toolkit googledrive
 - **先部署再发布**：旧代码（服务器后端、worker）不认得没有 URL 的连接器，有人连上这种连接器后，旧后端列他的连接器会出错。所以服务器后端和 worker 都换上新代码之前，不要发布这些目录项，本地也不要去连。
 - **部署共用授权流程那一版（`composio_grants`）时**：进行中的授权（邮箱和应用连接器）存在 Redis 里的键名变了，部署那一刻正停在授权页的用户回来会看到「授权已过期」，重新连接即可；旧键 10 分钟后自然过期。
 
-## office-prod 对象存储（RustFS）
+## 对象存储（RustFS）
 
-office-prod 的文件（会话附件、交付物、项目与资料库文件、会议录音、技能包）存在 RustFS 1.0.7（S3 兼容），不再用阿里云 OSS；worker `publish_site` 发布的站点也在 RustFS（见下文「发布的站点」）。旧数据不迁移。
+文件（会话附件、交付物、项目与资料库文件、会议录音、反馈图片）、技能包和发布的站点都存在测试服务器上的 RustFS（S3 兼容），2026-12-11 起不再用阿里云 OSS。生产环境另有一套（`office-s3.hkgai.net`），密钥不同、数据不通，不要混用。
 
-- **寻址**：path-style（`endpoint/bucket/key`），不要设 `RUSTFS_SERVER_DOMAINS`；签名 SigV4，region `us-east-1`。
-- **两个桶**：`agent-files`（文件）和 `agent-skills`（技能包），部署前建好（`mc mb` 或 boto3 `create_bucket`）。
-- **换掉默认的 `rustfsadmin` 密钥**：`RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`。
-- **公网地址**：nginx 给 RustFS 一个 HTTPS 域名，且和应用**不同源**（如 `files.<域名>`）——内联预览的 HTML 在这个源上渲染，同源就能冒充应用。它必须公网可达：Office Online 会直接拉签名 URL。nginx 不要改写 `Host`（SigV4 签了它），`client_max_body_size` 不小于上传上限。
-- **CORS**：`RUSTFS_CORS_ALLOWED_ORIGINS=<应用的源>`，如 `https://office.example.com`。浏览器会带 `Content-Type` 和 `x-amz-tagging` 两个请求头直接 PUT，并 GET / HEAD / Range 读文件。RustFS 用环境变量配的 CORS 回 `Access-Control-Allow-Headers: *`，两个头都放行；前面若有 nginx 自己答预检，也要放行 `x-amz-tagging`。
-- **孤儿上传清理**：浏览器上传的对象带 `lifecycle=orphan` 标签，被会话、排队消息、项目、资料库、录音或反馈引用时后端去掉标签；桶的生命周期规则一天后删掉仍带标签的对象，并清理一天未完成的分片上传。建桶后跑一次（可重复跑，会整体替换该桶的生命周期配置并打印结果）：
+| 桶 | 内容 | 谁用 |
+|---|---|---|
+| `office-files` | 文档、会话文件、资料库、项目文件、会议录音 | 后端、worker |
+| `office-skills` | 技能包（含平台技能 `official/…`、`system/…`） | 后端、worker |
+| `office-sites` | `publish_site` 发布的站点，`{slug}/…`，对象匿名只读（不能匿名列目录） | worker 写，nginx 读 |
 
-```bash
-uv run python -m scripts.setup_bucket_lifecycle
-```
-- **发布的站点**：worker 把每次发布写进站点桶（`s3_site_bucket`，生产 `office-sites`）的 `{slug}/…`，一个公网域名按路径提供（生产 `https://office-sites.hkgai.net/{slug}/`，即 worker 与后端的 `site_base_url`）。所有站点共用一个 host，隔离靠 nginx 给每个页面加 `Content-Security-Policy: sandbox …`（不透明源，与应用、与其他站点互不相通，也没有 localStorage / cookie / IndexedDB），并加 `Access-Control-Allow-Origin: *`。共用 host 也意味着站点必须用相对路径（Vite `base: './'`），`publish_site` 在上传前拒绝带根路径 `src` / `href` 的 HTML。每次发布是新的 slug、从不改写，对象带 `Cache-Control: public, max-age=31536000, immutable`。
-- **后端 `.env`**：
+- **访问**：path-style（`https://office-test-s3.hkgai.net/<桶>/<key>`），SigV4，region `us-east-1`。密钥 `office` 对 `office-*` 桶有全部权限，别的桶一概不能访问；只写在各处的 `.env` 里。
+- **谁用哪个地址**：服务器后端读写走 `s3_endpoint=http://127.0.0.1:9000`，给浏览器的签名链接走 `s3_public_endpoint=https://office-test-s3.hkgai.net`（签名链接只对签它的 host 有效，内网地址签的换成域名会 403）。本地后端和 sandbox worker 不在这台机器上，两项都用 `https://office-test-s3.hkgai.net`（本地后端只配 `s3_endpoint`）。
+- **配置项**（后端与 worker 同名）：`s3_endpoint`、`s3_access_key_id`、`s3_secret_access_key`、`s3_document_bucket=office-files`、`s3_skill_bucket=office-skills`、`site_base_url=https://office-test-sites.hkgai.net`；后端另有 `s3_public_endpoint`，worker 另有 `s3_site_bucket=office-sites`。worker 的配置不接受未知项，`.env` 里留着 `oss_*` 会起不来。
+- **跨域**：`/etc/default/rustfs` 的 `RUSTFS_CORS_ALLOWED_ORIGINS` 只有 `https://office-test.hkgai.net`，所以本地开发页面（`:3366`）直传文件会被浏览器拦下；要测上传就把开发地址加进去并 `systemctl restart rustfs`。
+- **孤儿上传清理**：浏览器直传的对象带 `lifecycle=orphan` 标签，被会话、排队消息、项目、资料库、录音或反馈引用时后端去掉标签；`office-files` 的生命周期规则一天后删掉仍带标签的对象，并清理一天未完成的分片上传。规则已装好（2026-12-11）；重装用 `uv run python -m scripts.setup_bucket_lifecycle`（整体替换该桶的生命周期配置并打印结果）。
+- **发布的站点**：nginx `sites-available/office-test-sites`（照生产的 `office-sites.conf`）把 `/{slug}/` 读成桶里的 `{slug}/index.html`，只放行 GET、丢掉查询串，每个页面加 `Content-Security-Policy: sandbox …`，站点之间、站点与应用互相读不到。站点里不能用根路径引用，也没有 localStorage / cookie。
+- **磁盘**：数据直接在系统盘上（2026-12-11 剩约 32G，RustFS 占 558M），大批数据进来前先看 `df -h /`。
+- **从 OSS 迁来的数据**：只迁 office 库里引用到的对象（OSS 的桶与别的部署共用，不能整桶搬），key 不变、逐个核对过大小：文档 `metaseq-computer` → `office-files` 2206 个约 515 MB，技能包 `axon-skills` → `office-skills` 52 个约 5 MB，站点 `axon-preview` → `office-sites` 26 个（`session_site` 的每个 slug 下全部对象，共 50 个）。旧站点在聊天记录里的链接仍是 OSS 上的旧地址；空间页列出的是新地址。
+- **迁移脚本** `/root/office-oss-to-rustfs.py`：从库里读出引用的 key 与站点 slug，OSS 密钥取自 `.env.bak-20261211-s3`，RustFS 密钥与库取自当前 `.env`；已有且大小相同的跳过，可重复跑，最后报告各类数量，以及 OSS 上已不存在的、站点页面里有根路径引用的。
 
-```bash
-s3_endpoint=http://127.0.0.1:9000          # 后端自己访问 RustFS 的地址
-s3_access_key_id=…
-s3_secret_access_key=…
-s3_public_endpoint=https://files.<域名>     # 浏览器拿到的签名 URL 用这个 host
-# s3_region=us-east-1
-# s3_document_bucket=agent-files
-# s3_skill_bucket=agent-skills
-```
-
-- 签名 URL 只对签它的 host 和方法有效：用内网地址签的 URL 换成公网 host 会 403，GET 签的 URL 拿去 HEAD 也是 403。
-- 已知问题：RustFS 1.0.7 起 GET 变慢（rustfs/rustfs#10137），大文件下载和预览要留意，升级前看这个 issue 的进展。
+  ```bash
+  uv run --no-project --with oss2 --with boto3 --with 'psycopg[binary]' python /root/office-oss-to-rustfs.py
+  ```
+- 已知问题：RustFS 1.0.7 起 GET 变慢（rustfs/rustfs#10137），大文件下载和预览要留意。
 
 ## 更新 worker（只在 agent-worker 有改动时）
 
@@ -306,6 +303,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 `office` 上已有、尚未部署：`56170ab`（新密码规则，同事提交）。
 
+**存储切换到一半（2026-12-11）**：RustFS 的桶、生命周期规则、站点 nginx 都已就绪，数据已复制；服务器后端、本地后端、sandbox worker 的 `.env` 都已换成 `s3_*`（去掉了 `oss_*`，备份 `.env.bak-20261211-s3`），但 S3 的代码还没部署。正在跑的进程仍用启动时读到的旧配置，照常工作；**在部署新代码之前不要重启任何一个**——旧代码缺 `oss_*` 起不来（worker 还会因为不认识 `s3_*` 拒绝启动）。部署时：推送三个仓库 → 重跑一次 `/root/office-oss-to-rustfs.py`，补上切换前新传到 OSS 的文件与新发布的站点 → 部署后端、前端 → 重启 worker → 本地后端在新代码上重启。`office-test-sites.hkgai.net` 还要有人把 DNS / 负载均衡指到本机 8081。
+
 **配置**
 
 - 模型：后端与 worker 都走 HKChat 测试网关 `https://test-new-api.hkchat.app/v1` 的 `t2_hkgai-v3_fp8_1m_e10`。后端 `.env` 带 `llm_extra_body={"chat_template_kwargs": {"thinking": false}}`；worker 的 `HKGAI-V3` 与看图用的 `hkgai-v3-vision` 都在 provider `hkchat-test-api` 上（密钥只在 `models.toml` 里），`deepseek-v4-flash` 等仍走 `hkgai-api1`。
@@ -314,7 +313,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - IM 网关只在服务器开（`im_gateway_enabled=true`），本地保持关闭；WhatsApp 桥只在服务器（容器 `whatsapp-bridge-whatsapp-bridge-1`，WAHA `gows-2026.11.1`，设备名 `HKGAI Office`）。
 - 邮箱（Gmail / Outlook，经 Composio）与 Composio 应用连接器（目录项 id 9–18）已上线，回调是 `https://office-test.hkgai.net/api/...`。
 - 服务器没有部署管理后台（`app.admin_main`）。
-- 服务器后端 `.env` 的备份在同目录：`.env.bak-20261204`、`.env.bak-20261204-whatsapp`、`.env.bak-20261205-mail`、`.env.bak-20261205-composio`、`.env.bak-20261209-llm`、`.env.bak-20261209-mcpkey`；worker 的在 `agent-worker/`：`models.toml.bak-*`、`.env.bak-*`。
+- 服务器后端 `.env` 的备份在同目录：`.env.bak-20261204`、`.env.bak-20261204-whatsapp`、`.env.bak-20261205-mail`、`.env.bak-20261205-composio`、`.env.bak-20261209-llm`、`.env.bak-20261209-mcpkey`、`.env.bak-20261211-s3`；worker 的在 `agent-worker/`：`models.toml.bak-*`、`.env.bak-*`。
 
 **还没用真实账号验证的**
 
