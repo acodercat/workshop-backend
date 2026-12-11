@@ -1730,7 +1730,8 @@ class MeetingTemplateChangedError(AppError):
 
 
 class TemplateImportUnsupportedError(AppError):
-    """Only ``.docx``, ``.md`` and ``.txt`` documents can be read as templates."""
+    """Only ``.docx``, ``.md``, ``.txt`` and ``.pdf`` documents can be read
+    as templates."""
 
     status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
     error_type = "template_import_unsupported"
