@@ -174,17 +174,29 @@ def _ready(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_an_empty_result_is_silence() -> None:
-    assert speech.read_transcript({"code": 200, "data": {"result": "  "}}) == ""
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"code": 200, "msg": "SUCCESS", "data": {"result": "  "}},
+        # What OpenSpeech actually sends for a clip with no speech in it.
+        {"code": 200, "msg": "SUCCESS", "data": {"status_desc": "STATUS_OK"}},
+        {"code": 200, "data": {"result": None}},
+    ],
+)
+def test_no_speech_is_silence(payload: object) -> None:
+    assert speech.read_transcript(payload) == ""
 
 
-def test_a_refusal_is_not_silence() -> None:
-    with pytest.raises(SpeechUnavailableError):
-        speech.read_transcript({"code": 500, "msg": "no"})
-
-
-@pytest.mark.parametrize("payload", [["not", "an", "object"], {"code": 200, "data": {}}])
-def test_an_unreadable_envelope_is_a_failure(payload: object) -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"code": 401, "msg": "invalid Authorization key"},
+        ["not", "an", "object"],
+        {"code": 200, "data": {"result": 7}},
+        {"code": 200},
+    ],
+)
+def test_a_refusal_or_unreadable_answer_is_a_failure(payload: object) -> None:
     with pytest.raises(SpeechUnavailableError):
         speech.read_transcript(payload)
 

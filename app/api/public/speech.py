@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _in_flight = 0
-# Long enough for a full-size clip on a slow uplink; a stalled one gives up its slot.
+# The web proxy buffers the clip before relaying it, so this bounds a stalled
+# relay, not the user's uplink.
 _UPLOAD_DEADLINE_SECONDS = 10
 
 

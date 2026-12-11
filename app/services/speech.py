@@ -31,16 +31,20 @@ _RESOURCE_BYTES = 2
 def read_transcript(payload: object) -> str:
     """The recognized text, or ``""`` when the recording held no speech.
 
-    A missing or refused envelope is a failure of the service, not an empty
-    recording — an empty string is what it answers when it heard nothing.
+    OpenSpeech answers HTTP 200 even when it refuses (a bad key is
+    ``{"code": 401}``); success is ``code`` 200, and a clip with no speech
+    in it has no ``result`` at all.
     """
     if not isinstance(payload, dict):
         raise SpeechUnavailableError("Speech recognition returned an unreadable answer.")
-    code = payload.get("code")
-    if code not in (200, "200", 0, None):
+    if payload.get("code") != 200:
+        # A bad key lands here too; the log is how an operator tells it apart.
+        logger.warning(
+            "speech_recognize refused: code=%s msg=%s", payload.get("code"), payload.get("msg")
+        )
         raise SpeechUnavailableError("Speech recognition refused the recording.")
     data = payload.get("data")
-    result = data.get("result") if isinstance(data, dict) else None
+    result = (data.get("result") or "") if isinstance(data, dict) else None
     if not isinstance(result, str):
         raise SpeechUnavailableError("Speech recognition returned an unreadable answer.")
     return result.strip()
