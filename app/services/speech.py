@@ -43,11 +43,12 @@ async def transcribe(content: bytes) -> str:
     """Recognize ``content``. The caller has already bounded its size."""
     key = settings.speech_recognize_api_key.get_secret_value().strip()
     path = settings.speech_recognize_path.strip().lstrip("/")
-    if not key or not path:
+    base_url = settings.speech_recognize_base_url.strip()
+    if not key or not path or not base_url:
         raise SpeechNotConfiguredError("Speech recognition is not configured.")
 
     try:
-        origin = urlsplit(settings.speech_recognize_base_url.strip())
+        origin = urlsplit(base_url)
         if (
             origin.scheme != "https"
             or not origin.hostname

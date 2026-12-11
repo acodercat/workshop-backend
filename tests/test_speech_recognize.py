@@ -193,6 +193,7 @@ def test_an_unreadable_envelope_is_a_failure(payload: object) -> None:
     [
         ("speech_recognize_api_key", SecretStr("  ")),
         ("speech_recognize_path", "  "),
+        ("speech_recognize_base_url", "  "),
         ("speech_recognize_base_url", "http://openspeech.example"),
     ],
 )

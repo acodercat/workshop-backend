@@ -989,11 +989,11 @@ class Settings(BaseSettings):
         description="Customer-facing RMB price of 1 credit at top-up. ¥0.1 → ¥100 buys 1000 credits.",
     )
     # Composer dictation. The browser records a short clip; this process
-    # sends it to HKGAI OpenSpeech and returns the text. Both the path and
-    # the key must be configured to use dictation.
+    # sends it to HKGAI OpenSpeech and returns the text. The address, path,
+    # and key must all be configured to use dictation.
     speech_recognize_base_url: str = Field(
-        default="https://openspeech.hkgai.net",
-        description="Origin of the speech_recognize service",
+        default="",
+        description="HTTPS origin of the speech_recognize service",
     )
     speech_recognize_path: str = Field(
         default="",

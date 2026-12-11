@@ -1800,7 +1800,7 @@ class RecordingConflictError(AppError):
 
 
 class SpeechNotConfiguredError(AppError):
-    """The speech recognition key or path is missing."""
+    """The speech recognition address, path, or key is missing."""
 
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     error_type = "speech_not_configured"
