@@ -32,7 +32,8 @@ STAFF_PASSWORD='...' uv run python -m scripts.manage_staff \
 uv run python -m app.workers.run
 
 # The office deployment (server paths, ports, the shared hkgai_office DB, worker,
-# and the rules that keep local and server in step): docs/office-deployment.md.
+# and the rules that keep local and server in step): docs/office-deployment.md
+# for the test environment, docs/office-prod-deployment.md for production.
 # Production — single-host manual deploy via scripts/deploy.sh. Top-level
 # commands act on BOTH siblings (web + background):
 bash scripts/deploy.sh deploy       # stop both + uv sync + alembic upgrade + start both

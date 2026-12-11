@@ -1,7 +1,8 @@
-# Office 部署手册
+# Office 测试环境部署手册
 
-给之后做部署的 AI 会话看：office 的后端、前端、worker 分别在哪、怎么更新、哪些规矩不能破。
-命令照抄即可；凡是写着「当前状态」的地方都带日期，动手前先按「核对现状」重新确认。
+测试环境 office-test：访问地址 **https://office-test.hkgai.net**，服务器 **159.138.155.17**。本文写它的后端、前端、worker 分别在哪、怎么更新、哪些规矩不能破。生产环境见 [office-prod-deployment.md](office-prod-deployment.md)，两套环境不共用任何数据。
+
+命令照抄即可。「当前状态」一节带日期，只写现状，不记历史（历史看 git log）；动手前先按「核对现状」重新确认，部署后更新它。
 
 ## 拓扑
 
@@ -30,7 +31,8 @@
 2. **`identity_credential_encryption_key` 三处一致**：本地后端、服务器后端、sandbox worker。这把钥匙一换，所有人都会被登出，worker 也读不了会议。
 3. **推送前先 `git fetch`。** 同事也往前端 `office` 推代码，只做 fast-forward，不 force push。
 4. **IM 网关和 WhatsApp 桥只在一处部署，就是服务器。** 平台只允许一个账号一条连接；桥的 `sessions/` 目录里是所有用户关联设备的密钥，丢了每个人都要重新扫码，要和数据库一起备份。本地要调试时先和用户确认，并且同一时间只留一处。
-5. **部署要用户点头。** 推送、迁移、重启服务器都是对外的动作，每次都要先确认。
+5. **部署要用户点头。** 推送、迁移、重启服务器都是对外的动作，每次都要先确认。重启 worker 会中断在跑的对话，即使用户说了「全部部署」，重启前也要单独问一句。
+6. **部署前不跑测试。** 检查在开发和 review 时做；部署只做推送、部署和部署后的存活检查。
 
 ## 核对现状（每次部署前）
 
@@ -49,7 +51,7 @@ cd hkgai/backend-office && uv run --no-sync alembic current
 
 ## 部署后端
 
-先确认本地 `office` 已推送，本地检查通过（ruff、ruff format、mypy、pytest）。
+先确认要部署的提交已推到 `office`。
 
 ```bash
 ssh 159.138.155.17
@@ -85,9 +87,11 @@ npx -y npm@12.2.0 ci --registry=https://registry.npmmirror.com   # package-lock.
 # 服务器 Node 22 自带的 npm 10 读不了 npm 11+ 写的锁文件（报 Missing … from lock file），所以用 npm 12；
 # 锁文件里的下载地址是 npmmirror，npm 12 默认拒绝配置之外的源，必须带 --registry。
 # ci 会先清空 node_modules：装失败时线上进程还在、但已不能重启，要装好并 serve.sh deploy 后才算恢复。
+rm -rf .next/types .next-staging/types   # 见下
 PORT=3315 ./serve.sh deploy  # 构建到 .next-staging，再停、换、启
 ```
 
+- **构建前删掉旧的 `.next/types`**：`tsconfig.json` 把 `.next/types` 也纳入类型检查，那是正在服务的旧构建生成的路由类型。代码里删掉过任何一个 API 路由，旧类型就还指着它，新构建报 `Cannot find module '…/route.js'` 而失败（旧服务不受影响）。这个目录只在构建时用，运行中的服务不读它，删掉安全，新构建会重新生成。
 - 不要在服务运行时 `npm run build`：它原地重写 `.next`，正在服务的页面会报错。`deploy` 构建失败时旧服务原样不动；换上之后有问题，`PORT=3315 ./serve.sh rollback` 回到上一个构建（再跑一次撤销）。
 
 - `.env.production` 里有 `BACKEND_API_URL=http://localhost:8015`。Next.js 只在启动时读 env，改了 env 就要 restart。
@@ -241,6 +245,13 @@ tail -n 20 logs/restart_all.log; ./scripts/worker.sh status
 
 worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`，`identity_credential_encryption_key` 必须和后端一致。
 
+### 换模型
+
+- **worker**：改 `agent-worker/models.toml`，provider 管地址和密钥，`[models.<id>]` 的 `api_model` 是网关上的模型名。改前 `cp -p models.toml models.toml.bak-<日期>-<说明>`，改完用 `.venv/bin/python -c 'import tomllib; tomllib.load(open("models.toml","rb"))'` 校验，再重启 worker 才生效。
+- **后端**（会话标题、会议纪要）：改 `.env` 的 `llm_base_url` / `llm_api_key` / `llm_model`，再重启后端。`meeting_settings.model` 为空时会议也用 `llm_model`。
+- 密钥用标准输入传给远端脚本写进文件，不要出现在命令行或输出里；查看时只看键名或打码。
+- HKChat 网关（`test-new-api.hkchat.app`）在 Cloudflare 后面：Python `urllib` 默认的 User-Agent 会被 403（`error code 1010`），自己写脚本探测时要设一个 User-Agent。
+
 ## 排查
 
 - **页面样式错乱，但代码没问题**：dev 服务器的 Turbopack 缓存没跟上。删 `.next` 再重启。目录移动或改名以后也要删。
@@ -254,31 +265,30 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **限流把一群人当成一个人（大家一起被 429）**：看 `logs/uvicorn.log` 里请求的来源，若是 `100.125.x.x`，说明 nginx 的取真实 IP 那三行丢了（见「拓扑」的 nginx 一行）。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
-## 当前状态（2026-12-09）
+## 当前状态（2026-12-11）
 
-- 共享库 `hkgai_office` 在 `a4d8c1e07b36`（`queued_message.interrupt`，排队消息打断当前一轮，同事本地先跑；2026-12-10 服务器后端 `625da05` 部署时 `alembic upgrade head` 无事可做）。此前 `c8e2f5a19d47`（2026-12-09 21:52 由服务器后端 `fcca8a0` 的部署执行：`project_work_item.due_date` / `description`，只加两个可空列。此前 `e5b1c7d94a26`（2026-12-09 17:52 由服务器后端 `86cf9a2` 的部署执行：`session.mail_conversation`，在邮件页开始的会话，只加一列、默认 false。此前 `48728c0b2995`（`meeting_trash_favorite`，会议进回收站时记下要还原的收藏），已由同事本地后端执行。此前 `d8a3f6c2b915`（2026-12-09 由服务器后端 `6089bf9` 的部署执行：`library_file.origin_meeting_id`，知识库里的会议文件记下来源会议。此前 `c4f9a2e7d1b3`，2026-12-08 由本地执行：`project.experts` 项目专家，只加一列、默认 `[]`；服务器后端 `9a90bef` 不读它，照常运行。此前 `b3e8d1f4a7c2`，2026-12-08 由服务器后端 `5da83d7` 的部署执行：项目协作——`project_member` / `project_invitation` / `project_work_item` / `project_activity`、`session.work_item_id`、`project_file.origin_library_file_id`；置顶从 `project.pinned_at` 移进 `project_member` 后删掉该列，旧代码读项目会报错，本地后端须在新代码上。此前 `06afc3e65868`（2026-12-08 由本地执行：术语库三张表 `glossary` / `glossary_term` / `glossary_default`，只加表，代码还没提交、服务器后端不读它们；随后把 e-Glossary（2026-06-11 版，119,898 条）以用户 153 的名义存入资料库（library_file 60，改名「术语库.xml」）并公开，是唯一公开的术语库，所以人人翻译都用它。此前 `c4f1d8a2e6b3`（2026-12-08 由本地执行：`skill.sort_order` / `expert.sort_order`，目录顺序；接在 `5d18f1186497` 之后。`5d18f1186497`（`library_file.published_at`，公共资料库）是另一个会话在本地先跑的、代码还没提交，迁移文件已原样收进 `office` 的 `1dc0b5f`，否则任何后端都部署不了；术语库迁移 `06afc3e65868` 的 `down_revision` 已是 `c4f1d8a2e6b3`。随后 `scripts.backfill_official_skill_order --apply` 按 MeetingOS 顺序写入官方技能位置，`upload_skill --origin OFFICIAL --publish` 上架 6 个移植技能（id 141–146）并重传 `hk-translation`（140），`upload_expert` 重载 6 位专家（只带官方技能、各有 sort_order），全部 ready。此前 `47876fe99379`（2026-12-08 已在库里：专家表 `expert`，随后端 `ee01bc5` 部署，`alembic upgrade head` 无事可做。此前 `891a5da67780`：2026-12-08 由本地执行：`skill.description_i18n` 技能页各语言的描述，只加一个可空列；随后 `scripts/backfill_official_skill_copy.py --apply` 给 32 个官方技能写入简繁英三种名称与描述，并以 `scripts.upload_skill --origin OFFICIAL --publish` 上架官方技能 `hk-translation`（粤英翻译，id 140，源文件在 `axon/tools/agent-skills/hkgai-office/hk-translation/`）。此前 `a9aa40dd747b`，同日本地执行（原定由服务器后端的部署执行）：`project.archived_at` 项目归档，只加一个可空列。此前 `d2edddec854d`，2026-12-08 由本地执行：`skill.icon` 技能图标，只加一个可空列；随后 `scripts/archive/backfill_official_skill_icons.py --apply` 给 32 个官方技能写入图标。代码是 `office@4a1f9fe`，服务器后端还在 `858ffce`：旧代码不读这一列，照常运行；部署新代码之前不能回退这个迁移。此前 `1a8f460beee1`，2026-12-08 由本地先执行：`project.skills` 与 `project_mcp_server`。此前 `6e1d4b9a2c07`，2026-12-08 由服务器后端的部署执行：热词表 `meeting_term`。此前 `2be1a7c21a96`，2026-12-07 由本地后端执行：`afce539eaedd` 资料库文件可来自会议、`cfa95eddeee2` 关联会议两张表、`2be1a7c21a96` 纪要旧稿表 `meeting_minutes_backup`，代码于 2026-12-08 随 `90d2570` 提交并部署。此前 `26a7264ba061`，2026-12-07 由服务器后端的部署执行：四张表加 `thinking_effort`，开着思考的会话与定时任务回填为 `high`，随后删掉 `session` / `schedule` 的 `thinking_enabled`；此前同日 `c5d2a8f3e917` 清掉个人邀请码的使用上限）。本地后端要和服务器同一个提交再启动：旧代码读 `thinking_enabled` 会报错。
-- Composio 应用连接器在服务器上线（2026-12-05）：后端、前端、worker 都已部署；服务器 `.env` 加了 `connector_authorization_return_url`（备份 `.env.bak-20261205-composio`）。10 个目录项已发布（id 9–18：Google Drive、Docs、Sheets、Calendar、Slides、Tasks，Slack，GitHub，Jira，Confluence）；Linear 没建，目录里已有官方的远程 MCP Linear。同日删除了港會通目录项（id 8，没有用户连接过），目录顺序改为这 10 个在前、原有的在后；邮箱已从连接器页移走（见下）。**还没用真实账号走过授权和智能体调用。**
-- 共享库数据（2026-12-08）：`scripts.archive.backfill_connector_catalog_copy --apply` 给 16 个连接器目录项写入简繁英三种说明；删除用户 153 重复的「通用会议概要」模板（`d4d86bb5…`，与 `0e2e190b…` 内容相同，默认模板是公共模板，不受影响）。
-- 服务器 nginx：`office-test` 加了取真实 IP 的三行（2026-12-06），后端日志里的来源从负载均衡器变成用户 IP；伪造的 `X-Forwarded-For` 不被采用。
-- 服务器后端：`office@625da05`（2026-12-10 19:11 部署，无新迁移：同事的排队消息「中断并发送」与定时任务会话改用模型标题，及其 review 修正——停止 / 打断按轮次 id 只停读到的那一轮（`/cancel` 原有的与 worker 加锁顺序相反的死锁一并修掉）、去掉 `/steer`、定时任务先用首行入队后在后台改名。此前 `fcca8a0`（2026-12-09 21:52 部署，跑了迁移 `c8e2f5a19d47`：待办截止日期与描述；知识库同名冲突「保留两者」；同一文件再次加入项目不记新版本；跨会话文件列表可按 `file_key` 读一个；逐句编辑可整场改讲者名；纪要译文存下后可按语言编辑；自家模型写纪要带会议名称与时间；批量热词说明略过的行。此前同日 20:07 `5b7706a`，无迁移：去掉按 IP 的全局默认限流（只限有装饰器的端点）、限流 Redis 0.5s 超时后回落内存计数、连接器保存时拒绝非法或保留的 header、后台列表搜索统一 `ilike_contains`；同时带上 `543236d` / `b18ad5b` 资料库重命名保留扩展名并按列长截断。此前同日 18:46 `3558d72`：review 整理——会议模型单独的 `meeting_llm_extra_body`（服务器没配 `meeting_llm_base_url`，不用改 `.env`）、`session.updated` 不带状态、纪要保存遇登出照常上报。此前同日 17:52 `86cf9a2`，跑了迁移 `e5b1c7d94a26`：邮件页的历史对话——建会话带 `mail_conversation`，`GET /sessions?mail_conversation=true` 列出；同时带上 `6579bbb` 会议进回收站取消收藏、恢复时还原，`660a463` 纪要不再输出转写行号引用，`3c7e212` 改名 / 置顶 / 移动项目发出 `session.updated`，`1959f17` 同传中途改翻译语言。此前同日 `6089bf9`（2026-12-09 部署，跑了迁移 `d8a3f6c2b915`：会议列表与详情返回 `saved_to_library`；新建已有热词时合并；会议的第一份纪要不论谁写都存档，`meeting_overview_timeout_seconds` 180 → 60；后端自己的模型（会话标题、会议纪要）换成 HKChat 测试网关的 `t2_hkgai-v3_fp8_1m_e10`，`.env` 改了 `llm_base_url` / `llm_api_key` / `llm_model` 并新增 `llm_extra_body={"chat_template_kwargs": {"thinking": false}}` 关掉思考（备份 `.env.bak-20261209-llm`，本地后端 `.env` 同样改过、未重启）。此前同日 `e4e8021`：不限制用量——`usage_limits_enabled` 默认关闭，余额不足不再拒绝、预算执行器不启动（后台日志 `budget enforcer: disabled`）、不查并发任务上限、发消息限流与上传配额；预扣与结算照常记账，余额可为负；无迁移。此前同日 `a908202`：review 整理——邀请锁项目行、归档项目不能改指令与配置、`glossary_category_unknown` / `meeting_matter_self_link`、热词改用 advisory lock；无迁移；这次重启让服务器后端的连接器凭证密钥生效。此前 `dcfaa5d`（2026-12-08 部署：项目专家——项目可配几位专家作为任务候选（迁移 `c4f9a2e7d1b3` 已由本地执行，`alembic upgrade head` 无事可做）。此前同日 `9a90bef`：review 修正——同传不占连接调翻译、事项至少两场、热词并发串行、项目编辑加锁、待办必须带项目、术语分类保留最后一条、成员邮箱只给所有者、开始待办记入动态、读取单个项目文件的接口；无迁移。此前同日 `54c2fa6`：从待办发起任务时待办转为进行中。此前同日 `5da83d7`：项目协作（成员与邀请、角色、计划待办、活动记录，迁移 `b3e8d1f4a7c2`）、QA 修复（纪要翻译、模板副本编号、Gmail 摘要、专家跨语言搜索）、去掉议题分析接口。此前同日 `f01959f`：资料库替换需确认（`replace`）、已公开的文件不可替换或删除（`library_file_published`）、`GET /library/files/{id}` 与 `/preview-url`、术语库输入校验与默认 upsert、会议问答记录 `GET /meetings/{id}/conversation`、邮件详情列出附件；无迁移。此前同日 `0e0d24d`：公共资料库、术语库（页面与 API，迁移 `06afc3e65868` 已在库里，`alembic upgrade head` 无事可做）、HTML 邮件预览（新依赖 `nh3`）。此前同日 `95cc680`：专家与 MeetingOS 对齐——单条消息可引用专家（`expert_id`）、专家不就绪（下架或缺技能）即拒绝，`expert_unavailable` / `session_has_expert`；技能与专家按 `sort_order` 排序；`alembic upgrade head` 无事可做。此前同日 `ee01bc5`：专家——对话以某个角色进行，带上它的指令与技能。此前同日 `63d0b4d`：修复带邮箱新建会话 500（`owned_providers` 把查询结果直接交给 `dict()`）。此前同日 `78dba65`：技能名称与描述按界面语言返回，支持语言加 zh-HK。此前同日 `d6067c1`：项目可归档与恢复，迁移 `a9aa40dd747b`；技能图标 `skill.icon`（同事的 `4a1f9fe`，迁移 `d2edddec854d` 本地先跑过）。此前同日 `858ffce`：项目可设技能与连接器——每轮带上项目技能、新会话默认打开项目连接器，迁移 `1a8f460beee1`（本地先跑过）；邮箱页读信与回复、勾选的邮件交给智能体，新错误 `mail_message_not_found`；热词撞词拒存。此前同日 `90d2570`：我的热词——按词库纠正同传字幕与已结束会议的转写，迁移 `6e1d4b9a2c07`；关联会议、纪要旧稿、资料库文件可来自会议。此前 `a38a1ec`，2026-12-07 部署：思考分四档、按轮记录；极速改为 `HKGAI-V3`，新会话与定时任务默认极速，迁移 `26a7264ba061`。此前同日 `608f5f6`：个人邀请码不再限制邀请人数，迁移 `c5d2a8f3e917`。此前 2026-12-06 `5f4e74f`：丢失的轮次按最后一次上报计费；停止写进轮次由续租读回（迁移 `b3e8f1a6c2d4`）；登录用户的全局限流按用户计。此前同日 `e5820bc`：登录、验证码、注册、重设密码在按账号之外加回按 IP 的限流。此前同日 `0cb1712`：`agent.stopped` 带 `status`、`session.ready` 带 `turn_id`；后台进程的 Redis 有超时、IM 网关不再因 Redis 退出；会议归档结果不明时保留录音；登录与注册按账号限流、Meeting 账号接口 12s 超时；上传超限 413 `file_too_large`；库无变化。此前同日 `6c14db6`：定时任务可以打开邮箱，表 `schedule_mail_account`，每次触发在新会话里打开它们。此前同日 `be98432`：邮箱记下授权失效、跨会话的邮件处理记录 `GET /email-draft-outcomes`；之后同日：发信前先取工具定义，取不到时草稿仍可重试；主题只能一行；没有回音的存草稿按存草稿告知智能体；撤销 Composio 授权不再占着行锁；处理记录不列出 5 分钟内仍在发送中的草稿）。`.env` 的备份在同目录：`.env.bak-20261204`（加 IM 配置之前）、`.env.bak-20261204-whatsapp`（加 WhatsApp 桥配置之前）、`.env.bak-20261205-mail`（加邮箱配置之前）、`.env.bak-20261205-composio`（加 Composio 应用回调之前）。
-- 服务器前端：`office@b7adf7d`（2026-12-10 19:40 部署，带新依赖，按上面的 npm 12 命令装：同事的 Office 本地编辑 Word / Excel / PPT、侧栏可拖宽与紧凑布局、邮件列表拖宽、专家开场提问、模板预览与样式示例、登录弹窗动效，及其 review 修正——锁文件补回、上传的技能直接启用、开场提问不清掉已输入文字、拖动被打断回到起点、Office 草稿可恢复原文件与打开前的解压上限、关联会议按钮暂时隐藏。分支于 2026-12-10 由 `office-meetingos-layout` 改名为 `office`，原 `office` 改为 `office-workshop`；服务器检出已跟踪 `origin/office`。此前 `1f1c461`）
-- `office-prod` 分支（2026-12-10 建）：前端 `office@b7adf7d`、后端 `office@625da05`、worker `hkgai-office@d656260` 各建一条，用途与更新方式待定，不要往上推日常改动。（2026-12-09 21:53 部署：项目待办截止日期、描述与处理人、看板拖动改状态、新建项目选专家、归档项目只读浏览；知识库「保留两者」、对话文件直接阅读并注明已存入；纪要编辑可预览、译文可单独编辑、改讲者名一并改全部句子、公共模板按界面语言显示、批量热词列出略过的行。此前同日 20:08 `3c92460`：侧栏导航不被挤掉、唯一负责人退出项目先说明、看板五列放得下。此前同日 18:47 `f9d7f55`：review 整理——邮件筛选不误伤搜索、跨标签取消置顶、翻译语言依次保存；「恢复旧稿」移进纪要菜单。此前同日 17:53 `72fa776`：邮件列表头部「历史对话」，邮件对话从侧栏打开到 `/mail/{id}`，`/mail` 不再记上次的对话；同时带上侧栏同步别处的改名 / 置顶 / 移动、即时转写的翻译开关与语言、复制概要模板不再打开编辑。此前同日 `1a78896`（2026-12-09 部署：存入知识库后显示「已存入」；去掉邮件设定里的提问建议；新建已有热词提示「已合并」；技能不再以 /slug 显示在用户消息里。此前同日 `b465180`：去掉邀请页与未用的光线特效（依赖 `ogl`）。此前同日 `70745c4`：review 整理——弹窗统一 `useDialogTarget`、知识库布局照 MeetingOS。此前 `d551848`（2026-12-08 部署：默认繁体——首访不再按浏览器语言选，没有 `NEXT_LOCALE` cookie 的访客一律 zh-HK；之前被自动设过语言的访客保留原值。此前同日 `fb943a8`：项目配置照 MeetingOS 分卡片、项目专家（配置里挑选，输入框「＋ → 专家」只列这几位）、项目任务标出来源。此前同日 `060cbb0`：项目文件整页阅读、头像菜单的外观与皮肤改为子菜单、会议与项目的 review 修正（录音转会议后刷新列表、同传设定离开先确认、资料文件原地重试、已归档项目可退出等）。此前同日 `92f21e5`：同传设置与录制界面对齐 MeetingOS、知识库文件整页阅读、头像菜单照 MeetingOS 重排并隐藏积分、偏好加字号大小。此前同日 `00497ec`：即时同传改为独立页面、未登录打开项目邀请链接的说明页。此前同日 `545701f`：项目协作、全面整理（登录门槛、加载失败与过期提示、统一确认框、命名「智能知识库」）、会议首页对齐 MeetingOS、QA 修复；构建前须删服务器上过期的 `.next/types` 与 `.next-staging/types`（仍指向已删除的路由，类型检查报错）。此前同日 `2309470`：资料库替换确认、取消公开确认、点开即预览、引用资料与附件共用 30 个文件、会议问答跨设备续上、邮件附件列表，连同用户自己的改动与同事的 `0ad0391`。此前同日 `edc9dd4`：邮箱页左侧列表可拖动调宽；回复草稿（不带主题）的卡片不再不显示。此前同日 `d3e86f2`：会议「议题」改为问答、公共资料库、术语库页、HTML 邮件预览；构建前删了服务器上过期的 `.next/types`（仍指向已删除的 topics 路由，类型检查报错）。此前同日 `1dba0f6`：专家与 MeetingOS 对齐——输入框「＋ → 专家」、消息下「已启用专家」、页头专家菜单换专家即新对话、不就绪的专家禁用并说明；分支之后的 `bcba409` 只挪了两行错误文案与一行注释，未重新部署。此前同日 `91e3d1a`：专家页与「开始对话」，侧栏「专家·技能·连接器」一个入口（同事的 `0bec0ff` / `b0012c3` / `91e3d1a`）；MeetingOS 对齐第一批——上传整页、会议列表确认与成功提示、侧栏顺序与命名（概要模板、智能知识库、IM机器人）、详情工具栏下载纪要 / 下载音频带文字；自动化任务卡片三列。此前同日 `ec830ea`：技能、连接器页切换语言后重新加载；精选技能里粤英翻译替换周报；技能图标加 `languages`。此前同日 `92d627c`：会议详情的文案与布局照 MeetingOS（纪要工具栏、原地重新生成纪要、转录标签与关联会议同一行、导出签字留档、点卡片播放）；项目归档与恢复；每个技能有自己的图标（同事的 `388b76c`）。此前同日 `546ad18`：邮箱页改为左侧邮件列表、右侧对话，侧栏「我的邮箱」；项目中心与项目设置（模板、技能、连接器）；自动化任务按状态筛选；技能、连接器页布局对齐 MeetingOS（同事的 `fcd9dfa`）。此前同日 `38fefe0`：邮箱工作台首版。此前同日 `9f8ff1b`：长标题不再撑宽会议卡片。此前同日 `156fc6f`，服务器从 `office` 切到这个分支：我的热词页与「按热词校正」、侧栏「任务 / IM」改名「任务 / 频道」、同事的导航页头部与贴边布局调整。此前 `office@b71bd5b`，2026-12-07 部署：会议页布局向 MeetingOS 对齐——详情页左栏纪要、右栏「逐字稿 / 议题」，纪要头部操作直接可见，列表行与详情页可导出 Markdown、存入资料库。此前同日 `f88b41f`：思考深度按钮在宽屏上以模型名开头「HKGAI V3 · 思考 · 中」；同日先部署了同事的 `9e9e1d9`（统一工具页交互并修复焦点裁切）。此前同日 `6f57953`：思考深度按审查整理——切换的保存依次发出、命名统一、无障碍修正。此前同日 `274ac38`：默认改为「中」。此前同日 `9c2331a`：去掉模型选择，改为思考深度四档滑杆。此前 2026-12-06 `bffb2fe`：补 `cross_site_request` 文案。此前同日 `606d8cc`，第一次用 `serve.sh deploy` 部署：一轮只由 `agent.stopped` 结束；拦截跨站写请求（经公网地址验证：本站 204、他站 403）；首次发送不再重复建会话；分享页凭证过期回到输入密码。此前同日 `9951d4c`：Outlook 提示去掉「改用个人帐户」。此前同日 `8a388cd`：定时任务表单里「去连接邮箱」在新标签页打开、保存只发仍连接的邮箱；Outlook 未连接时提示组织帐户可能需要管理员批准；邮箱页第 6 个示例「把会议纪要发给参会人」。此前同日 `0455d18`：定时任务表单可选邮箱，`/mail` 页「每日邮件简报」模板，定时任务弹窗加宽一档；`d516bd3`：邮箱独立成 `/mail` 页面，侧栏「邮箱」；输入框里单独的「邮箱」开关，默认关闭；连接器页不再有邮箱。之后同日：授权失效时草稿卡片给出「前往邮箱重新连接」，输入框「邮箱」按钮带红点，处理记录「未能确认」悬停说明，zh-HK 邮箱用词统一）。其他分支不再维护。
-- 邮箱连接器在服务器上线（2026-12-05）：
-  - 服务器 `.env` 有 Composio 的四项，key 与两个授权配置 id 和本地是同一个项目；回调是 `https://office-test.hkgai.net/api/mail-accounts/callback`；
-  - Gmail、Outlook 都已开放。邮件草稿（智能体拟稿、用户点了才发）在后端经 Gmail 真实验证过发信、存草稿、回复，以及带附件的发信和存草稿；Outlook 还没用真实邮箱测过（含附件）；
-  - sandbox worker 现为 `hkgai-office@d656260`（2026-12-10 19:15 重启，代码未变：`.env` 加了 `sandbox_cpu=1`、`sandbox_cpu_request=250m`（此前未设，即默认 0.2 核且全额预留），内存仍 `1Gi`，备份 `.env.bak-20261210-resources`；只影响之后新建的沙箱。2026-12-09 20:10 更新：连接器 header 不能覆盖 Host 等保留字段、SSRF 拒绝本地 NAT64 与 SIIT 地址；5 个 worker 与 reaper 逐个重启后正常。此前同日 18:50 `72836b9`：项目工具里的会话标题与成员名压成一行，同样重启过。此前 `760d42b`（2026-12-09 15:01 更新：review 整理——项目指令防越界、术语逐处匹配、定时任务只挂可用的项目；同时让 `mcp_credential_encryption_key` 在 worker 上生效。axon 仍 `875009c`。5 个 worker 与 reaper 逐个重启后正常。此前 `2b6c4f8`（2026-12-08 更新：项目成员可读彼此的会话、项目按成员资格校验；术语工具串行执行；`create_schedule` 的邮箱参数改名 `mailbox_ids`；`restart_all.sh` 改回逐个重启。axon 无变化。5 个 worker 与 reaper 逐个重启后正常。此前 `9df18e7`，同日更新：翻译用术语库的官方译名——沙盒 harness 每轮带 `find_official_terms` / `check_official_terms`，直接读共享库的术语表；同时带上 `7f0a07e` 起专家的角色设定进系统提示；随后重传 `hk-translation`（140）加入「官方译名」规则与 `references/official-terms.md`，仍为 PUBLISHED；5 个 worker 与 reaper 重启后正常，从 sandbox 读到术语库）、axon `master@875009c`（此前 `008dc9f`，axon `138a7cb`：2026-12-07 更新：按轮读取思考深度；`models.toml` 加了 `HKGAI-V3`（`hkgai-api1` 上的 `t2_hkgai-v3_fp8_1m_e10`，按档位发 `chat_template_kwargs.reasoning_effort`）与看图用的 `hkgai-v3-vision`，`.env` 的 `default_vision_model_id` 改为 `hkgai-v3-vision`，改前备份为 `models.toml.bak-20261207`、`.env.bak-20261207`。此前同日 `faf691c`：读不懂的停止原因按用户取消处理，不再让整轮续租失败。此前 2026-12-06 `421fe50`：丢失的轮次按最后一次上报计费、续租读回停止；`2f8a1f1`：`agent.stopped` 带 `status`；租约 120s；最终写入重试三分钟；会话流写入失败即暂停 5s；停机先等在跑的轮次跑完，最多 300s。此前同日 `4aee9c4`：定时任务按会话里打开的那个邮箱绑定，连接器或邮箱在这一轮里被断开就不创建；没打开邮箱却要收发邮件时，智能体请用户在输入框下方打开。此前同日 `397d6d0`：`create_schedule` 可以带上会话里打开着的邮箱；`cdcc266`：读信撞上授权失效时标记邮箱，提示去「邮箱」页；之后同日：主题只能一行，附件路径须为绝对路径，Outlook 的 403 只有授权类错误码才算失效）。它的 `.env` 在这之前没有 `composio_api_key`，所以服务器上的邮件工具此前从未启用；现已加上（备份 `.env.bak-20261205-mail`）。浏览器里的草稿卡片和 Outlook 读信还没在服务器上实测；`/mail` 页面（模板、处理记录、需要重新连接的状态）也还没在浏览器里走过。
-- **HKGAI-V3 改走 HKChat 测试网关（2026-12-09 14:46）**：`HKGAI-V3` 与 `hkgai-v3-vision` 的 `api_model` 改回 `t2_hkgai-v3_fp8_1m_e10`，provider 换成新加的 `hkchat-test-api`（`https://test-new-api.hkchat.app/v1`，密钥只在服务器的 `models.toml` 里）；`hkgai-api1` 不动，deepseek-v4-flash 等仍走它。这个网关把思考放在 `reasoning` 字段，axon 两种字段都读，回传 `reasoning_content` 也接受。改前备份 `models.toml.bak-20261209-v3new`，5 个 worker 与 reaper 重启后正常，重启后第一轮已走通。此前 11:43 因 `api1.hkgai.net` 上的 V3 504，这两行临时指向 `t2_deepseek-v4-1-flash_fp8_1m`（备份 `models.toml.bak-20261209-v3down`）。
-- 连接器凭证加密（2026-12-09）：之前 office 从没配过 `mcp_credential_encryption_key`，需要授权或 token 的连接器（如 Notion 的 OAuth）一保存就 500，前端只显示「出现错误，请重试」。现已生成 office 自己的一把，写进服务器后端、本地后端、sandbox worker 三处 `.env`，三处相同（各有备份 `.env.bak-20261209-mcpkey`；worker 原来那一行是从 agent-workshop 复制来的另一把，已替换，office 库里没有用它加密的数据）。**服务器后端已于 2026-12-09 随 `a908202` 的部署重启生效；sandbox worker 已于 2026-12-09 15:01 重启生效；本地后端还没重启。**以后换钥匙，库里已加密的连接器凭证都会读不出。
-- 服务器没有部署 office 的管理后台（`app.admin_main`）。
-- IM 机器人在服务器上线：
-  - 服务器 `.env` 有 `im_credential_encryption_key`（与本地同一把，账号的凭证是用它加密的）和 `im_gateway_enabled=true`；
-  - **IM 网关只在服务器上跑**。本地 `.env` 里 `im_gateway_enabled` 保持关闭，也不要再单独起网关；
-  - 还没有用真实的微信、企业微信账号在服务器上验证过收发。
-- WhatsApp 在服务器上线（2026-12-04）：
-  - 桥是 `deploy/whatsapp-bridge` 里的容器 `whatsapp-bridge-whatsapp-bridge-1`（WAHA `gows-2026.11.1`），只监听 `127.0.0.1:3080`；它的 API key 的哈希在该目录的 `.env`，key 本身在后端 `.env` 的 `im_whatsapp_bridge_api_key`；
-  - 部署后验证过：后端经桥向 WhatsApp 要到了真实的二维码，放弃后桥上不留会话；
-  - 真实账号实测过的：扫码能连上（那个账号没有被要求通行密钥；被要求的连不了）；桥重建后会话自己恢复；事件里消息所在的对话写在 `from` 上、`to` 为空，识别已按此修正。解绑后桥上的会话随之删除。**修正后还没有确认**：给自己发的消息能否起任务、答复能否发回；
-  - 桥配了设备名 `HKGAI Office`（客户端类型 Chrome），只对之后新关联的设备生效；
-  - 本地没有配桥，所以本地页面上没有 WhatsApp。
-  - **网关清扫还没有在服务器上验证**：扫码后不等页面连上就关掉，过一个多小时到两小时（要连续两次清扫都没人认领），桥上的会话应被删除、手机「已关联的设备」里那一项随之消失。看 `docker exec … curl localhost:3000/api/sessions?all=true` 或手机上的设备列表；
-  - 微信登录现在只跟随 `qq.com` 下的 HTTPS 地址：若真实扫码报平台不可达，先看 `logs/background.log` / 后端日志里 `not a WeChat address` 后面实际给的主机。
+| 部分 | 现在跑的 | 部署时间 |
+|---|---|---|
+| 服务器后端 | `office@6e72bab` | 2026-12-11 16:14，跑了迁移 `e5b9c2d4f781`（删掉 `queued_message.interrupt`） |
+| 服务器前端 | `office@112887c` | 2026-12-11 16:22 |
+| sandbox worker | `hkgai-office@6ea53b4`，axon `master@875009c` | 2026-12-11 16:30 重启，5 个 worker + reaper |
+| 共享库 `hkgai_office` | `e5b9c2d4f781`（head） | — |
+
+`office` 上已有、尚未部署：`56170ab`（新密码规则，同事提交）。
+
+**配置**
+
+- 模型：后端与 worker 都走 HKChat 测试网关 `https://test-new-api.hkchat.app/v1` 的 `t2_hkgai-v3_fp8_1m_e10`。后端 `.env` 带 `llm_extra_body={"chat_template_kwargs": {"thinking": false}}`；worker 的 `HKGAI-V3` 与看图用的 `hkgai-v3-vision` 都在 provider `hkchat-test-api` 上（密钥只在 `models.toml` 里），`deepseek-v4-flash` 等仍走 `hkgai-api1`。
+- worker 沙箱：`sandbox_cpu=1`、`sandbox_cpu_request=250m`、内存 `1Gi`。
+- 加密密钥：`identity_credential_encryption_key` 与 `mcp_credential_encryption_key` 在服务器后端、本地后端、sandbox worker 三处相同；`im_credential_encryption_key` 在服务器与本地后端相同。换钥匙会让库里已加密的数据读不出。
+- IM 网关只在服务器开（`im_gateway_enabled=true`），本地保持关闭；WhatsApp 桥只在服务器（容器 `whatsapp-bridge-whatsapp-bridge-1`，WAHA `gows-2026.11.1`，设备名 `HKGAI Office`）。
+- 邮箱（Gmail / Outlook，经 Composio）与 Composio 应用连接器（目录项 id 9–18）已上线，回调是 `https://office-test.hkgai.net/api/...`。
+- 服务器没有部署管理后台（`app.admin_main`）。
+- 服务器后端 `.env` 的备份在同目录：`.env.bak-20261204`、`.env.bak-20261204-whatsapp`、`.env.bak-20261205-mail`、`.env.bak-20261205-composio`、`.env.bak-20261209-llm`、`.env.bak-20261209-mcpkey`；worker 的在 `agent-worker/`：`models.toml.bak-*`、`.env.bak-*`。
+
+**还没用真实账号验证的**
+
+- Outlook 读信与发信（含附件）；Gmail 已验证过发信、存草稿、回复与附件。
+- Composio 应用连接器的授权与智能体调用。
+- 微信、企业微信的收发。
+- WhatsApp：给自己发的消息能否起任务、答复能否发回；网关清扫（扫码后不等连上就关掉，一两个小时后桥上的会话应被删除）。微信登录只跟随 `qq.com` 下的 HTTPS 地址，扫码报平台不可达时先看日志里 `not a WeChat address` 后面的主机。
