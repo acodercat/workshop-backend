@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from limits import parse_many
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MINUTES_PER_WEEK = 60 * 24 * 7
@@ -987,6 +987,36 @@ class Settings(BaseSettings):
         default=0.1,
         gt=0.0,
         description="Customer-facing RMB price of 1 credit at top-up. ¥0.1 → ¥100 buys 1000 credits.",
+    )
+    # Composer dictation. The browser records a short clip; this process
+    # sends it to HKGAI OpenSpeech and returns the text. Both the path and
+    # the key must be configured to use dictation.
+    speech_recognize_base_url: str = Field(
+        default="https://openspeech.hkgai.net",
+        description="Origin of the speech_recognize service",
+    )
+    speech_recognize_path: str = Field(
+        default="",
+        description="Path of the speech_recognize endpoint on that origin",
+    )
+    speech_recognize_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="API key sent as the raw Authorization header.",
+    )
+    speech_recognize_timeout_seconds: float = Field(
+        default=45.0,
+        gt=0,
+        description="Timeout for one speech_recognize call",
+    )
+    speech_max_audio_bytes: int = Field(
+        default=2 * 1024 * 1024,
+        gt=0,
+        description="Largest dictation clip accepted, in bytes",
+    )
+    speech_max_in_flight_per_worker: int = Field(
+        default=2,
+        gt=0,
+        description="Simultaneous dictation uploads and transcriptions per web worker",
     )
 
 

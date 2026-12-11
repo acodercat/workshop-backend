@@ -1794,3 +1794,48 @@ class RecordingConflictError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "recording_conflict"
+
+
+# ── Dictation ───────────────────────────────────────────────────────────────
+
+
+class SpeechNotConfiguredError(AppError):
+    """The speech recognition key or path is missing."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "speech_not_configured"
+
+
+class SpeechUnavailableError(AppError):
+    """speech_recognize did not answer, or refused the recording."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_type = "speech_unavailable"
+
+
+class SpeechBusyError(AppError):
+    """This worker's dictation slots are occupied."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "speech_busy"
+
+
+class SpeechAudioEmptyError(AppError):
+    """The upload had no audio in it."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "speech_audio_empty"
+
+
+class SpeechAudioInvalidError(AppError):
+    """The body is not a supported dictation clip."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "speech_audio_invalid"
+
+
+class SpeechAudioTooLargeError(AppError):
+    """The clip is over the dictation size cap."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_type = "speech_audio_too_large"

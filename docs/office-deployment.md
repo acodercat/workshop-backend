@@ -279,6 +279,13 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - 密钥用标准输入传给远端脚本写进文件，不要出现在命令行或输出里；查看时只看键名或打码。
 - HKChat 网关（`test-new-api.hkchat.app`）在 Cloudflare 后面：Python `urllib` 默认的 User-Agent 会被 403（`error code 1010`），自己写脚本探测时要设一个 User-Agent。
 
+## 语音输入上线检查
+
+- 前后端配套发布：`/api/speech/transcribe` 使用原始 `audio/wav`，不走附件上传。真实入口按前端仓库 `deploy/nginx.conf` 的语音专用 location 配置请求体 2 MiB 上限，关闭请求/响应缓冲与代理缓存；保持现有转发和真实 IP 配置，不动其他 location。外层网关也不能缓存、留存或采集语音请求体和转写响应。
+- `speech_recognize_api_key`、`speech_recognize_path` 只配在后端环境。缺任一项时不会向服务商发录音，可用来停用转写，不影响文字输入。转写请求只将短音频和随机请求 ID 交给 HKGAI OpenSpeech；不转交账号、会话或项目数据。应用服务不归档原始录音，转写结果不缓存；用户主动发送后才走普通消息流程。
+- 默认每个 API worker 两路（包含上传和转写），每用户每分钟 20 次。按所有 API worker 的总数乘以 `speech_max_in_flight_per_worker` 估算最高并发，再按供应商共享 Key 的实际配额留余量；这不是跨实例的全局配额。预发用合成音频压测饱和和恢复，同时观察普通消息发送的延迟和错误率。
+- 公网启用前确认服务商的录音和转写保留期、删除机制和允许处理的数据类别，并向用户明确说明录音会发送给 HKGAI OpenSpeech。未确认前不要为真实用户配置生产 Key。
+
 ## 排查
 
 - **页面样式错乱，但代码没问题**：dev 服务器的 Turbopack 缓存没跟上。删 `.next` 再重启。目录移动或改名以后也要删。
