@@ -33,7 +33,9 @@ extracted text before its headings are read.
 import io
 import json
 import re
+import threading
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from xml.parsers import expat
@@ -62,6 +64,10 @@ _MAX_NAME = 120
 # file does not get to make PDFium walk it.
 _MAX_PDF_PAGES = 30
 _MAX_PDF_OBJECTS = 20_000
+# PDFium must not run on two threads at once, not even for two documents
+# (pypdfium2: "Incompatibility with Threading"), and imports run on
+# ``asyncio.to_thread``'s pool. Every PDFium call here is made holding it.
+_PDFIUM_LOCK = threading.Lock()
 # The section name after a numbering prefix is stripped. Longer than this,
 # the line is a sentence that happens to start with a number.
 _HEADING_TITLE_MAX = 40
@@ -438,21 +444,24 @@ class _PdfLine:
 def _pdf_headings(data: bytes) -> list[str]:
     """Section names from a PDF: its outline, else numbered lines, else
     lines larger than the body. Example text under them is not returned."""
-    try:
-        document = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError:
-        raise TemplateImportUnreadableError("The PDF file is malformed.") from None
-    try:
-        if len(document) > _MAX_PDF_PAGES:
-            raise TemplateImportUnreadableError("The document has too many pages for a template.")
-        bookmarks = _bookmark_titles(document)
-        if bookmarks:
-            return bookmarks
-        return _headings_from_lines(_pdf_lines(document))
-    except pdfium.PdfiumError:
-        raise TemplateImportUnreadableError("The PDF file is malformed.") from None
-    finally:
-        document.close()
+    with _PDFIUM_LOCK:
+        try:
+            document = pdfium.PdfDocument(data)
+        except pdfium.PdfiumError:
+            raise TemplateImportUnreadableError("The PDF file is malformed.") from None
+        try:
+            if len(document) > _MAX_PDF_PAGES:
+                raise TemplateImportUnreadableError(
+                    "The document has too many pages for a template."
+                )
+            bookmarks = _bookmark_titles(document)
+            if bookmarks:
+                return bookmarks
+            return _headings_from_lines(_pdf_lines(document))
+        except pdfium.PdfiumError:
+            raise TemplateImportUnreadableError("The PDF file is malformed.") from None
+        finally:
+            document.close()
 
 
 def _bookmark_titles(document: pdfium.PdfDocument) -> list[str]:
@@ -469,8 +478,9 @@ def _bookmark_titles(document: pdfium.PdfDocument) -> list[str]:
 
 
 def _pdf_lines(document: pdfium.PdfDocument) -> list[_PdfLine]:
-    """The page's text lines, top to bottom. Text objects on one baseline
-    are one line; a wide gap starts another, so two columns stay apart."""
+    """The document's text lines, page by page, top to bottom. Text objects
+    on one baseline are one line; a wide gap starts another, so two columns
+    stay apart."""
     spans: list[_PdfSpan] = []
     object_count = 0
     extracted = 0
@@ -560,12 +570,19 @@ def _join_spans(spans: list[_PdfSpan]) -> str:
     return _collapse("".join(parts))
 
 
+def _size_weights(items: Iterable[_PdfSpan | _PdfLine]) -> dict[float, int]:
+    """How many characters are set at each size, to a tenth of a point."""
+    weights: dict[float, int] = {}
+    for item in items:
+        size = round(item.size, 1)
+        weights[size] = weights.get(size, 0) + len(item.text)
+    return weights
+
+
 def _dominant_size(spans: list[_PdfSpan]) -> float:
-    weight: dict[float, int] = {}
-    for span in spans:
-        key = round(span.size, 1)
-        weight[key] = weight.get(key, 0) + len(span.text)
-    return max(weight, key=lambda key: (weight[key], key))
+    """The size most of a line is set in. A tie takes the larger size."""
+    weights = _size_weights(spans)
+    return max(weights, key=lambda size: (weights[size], size))
 
 
 def _headings_from_lines(lines: list[_PdfLine]) -> list[str]:
@@ -578,23 +595,16 @@ def _headings_from_lines(lines: list[_PdfLine]) -> list[str]:
 
 
 def _drop_running_headers(lines: list[_PdfLine]) -> list[_PdfLine]:
-    """A line printed on every page, or on three or more, is a running
-    header. It is not a section."""
-    if not lines:
-        return []
-    page_count = max(line.page for line in lines) + 1
-    seen: dict[str, set[int]] = {}
+    """Without the running headers: a line printed on every page, or on
+    three pages or more. It is not a section."""
+    page_count = max((line.page for line in lines), default=0) + 1
+    if page_count < 2:
+        return lines
+    pages_by_text: dict[str, set[int]] = {}
     for line in lines:
-        seen.setdefault(line.text, set()).add(line.page)
-    kept: list[_PdfLine] = []
-    for line in lines:
-        occurrences = len(seen[line.text])
-        if page_count >= 2 and occurrences >= page_count:
-            continue
-        if occurrences >= 3:
-            continue
-        kept.append(line)
-    return kept
+        pages_by_text.setdefault(line.text, set()).add(line.page)
+    repeated = min(page_count, 3)
+    return [line for line in lines if len(pages_by_text[line.text]) < repeated]
 
 
 def _numbered_title(text: str) -> str | None:
@@ -617,13 +627,10 @@ def _large_title(line: _PdfLine, body_size: float) -> str | None:
 def _body_size(lines: list[_PdfLine]) -> float:
     """The size most of the text is set in. A tie takes the smaller size,
     so a heading has to be clearly larger than the body."""
-    weight: dict[float, int] = {}
-    for line in lines:
-        key = round(line.size, 1)
-        weight[key] = weight.get(key, 0) + len(line.text)
-    if not weight:
+    weights = _size_weights(lines)
+    if not weights:
         return 0
-    return max(weight, key=lambda key: (weight[key], -key))
+    return max(weights, key=lambda size: (weights[size], -size))
 
 
 def _clean_title(text: str) -> str | None:

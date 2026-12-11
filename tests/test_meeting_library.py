@@ -4,6 +4,7 @@ templates are held to."""
 import io
 import json
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 import pypdfium2 as pdfium
 import pytest
@@ -290,6 +291,26 @@ def test_a_pdf_with_too_many_pages_is_refused() -> None:
         import_template("book.pdf", _blank_pdf(_MAX_PDF_PAGES + 1))
 
 
+def test_pdfs_imported_at_once_are_each_read_whole() -> None:
+    # Imports run on a thread pool, and PDFium crashes when two threads
+    # enter it at once.
+    outlined = _pdf(bookmarks=["出席者", "Decisions"])
+    numbered = _pdf([("01 Agenda", 11), ("1. Decisions", 11)])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        previews = list(
+            pool.map(
+                import_template,
+                ["outlined.pdf", "numbered.pdf"] * 16,
+                [outlined, numbered] * 16,
+            )
+        )
+
+    assert {tuple(preview.draft.sections) for preview in previews} == {
+        ("出席者", "Decisions"),
+        ("Agenda", "Decisions"),
+    }
+
+
 @pytest.mark.parametrize(
     ("line", "title"),
     [
@@ -338,6 +359,13 @@ def test_a_line_repeated_across_pages_is_not_a_section() -> None:
         _PdfLine("第三页在谈人选。", 11, 2),
         _PdfLine("议程", 18, 0),
     ]
+
+    assert _headings_from_lines(lines) == ["议程"]
+
+
+def test_a_line_on_both_pages_of_two_is_not_a_section() -> None:
+    lines = [_PdfLine("季度例会", 14, page) for page in range(2)]
+    lines += [_PdfLine("议程", 18, 0), _PdfLine("会上谈了场地与预算。", 11, 1)]
 
     assert _headings_from_lines(lines) == ["议程"]
 
