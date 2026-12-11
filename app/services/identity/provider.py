@@ -2,9 +2,9 @@
 
 :mod:`app.integrations.meeting` reports what Meeting said; this module says
 what it means for sign-in — mostly a translation table from Meeting's
-refusal codes onto the application's typed errors, plus Meeting's bounds on
-a new password and a display name, checked here first because Meeting's own
-answer to a bad one is a bare code nobody can act on.
+refusal codes onto the application's typed errors, plus this product's rule
+for a new password and Meeting's bound on a display name, checked here first
+because Meeting's own answer to a bad one is a bare code nobody can act on.
 
 The credential a sign-in yields is Meeting's session
 (:class:`~app.integrations.meeting.transport.MeetingSession`). It is
@@ -50,17 +50,18 @@ logger = logging.getLogger(__name__)
 # Stored as ``user_identity.provider``.
 PROVIDER_NAME = "meeting"
 
-# Meeting's bounds on a password it will store, in bytes...
-MIN_PASSWORD_BYTES = 8
-MAX_PASSWORD_BYTES = 15
-# ...the kinds of character it must contain — lowercase, uppercase, digit,
-# symbol. Meeting names its own symbols; "anything but an ASCII letter or
-# digit" is looser on purpose, so this check never refuses a password
-# Meeting would take, and Meeting's own ``2005`` answers the rest...
-_PASSWORD_CHARACTER_KINDS = tuple(
-    re.compile(kind) for kind in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]")
-)
-# ...and on a display name.
+# A new password: 6–20 characters, both ends included, with at least one
+# ASCII letter and one digit. Case is not required. A symbol is optional,
+# and the only ones accepted are ``!@#$%^&*()_+-=``. Every character has to
+# be one of those, so the length in characters is the length in bytes.
+# Sign-in does not use this — an existing password may predate it — and
+# nothing here compares a new password with one the account used before.
+MIN_PASSWORD_LENGTH = 6
+MAX_PASSWORD_LENGTH = 20
+_PASSWORD_ALLOWED = re.compile(r"[A-Za-z0-9!@#$%^&*()_+\-=]*")
+_PASSWORD_LETTER = re.compile(r"[A-Za-z]")
+_PASSWORD_DIGIT = re.compile(r"[0-9]")
+# Meeting's bound on a display name, in bytes.
 MAX_NAME_BYTES = 40
 
 # What each sign-in refusal code means. A code missing from here is not a
@@ -133,9 +134,10 @@ def _sign_in_error(exc: MeetingError) -> AppError:
 
 def _password_policy_error() -> PasswordPolicyError:
     return PasswordPolicyError(
-        f"Password must be {MIN_PASSWORD_BYTES}-{MAX_PASSWORD_BYTES} bytes and contain "
-        "a lowercase letter, an uppercase letter, a digit and a symbol.",
-        details={"min_bytes": MIN_PASSWORD_BYTES, "max_bytes": MAX_PASSWORD_BYTES},
+        f"Password must be {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} characters and "
+        "contain a letter and a digit. A symbol is optional, and only "
+        "!@#$%^&*()_+-= is allowed.",
+        details={"min_bytes": MIN_PASSWORD_LENGTH, "max_bytes": MAX_PASSWORD_LENGTH},
     )
 
 
@@ -183,8 +185,11 @@ def _account_request_error(exc: MeetingError, refusals: dict[str, _Refusal]) -> 
 
 
 def _check_new_password(password: str) -> None:
-    if not MIN_PASSWORD_BYTES <= len(password.encode()) <= MAX_PASSWORD_BYTES or not all(
-        kind.search(password) for kind in _PASSWORD_CHARACTER_KINDS
+    if (
+        not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH
+        or _PASSWORD_ALLOWED.fullmatch(password) is None
+        or _PASSWORD_LETTER.search(password) is None
+        or _PASSWORD_DIGIT.search(password) is None
     ):
         raise _password_policy_error()
 

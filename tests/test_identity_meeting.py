@@ -42,7 +42,7 @@ _PUBLIC_PEM = (
     .decode()
 )
 
-# A new password Meeting's rules accept: 8 bytes, every kind of character.
+# A new password the product rule accepts: letters, a digit, an allowed symbol.
 _NEW_PASSWORD = "Pw1234!x"
 # Shorter than the transport's 5, so a call that falls back to it shows.
 _ACCOUNT_TIMEOUT = 2
@@ -294,21 +294,48 @@ async def test_account_requests_are_throttled_as_such() -> None:
 @pytest.mark.parametrize(
     "password",
     [
-        "Sh0rt!",
-        "Pw1234!x" * 2,  # 16 bytes
-        "密密密密密密",  # 18 bytes
-        "pw1234!x",  # no uppercase
-        "PW1234!X",  # no lowercase
-        "Pwabcd!x",  # no digit
-        "Pw12345x",  # no symbol
+        "ab12!",  # 5 characters
+        "a" * 19 + "12",  # 21 characters
+        "abcdef",  # letters only
+        "123456",  # digits only
+        "abc12~",  # a symbol outside !@#$%^&*()_+-=
+        "abc12 ",  # a space
+        "密码ab12",  # characters outside the set
     ],
 )
-async def test_new_passwords_meet_meetings_rules_before_it_is_asked(password) -> None:
+async def test_a_new_password_outside_the_rule_is_refused_before_meeting_is_asked(
+    password: str,
+) -> None:
     async with _provider(lambda _request: pytest.fail("must not call Meeting")) as provider:
-        with pytest.raises(PasswordPolicyError):
+        with pytest.raises(PasswordPolicyError) as caught:
             await provider.register(
                 email="a@example.com", password=password, code="123456", name="A"
             )
+
+    assert caught.value.details == {"min_bytes": 6, "max_bytes": 20}
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "abc123",  # 6 characters, lowercase, no symbol
+        "ABC123",  # 6 characters, uppercase only
+        "a" * 19 + "1",  # 20 characters
+        "ab12!@#$%^&*()_+-=",  # every allowed symbol
+    ],
+)
+async def test_a_new_password_within_the_rule_is_sent_to_meeting(password: str) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return _ok()
+
+    async with _provider(handler) as provider:
+        await provider.register(email="a@example.com", password=password, code="123456", name="A")
+        await provider.reset_password(email="a@example.com", password=password, code="123456")
+
+    assert seen == ["/meeting/auth/register", "/meeting/auth/forget_password"]
 
 
 async def test_a_name_over_meetings_bound_is_refused_before_it_is_asked() -> None:

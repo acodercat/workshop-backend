@@ -131,11 +131,12 @@ class AccountLockedError(AppError):
 
 
 class PasswordPolicyError(AppError):
-    """A new password the identity provider would not accept: outside its
-    length bounds, or missing one of the kinds of character it requires
-    (lowercase, uppercase, digit, symbol). Checked here first because the
-    provider answers a bad one with nothing a user can act on. ``details``
-    carries the bounds, in bytes."""
+    """A new password outside the product rule: not 6–20 characters, missing
+    a letter or a digit, or containing a character other than a letter, a
+    digit or ``!@#$%^&*()_+-=``. Checked here first because the provider
+    answers a bad one with nothing a user can act on. ``details`` carries
+    the length bounds under ``min_bytes`` and ``max_bytes`` — for this
+    character set a character is one byte."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "password_policy"
