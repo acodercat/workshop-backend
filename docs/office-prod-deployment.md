@@ -115,6 +115,8 @@ nohup ./scripts/restart_all.sh 20 > logs/restart_all.log 2>&1 &   # 一定带 20
 ./scripts/worker.sh status
 ```
 
+顺序：后端（`deploy` 会跑 `alembic upgrade head`）→ 前端 → worker。前端要在 worker 之前：worker 产出的东西要新前端才能正确显示（例如 Word / PPT 不再有 PDF 预览）。
+
 不经过 DNS 的整体检查（在 office-prod 上）：
 
 ```bash
@@ -135,6 +137,21 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
 | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
+
+## 当前版本（2026-12-12）
+
+office 线（测试环境）整体合进 office-prod 后部署，三个仓库除下面几处外与 office / hkgai-office 一致：
+
+| 仓库 | 版本 | 只在生产的 |
+|---|---|---|
+| workshop-backend | `07a3508`，迁移到 `e5b9c2d4f781` | Meeting 地址 `hkmeeting.ai`、邀请码 `GR283K`、`scripts/create_invite_code.py`、本文 |
+| workshop-frontend | `e1f33d0` | Meeting 地址 `hkmeeting.ai`、桌面客户端默认 `office.hkgai.ai` |
+| agent-worker | `e4c8383`（axon `875009c` 未变） | Meeting 地址 `hkmeeting.ai` |
+
+以后同步测试环境的内容：在各仓库把 `office`（worker 是 `hkgai-office`）合进 `office-prod`，冲突只该出在上表这几处；再按「日常更新」部署。
+
+- **语音输入**：后端 `.env` 加了 `speech_recognize_base_url=https://openspeech.hkgai.net`、`speech_recognize_path=/api/v1/speech_recognize` 与 `speech_recognize_api_key`（改前备份 `.env.bak-20261212-speech`）。三项缺一，输入框的麦克风会提示「语音输入尚未配置」。
+- **前端构建曾失败**：tsconfig 含 `.next/types`，新构建会连同在线那版的路由类型一起检查，这次删掉的 interrupt 路由仍在其中。当时把它移到 `/root/frontend-next-types.stale-20261212` 后重新部署；`serve.sh` 现在构建前自己删掉它（frontend `c97875e`）。
 
 ## worker 迁到 HKGAI-sandbox-prod（2026-12-12）
 
