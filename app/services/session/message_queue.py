@@ -27,7 +27,6 @@ from app.models.session import Session, SessionStatus
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn, SessionTurnStatus
 from app.schemas.session import FileRef
 from app.services.session.enqueue import (
-    bind_session_files,
     filter_invokable_skills,
     queue_user_message,
 )
@@ -128,14 +127,13 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     :class:`SessionIdleError` when no turn is open: there is nothing to
     steer, and the queue sends the message on as it is.
 
-    What ``queue_user_message`` would do for its files and skills is done
-    here: a message the worker takes into a running turn passes through no
-    such call. Its files are bound to the session, for the worker to stage
-    what the row names (they were retained when it was queued); its skills
-    are resolved and snapshotted (``skill_snapshots``), for the worker to
-    load. Both again without harm
-    if the turn ends first and the message goes out as a turn of its own
-    after all. ``queued`` comes back with ``steer`` read, under the lock.
+    What ``queue_user_message`` would do for its skills is done here: a
+    message the worker takes into a running turn passes through no such
+    call. They are resolved and snapshotted (``skill_snapshots``), for the
+    worker to load — again without harm if the turn ends first and the
+    message goes out as a turn of its own after all. Its files need nothing:
+    they were bound when it was queued. ``queued`` comes back with ``steer``
+    read, under the lock.
     """
     open_turn_id = (
         await db.execute(
@@ -147,12 +145,6 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     ).scalar_one_or_none()
     if open_turn_id is None:
         raise SessionIdleError("No open turn to steer.")
-    await bind_session_files(
-        db,
-        session_id=session.id,
-        user_id=session.user_id,
-        files=[FileRef.model_validate(file) for file in queued.files],
-    )
     queued.skill_snapshots = await filter_invokable_skills(db, session.user_id, queued.skills)
     queued.steer_turn_id = open_turn_id
     # A new request: what an earlier turn took and never recorded is this

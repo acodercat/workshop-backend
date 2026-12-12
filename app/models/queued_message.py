@@ -4,14 +4,14 @@ Sent while a turn runs, a message cannot start one — a session has at most
 one open turn — so it waits here, where its owner can still move it or take
 it back (to delete, or to edit in the composer and send again). It becomes a
 turn only when it goes out, through the same ``queue_user_message`` a message
-sent to an idle session takes; while it only waits, nothing is reserved and
-nothing is bound.
+sent to an idle session takes; while it only waits, nothing is reserved. Its
+files are bound to the session when it is queued, since it may wait for days
+and the orphan rule reaps an unbound upload after one.
 
 Or its owner steers the session's open turn with it (``steer_turn_id``):
-its files are bound to the session and its skills resolved then
-(``skill_snapshots``), and the worker takes it into that turn before the
-agent's next model call. The request is for that turn alone: once it ends
-untaken, the message waits as any other.
+its skills are resolved then (``skill_snapshots``), and the worker takes it
+into that turn before the agent's next model call. The request is for that
+turn alone: once it ends untaken, the message waits as any other.
 
 Not a ``session_turn`` status: that table is the worker's claim contract,
 and a row the user can still take back is no turn yet.

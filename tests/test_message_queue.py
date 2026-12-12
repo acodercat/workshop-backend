@@ -210,16 +210,20 @@ async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> Que
 
 
 class TestCreate:
-    async def test_keeps_its_files_once_the_caller_may_reference_them(self, monkeypatch) -> None:
+    async def test_binds_and_keeps_its_files_as_a_sent_message_does(self, monkeypatch) -> None:
+        # The queue can wait for days; an unbound upload expires after one,
+        # and one taken back would be held by nothing.
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
-        owned = AsyncMock()
+        bind = AsyncMock(return_value=[_FILE["file_key"]])
         retain = AsyncMock()
-        monkeypatch.setattr(endpoint, "assert_files_owned_by", owned)
+        monkeypatch.setattr(endpoint, "bind_session_files", bind)
         monkeypatch.setattr(endpoint.file_storage, "retain", retain)
 
         await _create(db, QueuedMessageCreate.model_validate({"content": "next", "files": [_FILE]}))
 
-        owned.assert_awaited_once_with(db, user_id=7, file_keys=[_FILE["file_key"]])
+        bound = bind.await_args.kwargs
+        assert bound["user_id"] == 7
+        assert [file.file_key for file in bound["files"]] == [_FILE["file_key"]]
         retain.assert_awaited_once_with(
             endpoint.file_storage.SESSION_FILE_POLICY, [_FILE["file_key"]]
         )
@@ -227,7 +231,7 @@ class TestCreate:
     async def test_someone_elses_upload_is_not_kept(self, monkeypatch) -> None:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
         monkeypatch.setattr(
-            endpoint, "assert_files_owned_by", AsyncMock(side_effect=FileNotOwnedError("x"))
+            endpoint, "bind_session_files", AsyncMock(side_effect=FileNotOwnedError("x"))
         )
         retain = AsyncMock()
         monkeypatch.setattr(endpoint.file_storage, "retain", retain)
@@ -379,10 +383,7 @@ class TestSteer:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
         db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: open_turn_id))
         monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
-        self.session = endpoint._get_or_404.return_value
-        self.bind = AsyncMock(return_value=[_FILE["file_key"]])
         self.resolve_skills = AsyncMock(return_value=[_PDF_SNAPSHOT] if queued.skills else [])
-        monkeypatch.setattr(message_queue, "bind_session_files", self.bind)
         monkeypatch.setattr(message_queue, "filter_invokable_skills", self.resolve_skills)
         # ``__wrapped__``: the handler beneath the rate limiter.
         await endpoint.steer_with_queued_message.__wrapped__(
@@ -406,19 +407,6 @@ class TestSteer:
         # the lock holds.
         db.refresh.assert_awaited_once_with(queued, ["steer"])
         assert _writes(db) == ["flush", "refresh", "commit"]
-
-    async def test_its_files_are_bound_for_the_worker_to_stage(self, monkeypatch) -> None:
-        # No ``queue_user_message`` stands between this row and the turn
-        # that takes it, so the binding it would do is done here.
-        queued = _queued(1, files=[_FILE])
-
-        db = await self._steer(monkeypatch, queued)
-
-        assert queued.steer_turn_id == 31
-        bound = self.bind.await_args.kwargs
-        assert [file.file_key for file in bound["files"]] == [_FILE["file_key"]]
-        assert (bound["session_id"], bound["user_id"]) == (self.session.id, 7)
-        db.commit.assert_awaited_once()
 
     async def test_its_skills_are_resolved_for_the_worker_to_load(self, monkeypatch) -> None:
         # Resolved as ``queue_user_message`` would: the same authorization,
@@ -448,7 +436,7 @@ class TestSteer:
             await self._steer(monkeypatch, queued, open_turn_id=None)
 
         assert queued.steer_turn_id is None
-        self.bind.assert_not_awaited()
+        self.resolve_skills.assert_not_awaited()
 
 
 class TestDelete:

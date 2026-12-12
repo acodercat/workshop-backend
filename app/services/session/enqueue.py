@@ -339,7 +339,10 @@ async def queue_user_message(
     db.add(user_msg)
     await _release_held_queue(db, session.id)
     # After every refusal above, so a refused message leaves its uploads to
-    # expire; before the commit, so a stored one never loses them.
+    # expire; before the commit, so a stored one never loses them. That puts
+    # the untagging under the user-row lock, unlike the HEADs in
+    # ``bind_session_files``: one tagging call per new upload, against the
+    # storage that answered those HEADs a moment ago.
     await file_storage.retain(file_storage.SESSION_FILE_POLICY, bound_keys)
 
     # Clear the prior turn's output stream (it lingers post-``agent.stopped``
@@ -464,8 +467,8 @@ async def bind_session_files(
 ) -> list[str]:
     """Bind uploaded file keys to this session exactly once, and return the
     keys newly bound — the caller retains them (:func:`file_storage.retain`)
-    once nothing else can refuse the message. A steered message's files need
-    no retaining here: that happened when it was queued.
+    once nothing else can refuse the message. A queued message's files were
+    bound when it was queued, so sending it binds nothing new.
 
     Each new row records ``user_id`` (the session owner) denormalized from
     the session for per-user queries.

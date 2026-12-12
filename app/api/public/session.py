@@ -132,9 +132,9 @@ from app.services.session import (
     stream_events,
     upgrade_agent_type,
 )
+from app.services.session.enqueue import bind_session_files
 from app.services.session.files import (
     assert_file_belongs_to_session,
-    assert_files_owned_by,
     assert_upload_quota,
 )
 from app.services.session.message_queue import (
@@ -1214,8 +1214,11 @@ async def create_queued_message(
         raise SessionIdleError("Nothing in this session to wait for.")
     if len(queue) >= QUEUED_MESSAGES_MAX:
         raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
-    file_keys = [file_ref.file_key for file_ref in body.files]
-    await assert_files_owned_by(db, user_id=current_user.id, file_keys=file_keys)
+    # Bound now, as a sent message's are: the queue can wait for days, and the
+    # orphan rule reaps an unbound upload after one.
+    bound_keys = await bind_session_files(
+        db, session_id=session_id, user_id=current_user.id, files=body.files
+    )
     queued = QueuedMessage(
         session_id=session_id,
         position=queue[-1].position + 1 if queue else 0,
@@ -1226,8 +1229,7 @@ async def create_queued_message(
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)
-    # Its files are bound only when it goes out, which may be days away.
-    await file_storage.retain(file_storage.SESSION_FILE_POLICY, file_keys)
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, bound_keys)
     await db.flush()
     # ``steer`` is derived, so the database answers it — before the commit,
     # while the row is still this transaction's alone.
@@ -1276,9 +1278,9 @@ async def delete_queued_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ):
-    """Take a waiting message back. Nothing was reserved for it; files
-    bound when its owner steered with it stay the session's, as any file
-    sent to the session does.
+    """Take a waiting message back. Nothing was reserved for it; its files,
+    bound when it was queued, stay the session's, as any file sent to the
+    session does.
 
     One statement, waiting or not decided by the delete itself: a message
     the running turn took a moment ago is the agent's, and a 404 here, never

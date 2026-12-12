@@ -19,6 +19,7 @@ from app.models.user_feedback import UserFeedback
 from app.rate_limit import limiter
 from app.schemas.user_feedback import FeedbackSubmitRequest
 from app.services import file_storage
+from app.services.session.files import assert_files_owned_by
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ async def submit_feedback(
     Rate-limited to 5/hour per user to throttle spam without choking
     legitimate sequential reports of related issues.
     """
+    await assert_files_owned_by(db, user_id=current_user.id, file_keys=body.image_keys)
     feedback = UserFeedback(
         user_id=current_user.id,
         message=body.message,
