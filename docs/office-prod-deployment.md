@@ -13,7 +13,7 @@
 浏览器 ─HTTPS→ 华为云 ELB（TLS）→ office-s3.hkgai.net → RustFS 192.168.31.28（不经过 office-prod）
 
 后端 ── 华为云 RDS（库 office）、华为云 DCS Redis（db 0）、RustFS（内网 192.168.31.28:9000）
-worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与测试 worker 共用
+worker（HKGAI-sandbox-prod）── RDS / Redis 经中转 10.33.7.186，RustFS 经 office-s3.hkgai.net；沙箱服务在同一台机器上，生产独用
 ```
 
 | 组件 | 位置 | 说明 |
@@ -26,7 +26,8 @@ worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与
 | nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-sites.conf`（含 `upstream rustfs_s3` → 192.168.31.28:9000）、`elb-real-ip.conf`；`office-s3.conf` 已于 2026-12-12 删除 |
 | 数据库 | 华为云 RDS PostgreSQL 18，库 `office` | 只有华为云 VPC 内可达 |
 | Redis | 华为云 DCS，db 0 | 只有华为云 VPC 内可达，免密 |
-| worker | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker`，分支 `office-prod` | `../axon` 软链到 `../office/axon`，与测试 worker 共用 axon |
+| worker | HKGAI-sandbox-prod（hkgai-vm-010，10.33.7.181，经 HKGAI-H800）`~/sandbox/agent-workers/office-prod/agent-worker`，分支 `office-prod` | 2026-12-12 起（见「worker 迁到 HKGAI-sandbox-prod」）。20 个 worker × 并发 6 + sandbox-reaper；`../axon` 是独立克隆（`master`） |
+| 沙箱服务 | 同上机器 | k3s + gVisor + OpenSandbox，server 只听 `127.0.0.1:8099`；安装与升级见机器上的 `~/opensandbox-host/README.md` |
 
 ## 首次部署做了什么
 
@@ -90,6 +91,8 @@ cd agent-worker && cp ../../office/agent-worker/models.toml . && uv sync
 
 **尚未启动**：worker 机器目前连不上生产 RDS / Redis / RustFS。
 
+以上是首次部署时在 HKGAI-sandbox 上的做法；2026-12-12 起 worker 在 HKGAI-sandbox-prod，见下文。
+
 ## 日常更新
 
 ```bash
@@ -103,10 +106,13 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8015/api/v1/me     # 4
 cd /root/office-prod/frontend && git pull --ff-only && PORT=3315 ./serve.sh deploy
 curl -s http://127.0.0.1:3315/api/release                                    # 当前提交
 
-# worker（在 HKGAI-sandbox 上）
+# worker（在 HKGAI-sandbox-prod 上）
 export PATH=$HOME/.local/bin:$PATH
-cd ~/sandbox/agent-workers/office-prod/agent-worker && git pull --ff-only && uv sync
-bash scripts/restart_all.sh
+cd ~/sandbox/agent-workers/office-prod
+git -C axon pull --ff-only                      # axon 有改动时
+cd agent-worker && git pull --ff-only && uv sync --frozen
+nohup ./scripts/restart_all.sh 20 > logs/restart_all.log 2>&1 &   # 一定带 20：不带参数只重启前 5 个
+./scripts/worker.sh status
 ```
 
 不经过 DNS 的整体检查（在 office-prod 上）：
@@ -129,6 +135,21 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
 | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
+
+## worker 迁到 HKGAI-sandbox-prod（2026-12-12）
+
+worker 从与测试环境共用的 HKGAI-sandbox 搬到生产专用的 HKGAI-sandbox-prod（hkgai-vm-010，10.33.7.181，经 HKGAI-H800 跳转）。旧机器上的 office-prod worker 已停，目录还在，不要再启动它：两台同时跑时，同一个会话的下一轮可能落到另一台，接不上那台上的 `/workspace`。
+
+- **沙箱服务**：这台机器自己装了 k3s v1.37.3+k3s1、gVisor release-20261207.4、OpenSandbox 1.3.0，沙箱镜像 `axon-sandbox:v2` 在本机构建。会话的 `/workspace` 放在 800G 的 XFS（`/var/lib/axon-workspaces`，每个会话限 2G）。安装包与说明在机器上的 `~/opensandbox-host/`（本地同步在工作区的 `opensandbox-host/`）。
+- **代码**：`~/sandbox/agent-workers/office-prod/` 下 `axon`（`master`）与 `agent-worker`（`office-prod`）都是 git 克隆，用各自的只读 deploy key（GitHub 上标题 `hkgai-sandbox-prod`，私钥 `~/.ssh/github-{axon,agent-worker}`，ssh 别名 `github-axon` / `github-agent-worker`）。
+- **配置**：`.env`、`models.toml` 从旧机器原样复制（权限 600），只改了 `sandbox_api_key`，取本机 `~/opensandbox/sandbox.toml` 的 `api_key`。`db_uri` / `redis_url` 本来就是中转 `10.33.7.186:5432` / `:6379`。
+- **容量**：20 个 worker，每个 `max_concurrency=6`，共 120 个并发轮次。上限由两处决定：
+  - RDS `max_connections` 384，后端也在用；每个 worker 的连接池上限是 2 × 并发 + 4，20 × 16 = 320。
+  - 每个沙箱预留 1Gi 内存，节点约能放 245 个 pod，空闲沙箱（一轮结束后保留 20 分钟）也算在内。
+
+  要再加并发，先调大 RDS 的 `max_connections` 和 k3s 的 `max-pods`。
+- **重启后不会自动起来**：worker 由 `worker.sh` 后台启动，不归 systemd 管；机器重启后 k3s、OpenSandbox 会自己恢复，worker 要手动 `./scripts/restart_all.sh 20`。
+- **日志**：`agent-worker/logs/`，按天或按大小切割，保留 7 天（错误日志 30 天）。
 
 ## 对象存储迁到独立机器（2026-12-12）
 
