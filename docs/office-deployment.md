@@ -303,8 +303,8 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 
 | 部分 | 现在跑的 | 部署时间 |
 |---|---|---|
-| 服务器后端 | `office@326d222` | 2026-12-12 15:53，无新迁移 |
-| 服务器前端 | `office@70da6db` | 2026-12-12 15:56 |
+| 服务器后端 | `office@8f62281` | 2026-12-12 18:29，无新迁移 |
+| 服务器前端 | `office@414a8a5` | 2026-12-12 18:34（ooxml-ui 2.16，锁文件变了，跑过 npm ci） |
 | sandbox worker | `hkgai-office@6430ff8`，axon `master@875009c` | 2026-12-11 20:22 重启，5 个 worker + reaper |
 | 共享库 `hkgai_office` | `e5b9c2d4f781`（head） | — |
 
