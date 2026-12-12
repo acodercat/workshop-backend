@@ -299,12 +299,12 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - **限流把一群人当成一个人（大家一起被 429）**：看 `logs/uvicorn.log` 里请求的来源，若是 `100.125.x.x`，说明 nginx 的取真实 IP 那三行丢了（见「拓扑」的 nginx 一行）。
 - **端口被占**：先用 `ss -ltnp | grep :<端口>` 看清是谁，确认是 office 自己的进程再停。
 
-## 当前状态（2026-12-11）
+## 当前状态（2026-12-12）
 
 | 部分 | 现在跑的 | 部署时间 |
 |---|---|---|
-| 服务器后端 | `office@a55b3d4` | 2026-12-11 20:19，无新迁移 |
-| 服务器前端 | `office@5bd1888` | 2026-12-11 20:22 |
+| 服务器后端 | `office@326d222` | 2026-12-12 15:53，无新迁移 |
+| 服务器前端 | `office@70da6db` | 2026-12-12 15:56 |
 | sandbox worker | `hkgai-office@6430ff8`，axon `master@875009c` | 2026-12-11 20:22 重启，5 个 worker + reaper |
 | 共享库 `hkgai_office` | `e5b9c2d4f781`（head） | — |
 
@@ -318,6 +318,7 @@ worker 的 `.env` 与 `models.toml` 不进 git：库和 Redis 走 `10.33.4.105`�
 - IM 网关只在服务器开（`im_gateway_enabled=true`），本地保持关闭；WhatsApp 桥只在服务器（容器 `whatsapp-bridge-whatsapp-bridge-1`，WAHA `gows-2026.11.1`，设备名 `HKGAI Office`）。
 - 邮箱（Gmail / Outlook，经 Composio）与 Composio 应用连接器（目录项 id 9–18）已上线，回调是 `https://office-test.hkgai.net/api/...`。
 - 服务器没有部署管理后台（`app.admin_main`）。
+- 语音输入：服务器后端 `.env` 没有配 `speech_recognize_url` / `speech_recognize_api_key`，所以测试环境的听写是关着的；本地后端配了。
 - 服务器后端 `.env` 的备份在同目录：`.env.bak-20261204`、`.env.bak-20261204-whatsapp`、`.env.bak-20261205-mail`、`.env.bak-20261205-composio`、`.env.bak-20261209-llm`、`.env.bak-20261209-mcpkey`、`.env.bak-20261211-s3`；worker 的在 `agent-worker/`：`models.toml.bak-*`、`.env.bak-*`。
 
 **还没用真实账号验证的**
