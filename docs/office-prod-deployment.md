@@ -112,6 +112,8 @@ cd ~/sandbox/agent-workers/office-prod
 git -C axon pull --ff-only                      # axon 有改动时
 cd agent-worker && git pull --ff-only && uv sync --frozen
 nohup ./scripts/restart_all.sh 20 > logs/restart_all.log 2>&1 &   # 一定带 20：不带参数只重启前 5 个
+# 一定先 export 上面的 PATH：否则每个 worker 停下后都起不来（setsid: uv not found），脚本还会继续停下一个
+grep "failed to restart" logs/restart_all.log                        # 第一个 worker 重启完就查
 ./scripts/worker.sh status
 ```
 
@@ -162,9 +164,12 @@ worker 从与测试环境共用的 HKGAI-sandbox 搬到生产专用的 HKGAI-san
 - **配置**：`.env`、`models.toml` 从旧机器原样复制（权限 600），只改了 `sandbox_api_key`，取本机 `~/opensandbox/sandbox.toml` 的 `api_key`。`db_uri` / `redis_url` 本来就是中转 `10.33.7.186:5432` / `:6379`。
 - **容量**：20 个 worker，每个 `max_concurrency=6`，共 120 个并发轮次。上限由两处决定：
   - RDS `max_connections` 384，后端也在用；每个 worker 的连接池上限是 2 × 并发 + 4，20 × 16 = 320。
-  - 每个沙箱预留 1Gi 内存，节点约能放 245 个 pod，空闲沙箱（一轮结束后保留 20 分钟）也算在内。
+  - 每个沙箱预留 1Gi 内存，节点约能放 245 个 pod，空闲沙箱（一轮结束后保留 15 分钟）也算在内。
 
   要再加并发，先调大 RDS 的 `max_connections` 和 k3s 的 `max-pods`。
+- **沙箱规格**：每个沙箱 CPU 预留 0.25 核、上限 1 核，内存 1Gi，可写层与 `/tmp` 4Gi（`sandbox_cpu_request`、`sandbox_cpu`、`sandbox_memory`、`sandbox_ephemeral_storage`）。空闲 15 分钟回收容器（`sandbox_reaper_idle_seconds=900`），`/workspace` 空闲 7 天才删。
+- **单轮上限**：最多调用模型 1000 次（`max_turns`），最长 6 小时（`max_execution_time=21600`）。两者都不能设成不限：`max_execution_time` 同时是卡住的轮次被强制结束、释放并发名额的时间，且必须小于沙箱的兜底存活时间（空闲回收时间 + 24 小时），否则 worker 启动时报错。
+- **模型与备用**：会话都用 `HKGAI-V3`（new-api 上的 `t1_hkgai-v3-1`）。它失败时依次换到三个备用，都是 deepseek-v4.1-flash：`deepseek-v4.1-flash-hkgai`（HKGAI 外部 API 平台）、`deepseek-v4.1-flash-byteplus`（BytePlus ModelArk）、`deepseek-v4.1-flash-maas`（华为云 ModelArts MaaS）。链上每一段都不重试，失败即换下一段。各自的 key 只在 `models.toml` 里；三个备用的上下文按 1M 配置，未经各平台确认。
 - **重启后不会自动起来**：worker 由 `worker.sh` 后台启动，不归 systemd 管；机器重启后 k3s、OpenSandbox 会自己恢复，worker 要手动 `./scripts/restart_all.sh 20`。
 - **日志**：`agent-worker/logs/`，按天或按大小切割，保留 7 天（错误日志 30 天）。
 
