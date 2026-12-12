@@ -464,10 +464,10 @@ class Settings(BaseSettings):
             "by this request-rate limit."
         ),
     )
-    max_concurrent_running_tasks: int = Field(
-        default=10,
+    max_concurrent_running_tasks: int | None = Field(
+        default=None,
         ge=1,
-        description="Max simultaneously RUNNING tasks (sessions) per user; a new turn past this is rejected (429). Only with usage_limits_enabled.",
+        description="Max simultaneously RUNNING tasks (sessions) per user; a new turn past this is rejected (429). Unset: no cap. Applies whether or not usage_limits_enabled is on.",
     )
     rate_limit_share_unlock: str = Field(
         default="5/5minute",
@@ -917,13 +917,12 @@ class Settings(BaseSettings):
     )
     # Whether a user's use is limited. This deployment is for government
     # internal use, so it is not: no turn is refused or stopped for its
-    # credits, no cap on running tasks or on how fast messages are sent,
-    # no upload quota. Credits are still reserved and settled, so the
-    # ledger and the admin statistics keep counting; a balance may go
-    # below zero. The per-file size cap and the sign-in rate limits stay.
+    # credits, no cap on how fast messages are sent, no upload quota.
+    # Credits are still reserved and settled, so the ledger and the admin
+    # statistics keep counting; a balance may go below zero. The per-file size cap and the sign-in rate limits stay.
     usage_limits_enabled: bool = Field(
         default=False,
-        description="Enforce credits (reserve gate and budget enforcer), max_concurrent_running_tasks, rate_limit_message_create and the upload quota. Off: usage is recorded, never limited.",
+        description="Enforce credits (reserve gate and budget enforcer), rate_limit_message_create and the upload quota. Off: usage is recorded, never limited.",
     )
     # Budget enforcer (``app/workers/budget_enforcer.py``) — the mid-turn
     # half of spend control. Prices each running turn's heartbeat-reported

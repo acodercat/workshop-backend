@@ -315,8 +315,10 @@ async def queue_user_message(
         turn_id=session_turn.id,
         model_id=session.model_id,
     )
-    if settings.usage_limits_enabled:
-        await _enforce_concurrent_task_limit(db, session.user_id)
+    if settings.max_concurrent_running_tasks is not None:
+        await _enforce_concurrent_task_limit(
+            db, session.user_id, settings.max_concurrent_running_tasks
+        )
 
     user_msg = Message(
         session_id=session.id,
@@ -398,15 +400,15 @@ async def _release_held_queue(db: AsyncSession, session_id: UUID) -> None:
     )
 
 
-async def _enforce_concurrent_task_limit(db: AsyncSession, user_id: int) -> None:
-    """Reject if the user is already at their running-task cap.
+async def _enforce_concurrent_task_limit(db: AsyncSession, user_id: int, cap: int) -> None:
+    """Reject if the user already has ``cap`` tasks running.
 
     Must be called **after** ``reserve_for_turn`` so it runs under the
     reservation's user-row ``FOR UPDATE`` lock: two concurrent enqueues for
     the same user then serialize on that lock, so the count can't overshoot
     (the second sees the first's committed ``RUNNING`` flip). The session
     being enqueued isn't ``RUNNING`` yet, so ``>=`` rejects the would-be
-    (limit+1)-th; raising rolls the whole transaction back (turn +
+    (cap+1)-th; raising rolls the whole transaction back (turn +
     reservation), leaving no trace.
     """
     running_count = await db.scalar(
@@ -420,8 +422,8 @@ async def _enforce_concurrent_task_limit(db: AsyncSession, user_id: int) -> None
     )
     # ``or 0``: ``COUNT`` never answers NULL, but ``scalar`` is typed as if
     # any query might return nothing.
-    if (running_count or 0) >= settings.max_concurrent_running_tasks:
-        raise ConcurrentTaskLimitError(settings.max_concurrent_running_tasks)
+    if (running_count or 0) >= cap:
+        raise ConcurrentTaskLimitError(cap)
 
 
 async def _lock_session(db: AsyncSession, session_id: UUID) -> Session:
