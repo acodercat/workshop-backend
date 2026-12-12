@@ -37,6 +37,7 @@ from app.api.public import (
     share,
     sidebar_layout,
     skill,
+    speech,
     user,
 )
 
@@ -63,4 +64,5 @@ public_router.include_router(session.router)
 public_router.include_router(share.router)
 public_router.include_router(sidebar_layout.router)
 public_router.include_router(skill.router)
+public_router.include_router(speech.router)
 public_router.include_router(user.router)

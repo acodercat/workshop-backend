@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     FileNotUploadedError,
+    FileTooLargeError,
     RecordingConflictError,
     RecordingMediaUnsupportedError,
     RecordingNotFoundError,
@@ -273,7 +274,7 @@ async def append_audio(
         return False
     if row.status != RecordingStatus.RECORDING or seq != row.units:
         raise RecordingConflictError("The recording is closed, or a window is missing.")
-    if row.samples * BYTES_PER_SAMPLE + len(pcm) > settings.meeting_max_upload_bytes:
+    if row.samples * BYTES_PER_SAMPLE + len(pcm) > settings.meeting_max_audio_bytes:
         raise RecordingTooLargeError("The recording has reached its size limit.")
     db.add(MeetingRecordingWindow(recording_id=row.id, seq=seq, pcm=pcm))
     row.units += 1
@@ -418,9 +419,23 @@ def _require_media(filename: str) -> None:
         raise RecordingMediaUnsupportedError("Only audio and video recordings can be uploaded.")
 
 
+def _require_size(filename: str, size_bytes: int) -> None:
+    """Hold a recording to its kind's cap — video or audio, by the type
+    its extension has in the policy's table."""
+    media_type = file_storage.MEETING_MEDIA_POLICY.allowed_types[media_extension(filename)]
+    cap = (
+        settings.meeting_max_video_bytes
+        if media_type.startswith("video/")
+        else settings.meeting_max_audio_bytes
+    )
+    if size_bytes > cap:
+        raise FileTooLargeError(size_bytes, cap)
+
+
 def upload_url(body: MediaUploadUrlRequest) -> UploadUrlResponse:
     """Where the browser uploads a recording file directly to storage."""
     _require_media(body.filename)
+    _require_size(body.filename, body.size_bytes)
     return file_storage.generate_upload_url(
         body.filename, body.size_bytes, file_storage.MEETING_MEDIA_POLICY
     )
@@ -438,7 +453,8 @@ async def register_upload(
     policy = file_storage.MEETING_MEDIA_POLICY
     if not body.file_key.startswith(policy.key_prefix + "/"):
         raise FileNotUploadedError("That file was not uploaded as a recording.")
-    await file_storage.confirmed_sizes(policy, [body.file_key])
+    [size_bytes] = await file_storage.confirmed_sizes(policy, [body.file_key])
+    _require_size(body.filename, size_bytes)
     # Kept until archived; until then the orphan rule must not reap it.
     await file_storage.retain(policy, [body.file_key])
     recording_id = (

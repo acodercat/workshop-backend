@@ -115,11 +115,25 @@ class MailHtml:
 
 @dataclass(frozen=True)
 class ReceivedAttachment:
-    """A file attached to a message read, as the mail page lists it."""
+    """A file attached to a message read, as the mail page lists it.
+
+    ``id`` is the provider's id for fetching its bytes. Empty when the file
+    cannot be fetched — an embedded item, or a part that named no id.
+    """
 
     filename: str
     mime_type: str
     size_bytes: int | None
+    id: str = ""
+
+
+@dataclass(frozen=True)
+class AttachmentFile:
+    """One attachment's bytes, fetched for the page to preview or save."""
+
+    filename: str
+    mime_type: str
+    content: bytes
 
 
 @dataclass(frozen=True)
@@ -150,7 +164,8 @@ class MailInbox(Protocol):
 
     Every method may raise :class:`MailUnavailable` or
     :class:`MailAccessLost`; reading one message also
-    :class:`MailMessageNotFound`.
+    :class:`MailMessageNotFound`. Fetching one file also
+    :class:`MailAttachmentNotFound` and :class:`MailAttachmentTooLarge`.
     """
 
     async def list_messages(
@@ -169,6 +184,14 @@ class MailInbox(Protocol):
 
     async def read_message(self, mailbox: Mailbox, message_id: str) -> MailMessage:
         """One message, by the id a listing gave."""
+        ...
+
+    async def read_attachment(
+        self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str = ""
+    ) -> AttachmentFile:
+        """One file of a message, by the id :meth:`read_message` listed, or
+        by ``filename`` when that id is not on a fresh read of the message.
+        Its bytes, not a URL: the provider's download address stays here."""
         ...
 
 
@@ -213,6 +236,16 @@ class MailAccessLost(MailServiceError):
 class MailMessageNotFound(MailServiceError):
     """No message under that id in the mailbox: deleted since it was
     listed, or not an id of the provider's."""
+
+
+class MailAttachmentNotFound(MailServiceError):
+    """No file under that id on the message: removed since it was listed,
+    or not an id of one of its files."""
+
+
+class MailAttachmentTooLarge(MailServiceError):
+    """The file is past the size the page will fetch. The mailbox still
+    has it."""
 
 
 class MailSendUnconfirmed(MailServiceError):

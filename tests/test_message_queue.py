@@ -1,7 +1,7 @@
 """A session's message queue: the body a queued message takes, how one goes
 out, when a finished turn waits on the user instead, and the endpoints'
-own rules (only a running session takes one; a reorder is an ordering; an
-interrupt stops the running turn and arms the message).
+own rules (only a running session takes one; a reorder is an ordering; only
+text steers a running turn).
 
 No DB — fakes stand in for the session, and ``queue_user_message`` is
 replaced where the point is what it is handed.
@@ -13,10 +13,12 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.api.public import session as endpoint
 from app.errors import (
+    FileNotOwnedError,
     QueuedMessageLimitError,
     QueuedMessageNotFoundError,
     SessionIdleError,
@@ -190,6 +192,11 @@ def _endpoint_db(
     return MagicMock(add=MagicMock(), flush=AsyncMock(), commit=AsyncMock(), refresh=AsyncMock())
 
 
+def _writes(db: MagicMock) -> list[str]:
+    """The order ``db`` was flushed, refreshed and committed in."""
+    return [name for name, _, _ in db.mock_calls if name in ("flush", "refresh", "commit")]
+
+
 async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> QueuedMessage:
     # ``__wrapped__``: the handler beneath the rate limiter, which needs a
     # real request to key on.
@@ -203,6 +210,36 @@ async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> Que
 
 
 class TestCreate:
+    async def test_keeps_its_files_once_the_caller_may_reference_them(self, monkeypatch) -> None:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        owned = AsyncMock()
+        retain = AsyncMock()
+        monkeypatch.setattr(endpoint, "assert_files_owned_by", owned)
+        monkeypatch.setattr(endpoint.file_storage, "retain", retain)
+
+        await _create(db, QueuedMessageCreate.model_validate({"content": "next", "files": [_FILE]}))
+
+        owned.assert_awaited_once_with(db, user_id=7, file_keys=[_FILE["file_key"]])
+        retain.assert_awaited_once_with(
+            endpoint.file_storage.SESSION_FILE_POLICY, [_FILE["file_key"]]
+        )
+
+    async def test_someone_elses_upload_is_not_kept(self, monkeypatch) -> None:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        monkeypatch.setattr(
+            endpoint, "assert_files_owned_by", AsyncMock(side_effect=FileNotOwnedError("x"))
+        )
+        retain = AsyncMock()
+        monkeypatch.setattr(endpoint.file_storage, "retain", retain)
+
+        with pytest.raises(FileNotOwnedError):
+            await _create(
+                db, QueuedMessageCreate.model_validate({"content": "next", "files": [_FILE]})
+            )
+
+        retain.assert_not_awaited()
+        db.add.assert_not_called()
+
     async def test_joins_the_end_of_the_queue(self, monkeypatch) -> None:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[_queued(1, 4)])
 
@@ -210,7 +247,9 @@ class TestCreate:
 
         assert queued.position == 5
         assert queued.content == "next"
-        db.commit.assert_awaited_once()
+        # ``steer`` is derived: read before the commit, while the lock holds.
+        db.refresh.assert_awaited_once_with(queued, ["steer"])
+        assert _writes(db) == ["flush", "refresh", "commit"]
 
     async def test_keeps_the_thinking_effort_it_was_written_under(self, monkeypatch) -> None:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
@@ -299,6 +338,118 @@ class TestReorder:
 
         assert await self._reorder(monkeypatch, queue, [2, 1]) == [2, 1, 3, 4]
 
+    async def test_answers_with_the_queue_read_back_after_the_commit(self, monkeypatch) -> None:
+        # A moved row's flush expires its derived ``steer``, which the
+        # answer reads: the objects just written cannot be answered as is.
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        read_back = [_queued(2, 0), _queued(1, 1)]
+        endpoint.list_queued_messages.side_effect = [[_queued(1, 0), _queued(2, 1)], read_back]
+
+        answer = await endpoint.reorder_queued_messages(
+            session_id=uuid4(),
+            body=QueuedMessageOrder(ids=[2, 1]),
+            db=db,
+            current_user=SimpleNamespace(id=7),
+        )
+
+        assert answer is read_back
+        db.commit.assert_awaited_once()
+
+
+_PDF_SNAPSHOT = {"id": 3, "name": "pdf", "bundle_key": "skills/pdf.zip"}
+
+
+def test_steer_holds_only_while_the_turn_asked_for_is_open() -> None:
+    # Derived, so a turn that ends untaken leaves the message an ordinary
+    # one with nothing to clear.
+    sql = str(
+        select(QueuedMessage).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+    assert "session_turn.id = queued_message.steer_turn_id" in sql
+    assert "session_turn.status IN ('PENDING', 'RUNNING')" in sql
+
+
+class TestSteer:
+    async def _steer(
+        self, monkeypatch, queued: QueuedMessage, open_turn_id: int | None = 31
+    ) -> MagicMock:
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+        db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: open_turn_id))
+        monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
+        self.session = endpoint._get_or_404.return_value
+        self.bind = AsyncMock(return_value=[_FILE["file_key"]])
+        self.resolve_skills = AsyncMock(return_value=[_PDF_SNAPSHOT] if queued.skills else [])
+        monkeypatch.setattr(message_queue, "bind_session_files", self.bind)
+        monkeypatch.setattr(message_queue, "filter_invokable_skills", self.resolve_skills)
+        # ``__wrapped__``: the handler beneath the rate limiter.
+        await endpoint.steer_with_queued_message.__wrapped__(
+            request=None,
+            session_id=uuid4(),
+            queued_message_id=queued.id,
+            db=db,
+            current_user=SimpleNamespace(id=7),
+        )
+        return db
+
+    async def test_a_text_message_steers_the_open_turn(self, monkeypatch) -> None:
+        queued = _queued(1)
+
+        db = await self._steer(monkeypatch, queued)
+
+        # That turn and no other: once it ends untaken, the message waits.
+        assert queued.steer_turn_id == 31
+        assert queued.steer_taken is False
+        # ``steer`` is derived from the turn: read before the commit, while
+        # the lock holds.
+        db.refresh.assert_awaited_once_with(queued, ["steer"])
+        assert _writes(db) == ["flush", "refresh", "commit"]
+
+    async def test_its_files_are_bound_for_the_worker_to_stage(self, monkeypatch) -> None:
+        # No ``queue_user_message`` stands between this row and the turn
+        # that takes it, so the binding it would do is done here.
+        queued = _queued(1, files=[_FILE])
+
+        db = await self._steer(monkeypatch, queued)
+
+        assert queued.steer_turn_id == 31
+        bound = self.bind.await_args.kwargs
+        assert [file.file_key for file in bound["files"]] == [_FILE["file_key"]]
+        assert (bound["session_id"], bound["user_id"]) == (self.session.id, 7)
+        db.commit.assert_awaited_once()
+
+    async def test_its_skills_are_resolved_for_the_worker_to_load(self, monkeypatch) -> None:
+        # Resolved as ``queue_user_message`` would: the same authorization,
+        # the same snapshot, so the turn loads the bytes picked now.
+        queued = _queued(1, skills=["pdf"])
+
+        await self._steer(monkeypatch, queued)
+
+        assert queued.steer_turn_id == 31
+        self.resolve_skills.assert_awaited_once()
+        assert self.resolve_skills.await_args.args[1:] == (7, ["pdf"])
+        assert queued.skill_snapshots == [_PDF_SNAPSHOT]
+
+    async def test_one_an_earlier_turn_took_is_this_turns_to_take(self, monkeypatch) -> None:
+        # That turn ended without recording it — stopped, or its lease lost
+        # — so the message waited again, still bearing the take.
+        queued = _queued(1, steer_turn_id=30, steer_taken=True)
+
+        await self._steer(monkeypatch, queued)
+
+        assert (queued.steer_turn_id, queued.steer_taken) == (31, False)
+
+    async def test_with_no_turn_open_there_is_nothing_to_steer(self, monkeypatch) -> None:
+        queued = _queued(1)
+
+        with pytest.raises(SessionIdleError):
+            await self._steer(monkeypatch, queued, open_turn_id=None)
+
+        assert queued.steer_turn_id is None
+        self.bind.assert_not_awaited()
+
 
 class TestDelete:
     async def _delete(self, monkeypatch, *, deleted_id: int | None) -> MagicMock:
@@ -343,201 +494,3 @@ class TestHoldQueue:
         assert "WHERE queued_message.session_id = " in sql
         assert statement.compile().params["session_id_1"] == session_id
         db.commit.assert_not_awaited()
-
-
-class TestReleaseHeldQueue:
-    async def test_a_turn_starting_also_disarms_an_interrupt(self) -> None:
-        # Left armed, the interrupt would send its message ahead of the queue
-        # once this turn — which it never stopped — ends.
-        from app.services.session import enqueue
-
-        db = AsyncMock()
-
-        await enqueue._release_held_queue(db, uuid4())
-
-        sql = compiled_sql(db.execute.await_args.args[0])
-        assert "SET held_at=NULL, interrupt=false" in sql
-        assert "queued_message.held_at IS NOT NULL OR queued_message.interrupt" in sql
-
-
-class _ScriptedDb:
-    """Records statements. The second one is the mark, and ``found`` is what
-    its ``RETURNING`` yields — ``None`` when the message was no longer waiting."""
-
-    def __init__(self, found: int | None) -> None:
-        self.statements: list = []
-        self.found = found
-        self.expired = False
-
-    async def execute(self, statement):
-        self.statements.append(statement)
-        found = self.found if len(self.statements) > 1 else None
-        return SimpleNamespace(scalar_one_or_none=lambda: found)
-
-    def expire(self, _queued) -> None:
-        self.expired = True
-
-
-class TestMarkInterrupt:
-    async def test_marks_that_message_and_clears_every_other(self) -> None:
-        queued = _queued(4)
-        db = _ScriptedDb(found=4)
-
-        assert await message_queue.mark_interrupt(db, queued.session_id, queued)
-
-        cleared, marked = (compiled_sql(statement) for statement in db.statements)
-        assert "interrupt=false" in cleared
-        assert f"queued_message.id != {queued.id}" in cleared
-        # Still waiting, and no longer steered into the turn being stopped.
-        assert "interrupt=true" in marked
-        assert "steer_turn_id=NULL" in marked or "steer_turn_id=null" in marked
-        assert "steer_taken=false" in marked
-        assert "queued_message.steer_taken" in marked
-        assert db.expired
-
-    async def test_one_the_turn_already_took_is_not_marked(self) -> None:
-        queued = _queued(4, steer_taken=True)
-        db = _ScriptedDb(found=None)
-
-        assert not await message_queue.mark_interrupt(db, queued.session_id, queued)
-
-        assert not db.expired
-
-
-def compiled_sql(statement) -> str:
-    from tests.compiled_sql import compiled_sql as compile_statement
-
-    return compile_statement(statement)
-
-
-class TestInterrupt:
-    async def _interrupt(self, monkeypatch, *, status: SessionStatus, queued: QueuedMessage):
-        db = _endpoint_db(monkeypatch, status=status, queue=[])
-        monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
-        self.session = endpoint._get_or_404.return_value
-        self.order: list[str] = []
-        self.marked = True
-        self.was_unclaimed = False
-        self.recorded = True
-
-        async def mark(_db, _session_id, _queued) -> bool:
-            self.order.append("mark")
-            return self.marked
-
-        async def hold(_db, _session_id) -> None:
-            self.order.append("hold")
-
-        async def unclaimed(_db, *, session_id) -> bool:
-            self.order.append("unclaimed")
-            return self.was_unclaimed
-
-        async def running(_db, _session_id) -> int:
-            self.order.append("running")
-            return 31
-
-        async def record(_db, *, turn_id, reason) -> bool:
-            self.order.append("record")
-            self.stopped_turn, self.reason = turn_id, reason
-            return self.recorded
-
-        async def refresh(obj, _attribute_names=None) -> None:
-            # What the database would read back: the mark.
-            obj.interrupt = True
-
-        async def commit() -> None:
-            self.order.append("commit")
-
-        self.publish_status = AsyncMock()
-        self.redis = AsyncMock()
-        monkeypatch.setattr(endpoint, "mark_interrupt", mark)
-        monkeypatch.setattr(endpoint, "hold_queue", hold)
-        monkeypatch.setattr(endpoint, "cancel_unclaimed_turn", unclaimed)
-        monkeypatch.setattr(endpoint, "running_turn_id", running)
-        monkeypatch.setattr(endpoint, "record_cancel_request", record)
-        monkeypatch.setattr(endpoint, "publish_session_status", self.publish_status)
-        db.refresh = refresh
-        db.commit = commit
-        return db
-
-    async def _call(self, db, queued: QueuedMessage):
-        return await endpoint.interrupt_with_queued_message.__wrapped__(
-            request=None,
-            session_id=self.session.id,
-            queued_message_id=queued.id,
-            db=db,
-            redis=self.redis,
-            current_user=SimpleNamespace(id=7),
-        )
-
-    async def test_a_running_turn_is_stopped_and_the_message_marked(self, monkeypatch) -> None:
-        from app.models.session_turn import TerminationReason
-
-        queued = _queued(1, steer_turn_id=9)
-        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
-
-        result = await self._call(db, queued)
-
-        # The running turn's id is read under the session lock, and the stop
-        # written to that turn only after the commit that drops the lock: the
-        # worker's terminal write locks the turn and then the session.
-        assert self.order == [
-            "mark",
-            "hold",
-            "unclaimed",
-            "running",
-            "commit",
-            "record",
-            "commit",
-        ]
-        assert self.stopped_turn == 31
-        assert self.reason is TerminationReason.USER_CANCELLED
-        self.redis.publish.assert_awaited_once()
-        assert result.stopped is False
-        assert result.message.id == queued.id
-        assert result.message.interrupt is True
-
-    async def test_a_turn_that_ended_meanwhile_is_not_signalled(self, monkeypatch) -> None:
-        # The session may be running its next turn by now; the cancel
-        # channel is the session's, so a publish would stop that one.
-        queued = _queued(1)
-        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
-        self.recorded = False
-
-        await self._call(db, queued)
-
-        self.redis.publish.assert_not_awaited()
-
-    async def test_an_unclaimed_turn_is_cancelled_here(self, monkeypatch) -> None:
-        # No worker will send ``agent.stopped``, so the answer says the
-        # turn is already stopped and the client stands its stream down.
-        queued = _queued(1)
-        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
-        self.was_unclaimed = True
-
-        result = await self._call(db, queued)
-
-        assert self.order == ["mark", "hold", "unclaimed", "commit"]
-        self.redis.publish.assert_not_awaited()
-        self.publish_status.assert_awaited_once()
-        assert result.stopped is True
-        assert result.message.id == queued.id
-
-    async def test_with_nothing_running_there_is_nothing_to_interrupt(self, monkeypatch) -> None:
-        # The message stays queued; the client stands its view down.
-        queued = _queued(1)
-        db = await self._interrupt(monkeypatch, status=SessionStatus.COMPLETE, queued=queued)
-
-        with pytest.raises(SessionIdleError):
-            await self._call(db, queued)
-
-        assert self.order == []
-
-    async def test_one_the_turn_already_took_is_not_found(self, monkeypatch) -> None:
-        queued = _queued(1)
-        db = await self._interrupt(monkeypatch, status=SessionStatus.RUNNING, queued=queued)
-        self.marked = False
-
-        with pytest.raises(QueuedMessageNotFoundError):
-            await self._call(db, queued)
-
-        assert self.order == ["mark"]

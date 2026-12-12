@@ -29,16 +29,6 @@ question, sending a message by hand, or pressing "send now". Topping up
 credits is not a turn, so after one the queue waits for that press. The
 client reads ``held_at`` to tell a held queue from a moving one.
 
-**An interrupt sends anyway.** ``POST …/interrupt`` marks one row
-(``interrupt``) and holds the queue, then stops the turn. A held queue,
-and a turn that did not ``COMPLETE``, are exactly what the scan above
-skips, so a second scan sends that row once the session is not
-``RUNNING`` — cancelled, failed, or completed after all. It ignores
-``held_at``. The same tick runs it before the ordinary scan, and a
-session it attempted is not also sent its head. A refusal clears the
-flag and holds the row; the running-task cap leaves the flag. One
-session per owner, as below.
-
 The running-task cap is the exception, as it is for a scheduled task: that
 is congestion, a slot frees on its own, so nothing is held and the message
 is tried again next tick. A tick takes one session per owner, the cap
@@ -81,7 +71,6 @@ from app.services.session.message_queue import (
     awaits_answer,
     dispatch_queued_message,
     list_queued_messages,
-    waiting,
 )
 from app.workers.pubsub import subscribe_forever
 
@@ -161,24 +150,7 @@ async def _tick(redis: aioredis.Redis) -> int:
         if not got:
             return 0
         dispatched = 0
-        # An interrupt first: it names the message, and the ordinary scan
-        # would otherwise send the head of the same session.
-        attempted: set[UUID] = set()
-        for session_id in await _list_interrupt_candidates(lock_db):
-            attempted.add(session_id)
-            try:
-                if await _dispatch_interrupt(session_id, redis):
-                    dispatched += 1
-            except ConcurrentTaskLimitError:
-                pass  # congestion: the flag stays, and the next tick tries again
-            except Exception:
-                logger.exception(
-                    "message queue: session %s interrupt failed — next tick retries",
-                    session_id,
-                )
         for session_id in await _list_candidates(lock_db):
-            if session_id in attempted:
-                continue
             try:
                 if await _dispatch_next(session_id, redis):
                     dispatched += 1
@@ -221,80 +193,6 @@ async def _list_candidates(db: AsyncSession) -> list[UUID]:
     return list(rows.scalars().all())
 
 
-async def _list_interrupt_candidates(db: AsyncSession) -> list[UUID]:
-    """The sessions with a message marked to go out next, whose turn is no
-    longer running — one per owner, the one longest idle, those longest
-    idle first.
-
-    Not the ordinary scan: a stop holds the queue and the turn need not
-    have ``COMPLETE``d, and both of those are what that scan skips. The
-    owner's account still has to be live, for the same reason.
-    """
-    armed = exists().where(
-        QueuedMessage.session_id == Session.id, QueuedMessage.interrupt.is_(True)
-    )
-    each_owners_oldest = (
-        select(Session.id, Session.updated_at)
-        .join(User, User.id == Session.user_id)
-        .where(
-            armed,
-            Session.status != SessionStatus.RUNNING,
-            Session.deleted_at.is_(None),
-            User.status == UserStatus.ACTIVE,
-        )
-        .distinct(Session.user_id)
-        .order_by(Session.user_id, Session.updated_at)
-        .subquery()
-    )
-    rows = await db.execute(
-        select(each_owners_oldest.c.id).order_by(each_owners_oldest.c.updated_at)
-    )
-    return list(rows.scalars().all())
-
-
-async def _interrupt_message(db: AsyncSession, session_id: UUID) -> QueuedMessage | None:
-    """The waiting message marked to go out next, earliest in the queue."""
-    return (
-        await db.execute(
-            select(QueuedMessage)
-            .where(
-                QueuedMessage.session_id == session_id,
-                QueuedMessage.interrupt.is_(True),
-                waiting(),
-            )
-            .order_by(QueuedMessage.position, QueuedMessage.id)
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-
-async def _dispatch_interrupt(session_id: UUID, redis: aioredis.Redis) -> bool:
-    """Send the message the owner asked to run next, once the session is
-    not running. Returns whether it went out. Raises
-    :class:`ConcurrentTaskLimitError`, with nothing changed, when the
-    owner is at the running-task cap — the flag stays for the next tick.
-    """
-    async with AsyncSessionLocal() as db:
-        # Re-read under the row lock: the turn may not have stopped yet.
-        session = (
-            await db.execute(
-                select(Session)
-                .where(
-                    Session.id == session_id,
-                    Session.status != SessionStatus.RUNNING,
-                    Session.deleted_at.is_(None),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if session is None:
-            return False
-        queued = await _interrupt_message(db, session_id)
-        if queued is None:
-            return False
-        return await _send_or_hold(db, redis, session, queued)
-
-
 async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
     """Send the head of one session's queue, or hold the queue. Returns
     whether a message went out. Raises :class:`ConcurrentTaskLimitError`,
@@ -318,35 +216,27 @@ async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
         queue = await list_queued_messages(db, session_id)
         if not queue:
             return False
+        head = queue[0]
+        # Read now: a failed attempt is rolled back, which expires the row.
+        head_id = head.id
+
         if await _turn_awaits_answer(db, session_id):
-            await _hold(db, queue[0].id)
+            await _hold(db, head_id)
             return False
-        return await _send_or_hold(db, redis, session, queue[0])
-
-
-async def _send_or_hold(
-    db: AsyncSession, redis: aioredis.Redis, session: Session, queued: QueuedMessage
-) -> bool:
-    """Send ``queued`` on, or hold the queue at it when the send is refused
-    or fails. Returns whether it went out. Raises
-    :class:`ConcurrentTaskLimitError`, with nothing changed: congestion
-    holds nothing."""
-    # Read now: a failed attempt is rolled back, which expires both rows.
-    session_id, queued_id = session.id, queued.id
-    try:
-        await dispatch_queued_message(db, redis, session, queued)
-    except ConcurrentTaskLimitError:
-        raise
-    except Exception as failure:
-        await db.rollback()
-        await _hold(db, queued_id)
-        # A refusal is an ordinary answer; anything else is a fault to see.
-        if isinstance(failure, AppError):
-            logger.info("message queue: session %s held — %s", session_id, failure.error_type)
-        else:
-            logger.exception("message queue: session %s held — send failed", session_id)
-        return False
-    return True
+        try:
+            await dispatch_queued_message(db, redis, session, head)
+        except ConcurrentTaskLimitError:
+            raise
+        except Exception as failure:
+            await db.rollback()
+            await _hold(db, head_id)
+            # A refusal is an ordinary answer; anything else is a fault to see.
+            if isinstance(failure, AppError):
+                logger.info("message queue: session %s held — %s", session_id, failure.error_type)
+            else:
+                logger.exception("message queue: session %s held — send failed", session_id)
+            return False
+        return True
 
 
 async def _turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
@@ -367,15 +257,10 @@ async def _turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
 
 
 async def _hold(db: AsyncSession, queued_message_id: int) -> None:
-    """Hold the queue at this message until the session's next turn starts.
-
-    Its interrupt, if it had one, is dropped too: a refused interrupt must
-    not be tried again every tick. The running-task cap does not come
-    through here, so its flag stays.
-    """
+    """Hold the queue at this message until the session's next turn starts."""
     await db.execute(
         update(QueuedMessage)
         .where(QueuedMessage.id == queued_message_id)
-        .values(held_at=func.now(), interrupt=False)
+        .values(held_at=func.now())
     )
     await db.commit()

@@ -180,11 +180,12 @@ SESSION_FILE_POLICY = UploadPolicy(
 # archiver has put them into Meeting's own storage, or the recording fails
 # for good; deleted either way. Unlike session files, ``allowed_types`` is
 # an allow-list here (``recordings.media_extension`` enforces it): Meeting
-# transcribes audio and video, nothing else.
+# transcribes audio and video, nothing else. ``max_bytes`` is the larger of
+# the audio and video caps; ``recordings`` holds each file to its own.
 MEETING_MEDIA_POLICY = UploadPolicy(
     bucket_name=settings.s3_document_bucket,
     key_prefix="meeting-media",
-    max_bytes=settings.meeting_max_upload_bytes,
+    max_bytes=max(settings.meeting_max_audio_bytes, settings.meeting_max_video_bytes),
     allowed_types={
         ".mp3": "audio/mpeg",
         ".mpga": "audio/mpeg",
@@ -345,9 +346,13 @@ def _untag(policy: UploadPolicy, file_key: str) -> None:
     try:
         _ops_client().delete_object_tagging(Bucket=policy.bucket_name, Key=file_key)
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+        if _is_not_found(exc):
             raise FileObjectNotFoundError(file_key) from exc
         raise
+
+
+def _is_not_found(exc: ClientError) -> bool:
+    return exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
 
 
 def download(policy: UploadPolicy, file_key: str) -> bytes:
@@ -368,7 +373,7 @@ def head_size(policy: UploadPolicy, file_key: str) -> int:
     try:
         head = client.head_object(Bucket=policy.bucket_name, Key=file_key)
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+        if not _is_not_found(exc):
             raise
         # A HEAD 404 has no body, so a missing bucket looks the same; this
         # raises for one.

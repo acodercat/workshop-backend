@@ -131,11 +131,12 @@ class AccountLockedError(AppError):
 
 
 class PasswordPolicyError(AppError):
-    """A new password the identity provider would not accept: outside its
-    length bounds, or missing one of the kinds of character it requires
-    (lowercase, uppercase, digit, symbol). Checked here first because the
-    provider answers a bad one with nothing a user can act on. ``details``
-    carries the bounds, in bytes."""
+    """A new password outside the product rule: not 6–20 characters, missing
+    a letter or a digit, or containing a character other than a letter, a
+    digit or ``!@#$%^&*()_+-=``. Checked here first because the provider
+    answers a bad one with nothing a user can act on. ``details`` carries
+    the length bounds under ``min_bytes`` and ``max_bytes`` — for this
+    character set a character is one byte."""
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "password_policy"
@@ -917,6 +918,22 @@ class MailMessageNotFoundError(AppError):
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "mail_message_not_found"
+
+
+class MailAttachmentNotFoundError(AppError):
+    """No file under that id on the message: removed since it was listed,
+    or not an id of one of its files."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "mail_attachment_not_found"
+
+
+class MailAttachmentTooLargeError(AppError):
+    """The file is past the size the page will fetch. The mailbox itself
+    still has it."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_type = "mail_attachment_too_large"
 
 
 class EmailDraftNotFoundError(AppError):
@@ -1727,7 +1744,8 @@ class MeetingTemplateChangedError(AppError):
 
 
 class TemplateImportUnsupportedError(AppError):
-    """Only ``.docx``, ``.md`` and ``.txt`` documents can be read as templates."""
+    """Only ``.docx``, ``.md``, ``.txt`` and ``.pdf`` documents can be read
+    as templates."""
 
     status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
     error_type = "template_import_unsupported"
@@ -1776,3 +1794,48 @@ class RecordingConflictError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "recording_conflict"
+
+
+# ── Dictation ───────────────────────────────────────────────────────────────
+
+
+class SpeechNotConfiguredError(AppError):
+    """The speech recognition address, path, or key is missing."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "speech_not_configured"
+
+
+class SpeechUnavailableError(AppError):
+    """speech_recognize did not answer, or refused the recording."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_type = "speech_unavailable"
+
+
+class SpeechBusyError(AppError):
+    """This worker's dictation slots are occupied."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_type = "speech_busy"
+
+
+class SpeechAudioEmptyError(AppError):
+    """The upload had no audio in it."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "speech_audio_empty"
+
+
+class SpeechAudioInvalidError(AppError):
+    """The body is not a supported dictation clip."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "speech_audio_invalid"
+
+
+class SpeechAudioTooLargeError(AppError):
+    """The clip is over the dictation size cap."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_type = "speech_audio_too_large"

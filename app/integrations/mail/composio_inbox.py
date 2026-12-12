@@ -27,7 +27,10 @@ A body's embedded images are written into its HTML
 (:mod:`~app.integrations.mail.html_body`): at most :data:`_MAX_IMAGES`, each
 at most :data:`_MAX_IMAGE_BYTES`. One that cannot be had is left out, and
 the mail is shown without it. A message's other files — and an embedded
-image that could not be shown — are listed by name.
+image that could not be shown — are listed by name, with the provider's id
+so the page can fetch that one file later. Opening a message does not
+download its files. A fetch reads the message again and takes the file with
+that id, or with that filename when the id is not on this read.
 
 The worker reads the same records for the agent
 (``agent_worker/infra/mail/``); the two are separate because the page and
@@ -58,7 +61,10 @@ from app.integrations.mail.composio import grant_refused, provider_status
 from app.integrations.mail.html_body import referenced_images, safe_html
 from app.integrations.mail.html_text import readable
 from app.integrations.mail.protocol import (
+    AttachmentFile,
     MailAccessLost,
+    MailAttachmentNotFound,
+    MailAttachmentTooLarge,
     Mailbox,
     MailContact,
     MailFolder,
@@ -82,6 +88,7 @@ _GMAIL_FOLDERS = {MailFolder.INBOX: "in:inbox", MailFolder.SENT: "in:sent"}
 _OUTLOOK_LIST = "OUTLOOK_LIST_MESSAGES"
 _OUTLOOK_READ = "OUTLOOK_GET_MESSAGE"
 _OUTLOOK_ATTACHMENTS = "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS"
+_OUTLOOK_ATTACHMENT = "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT"
 _OUTLOOK_FOLDERS = {MailFolder.INBOX: "inbox", MailFolder.SENT: "sentitems"}
 _OUTLOOK_LISTED = [
     *("id", "subject", "from", "toRecipients", "receivedDateTime"),
@@ -91,7 +98,11 @@ _OUTLOOK_LISTED = [
 
 _MAX_IMAGES = 20
 _MAX_IMAGE_BYTES = 2 * 1024 * 1024
+# What one click will carry. Gmail's own ceiling is 25 MiB; past it the
+# mailbox still has the file and the page says so instead of buffering it.
+_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+_ATTACHMENT_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 
 
 @dataclass(frozen=True)
@@ -103,6 +114,18 @@ class _GmailImage:
     filename: str
     attachment_id: str | None
     data: str | None
+
+
+@dataclass(frozen=True)
+class _GmailFile:
+    """A part the page can fetch: its id, and its bytes when Gmail inlined
+    them (``data``, base64url)."""
+
+    filename: str
+    mime_type: str
+    size_bytes: int | None
+    data: str | None
+    attachment_id: str
 
 
 class ComposioMailInbox:
@@ -168,7 +191,7 @@ class ComposioMailInbox:
                     {"message_id": message_id, "format": "full"},
                     reading=True,
                 )
-                content = gmail_content(record.get("payload"))
+                content = gmail_content(record.get("payload"), record.get("attachmentList"))
                 embedded = referenced_images(content.html)
                 images = await self._gmail_images(mailbox, message_id, content.images, embedded)
                 return gmail_message(record, content.html, images, _listed(content.files, images))
@@ -188,6 +211,88 @@ class ComposioMailInbox:
                 return outlook_message(
                     resource, html, images, _listed(outlook_files(records), images)
                 )
+
+    async def read_attachment(
+        self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str = ""
+    ) -> AttachmentFile:
+        match mailbox.provider:
+            case MailProvider.GMAIL:
+                return await self._gmail_attachment(mailbox, message_id, attachment_id, filename)
+            case MailProvider.OUTLOOK:
+                return await self._outlook_attachment(mailbox, message_id, attachment_id, filename)
+
+    async def _gmail_attachment(
+        self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str
+    ) -> AttachmentFile:
+        """The file ``attachment_id`` or ``filename`` names on a fresh read.
+        Its bytes are inline when Gmail put them on the part, and a download
+        otherwise — with the id this read carries, which is the one the
+        download accepts."""
+        record = await self._run(
+            mailbox, _GMAIL_READ, {"message_id": message_id, "format": "full"}, reading=True
+        )
+        found = _gmail_file(record, attachment_id, filename)
+        if found is None:
+            raise MailAttachmentNotFound(attachment_id)
+        _refuse_large(found.size_bytes)
+        if found.data is not None:
+            return AttachmentFile(
+                filename=found.filename,
+                mime_type=found.mime_type,
+                content=_decode_attachment(found.data),
+            )
+        if not found.attachment_id:
+            raise MailAttachmentNotFound(attachment_id)
+        answer = await self._run(
+            mailbox,
+            _GMAIL_ATTACHMENT,
+            {
+                "message_id": message_id,
+                "attachment_id": found.attachment_id,
+                "file_name": found.filename,
+            },
+        )
+        content, mime_type = await _bytes_of(answer)
+        return AttachmentFile(
+            filename=found.filename,
+            mime_type=mime_type or found.mime_type,
+            content=content,
+        )
+
+    async def _outlook_attachment(
+        self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str
+    ) -> AttachmentFile:
+        """The file ``attachment_id`` or ``filename`` names. The list (without
+        bytes) says which file and how large it is; the download is that one
+        file."""
+        data = await self._run(
+            mailbox,
+            _OUTLOOK_ATTACHMENTS,
+            {"message_id": message_id, "response_detail": "minimal"},
+            reading=True,
+        )
+        found = _outlook_match(_attachment_records(data), attachment_id, filename)
+        if found is None:
+            raise MailAttachmentNotFound(attachment_id)
+        name = _text(found.get("name")) or filename or "attachment"
+        size = found.get("size")
+        _refuse_large(size if isinstance(size, int) else None)
+        answer = await self._run(
+            mailbox,
+            _OUTLOOK_ATTACHMENT,
+            {
+                "message_id": message_id,
+                "attachment_id": _outlook_attachment_id(found),
+                "file_name": name,
+            },
+        )
+        content, mime_type = await _bytes_of(answer)
+        listed = _text(found.get("contentType")).split(";", 1)[0].strip().lower()
+        return AttachmentFile(
+            filename=name,
+            mime_type=mime_type or listed or "application/octet-stream",
+            content=content,
+        )
 
     async def _gmail_images(
         self,
@@ -243,7 +348,7 @@ class ComposioMailInbox:
         except MailServiceError as error:
             logger.warning("mail attachments skipped: %s", error)
             return []
-        return [record for record in _list(data.get("value")) if isinstance(record, dict)]
+        return _attachment_records(data)
 
     async def _run(
         self,
@@ -328,11 +433,16 @@ class _GmailContent:
     files: tuple[tuple[str, ReceivedAttachment], ...]
 
 
-def gmail_content(payload: Any) -> _GmailContent:
-    """A Gmail payload's HTML body, embeddable images and files."""
+def gmail_content(payload: Any, listed: Any = None) -> _GmailContent:
+    """A Gmail payload's HTML body, embeddable images and files.
+
+    ``listed`` is the record's ``attachmentList``. A part that names no id
+    takes the one listed there for its filename.
+    """
     html = ""
     images: dict[str, _GmailImage] = {}
     files: list[tuple[str, ReceivedAttachment]] = []
+    listed_ids = _gmail_listed_ids(listed)
     for part in _gmail_parts(payload):
         headers = _gmail_headers(part)
         mime_type = _text(part.get("mimeType")).lower()
@@ -340,7 +450,7 @@ def gmail_content(payload: Any) -> _GmailContent:
         body = body if isinstance(body, dict) else {}
         data = _text(body.get("data")) or None
         cid = headers.get("content-id", "").strip().strip("<>")
-        attachment_id = _text(body.get("attachmentId")) or None
+        attachment_id = _part_attachment_id(body) or None
         filename = _text(part.get("filename"))
         if mime_type == "text/html" and not html and data and not filename:
             html = _decoded(_base64(data, urlsafe=True), headers.get("content-type", ""))
@@ -361,10 +471,55 @@ def gmail_content(payload: Any) -> _GmailContent:
                         filename=filename,
                         mime_type=mime_type,
                         size_bytes=size if isinstance(size, int) else None,
+                        id=attachment_id or listed_ids.get(filename, ""),
                     ),
                 )
             )
     return _GmailContent(html=html, images=images, files=tuple(files))
+
+
+def _gmail_file(record: dict[str, Any], attachment_id: str, filename: str) -> _GmailFile | None:
+    """The file to fetch from this read: the part with ``attachment_id``, or
+    the one named ``filename`` when this read's id is different or absent."""
+    listed = _gmail_listed_ids(record.get("attachmentList"))
+    named: _GmailFile | None = None
+    for part in _gmail_parts(record.get("payload")):
+        body = part.get("body")
+        body = body if isinstance(body, dict) else {}
+        name = _text(part.get("filename"))
+        if not name:
+            continue
+        size = body.get("size")
+        mime_type = _text(part.get("mimeType")).split(";", 1)[0].strip().lower()
+        file = _GmailFile(
+            filename=name,
+            mime_type=mime_type or "application/octet-stream",
+            size_bytes=size if isinstance(size, int) else None,
+            data=_text(body.get("data")) or None,
+            attachment_id=_part_attachment_id(body) or listed.get(name, ""),
+        )
+        if attachment_id and file.attachment_id == attachment_id:
+            return file
+        if filename and name == filename and named is None and (file.attachment_id or file.data):
+            named = file
+    return named
+
+
+def _part_attachment_id(body: dict[str, Any]) -> str:
+    return _text(body.get("attachmentId")) or _text(body.get("attachment_id"))
+
+
+def _gmail_listed_ids(listed: Any) -> dict[str, str]:
+    """Filenames to the id ``attachmentList`` gives them."""
+    found: dict[str, str] = {}
+    for item in _list(listed):
+        if not isinstance(item, dict):
+            continue
+        filename = _text(item.get("filename")) or _text(item.get("name"))
+        attachment_id = _text(item.get("attachmentId")) or _text(item.get("attachment_id"))
+        if filename and attachment_id and filename not in found:
+            found[filename] = attachment_id
+    return found
 
 
 def _gmail_parts(part: Any) -> Iterator[dict[str, Any]]:
@@ -452,10 +607,52 @@ def outlook_files(records: list[dict[str, Any]]) -> tuple[tuple[str, ReceivedAtt
                 filename=_text(record.get("name")),
                 mime_type=_text(record.get("contentType")),
                 size_bytes=size if isinstance(size := record.get("size"), int) else None,
+                id=_outlook_attachment_id(record),
             ),
         )
         for record in records
         if _text(record.get("name"))
+    )
+
+
+def _attachment_records(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [record for record in _list(data.get("value")) if isinstance(record, dict)]
+
+
+def _outlook_match(
+    records: list[dict[str, Any]], attachment_id: str, filename: str
+) -> dict[str, Any] | None:
+    """The file to download: the one with ``attachment_id``, else the one
+    named ``filename``."""
+    files = [
+        record for record in records if _outlook_file(record) and _outlook_attachment_id(record)
+    ]
+    for record in files:
+        if _outlook_attachment_id(record) == attachment_id:
+            return record
+    if not filename:
+        return None
+    return next((record for record in files if _text(record.get("name")) == filename), None)
+
+
+def _outlook_file(record: dict[str, Any]) -> bool:
+    """A named file. An embedded item or a link has no bytes to fetch."""
+    if not _text(record.get("name")):
+        return False
+    kind = _text(record.get("@odata.type"))
+    return not kind or kind.endswith("fileAttachment")
+
+
+def _outlook_attachment_id(record: dict[str, Any]) -> str:
+    """A file attachment's id. An embedded item or a link has none: there
+    are no bytes to fetch."""
+    kind = _text(record.get("@odata.type"))
+    if kind and not kind.endswith("fileAttachment"):
+        return ""
+    return (
+        _text(record.get("id"))
+        or _text(record.get("attachmentId"))
+        or _text(record.get("attachment_id"))
     )
 
 
@@ -473,6 +670,67 @@ def outlook_html(resource: dict[str, Any]) -> str:
     if not isinstance(body, dict) or _text(body.get("contentType")).lower() != "html":
         return ""
     return _text(body.get("content"))
+
+
+def _refuse_large(size: int | None) -> None:
+    """Refuse ``size`` when the provider already says the file is past
+    :data:`_MAX_ATTACHMENT_BYTES`. Unknown size is decided while reading."""
+    if size is not None and size > _MAX_ATTACHMENT_BYTES:
+        raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
+
+
+def _decode_attachment(value: str) -> bytes:
+    """``value`` decoded, refused when it cannot be or is past the cap.
+    The length is checked before decoding so a huge string is not allocated
+    as bytes first."""
+    if len(value) > (_MAX_ATTACHMENT_BYTES // 3) * 4 + 8:
+        raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
+    data = _base64(value, urlsafe=True)
+    if not data:
+        raise MailUnavailable("attachment is not base64")
+    if len(data) > _MAX_ATTACHMENT_BYTES:
+        raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
+    return data
+
+
+async def _bytes_of(answer: dict[str, Any]) -> tuple[bytes, str]:
+    """An attachment tool's bytes and the media type it names. Both
+    providers' tools answer ``{"file": {"s3url", "mimetype", …}}``: a
+    download URL for Composio's copy."""
+    file = answer.get("file")
+    file = file if isinstance(file, dict) else {}
+    url = _text(file.get("s3url"))
+    if not url:
+        raise MailUnavailable("attachment answer has no file")
+    mime_type = _text(file.get("mimetype")).split(";", 1)[0].strip().lower()
+    async with httpx.AsyncClient(timeout=_ATTACHMENT_TIMEOUT) as http:
+        return await _read_https(http, url), mime_type
+
+
+async def _read_https(http: httpx.AsyncClient, url: str) -> bytes:
+    """The file at ``url``, refused past :data:`_MAX_ATTACHMENT_BYTES`.
+    Nothing but https: the address is the provider's, and a different
+    scheme is not one this page follows."""
+    if not url.startswith("https://"):
+        raise MailUnavailable("attachment download is not https")
+    try:
+        async with http.stream("GET", url) as response:
+            response.raise_for_status()
+            declared = response.headers.get("content-length")
+            if (
+                isinstance(declared, str)
+                and declared.isdigit()
+                and int(declared) > _MAX_ATTACHMENT_BYTES
+            ):
+                raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > _MAX_ATTACHMENT_BYTES:
+                    raise MailAttachmentTooLarge("attachment exceeds the size the page will fetch")
+            return bytes(data)
+    except httpx.HTTPError as error:
+        raise MailUnavailable(f"attachment download: {type(error).__name__}") from error
 
 
 async def _download(http: httpx.AsyncClient, url: str) -> bytes:

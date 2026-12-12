@@ -190,7 +190,6 @@ def _patch_tick(monkeypatch, candidates: list, congested: set) -> list:
         return True
 
     monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(_LockDb()))
-    monkeypatch.setattr(dispatcher, "_list_interrupt_candidates", AsyncMock(return_value=[]))
     monkeypatch.setattr(dispatcher, "_list_candidates", list_candidates)
     monkeypatch.setattr(dispatcher, "_dispatch_next", dispatch_next)
     return attempts
@@ -203,125 +202,6 @@ async def test_a_congested_owner_is_passed_over_for_the_next_tick(monkeypatch) -
 
     assert await dispatcher._tick("redis") == 1
     assert attempts == [congested, free]
-
-
-async def test_selects_a_session_whose_interrupt_is_waiting_on_a_stopped_turn() -> None:
-    db = _CapturingDb()
-
-    await dispatcher._list_interrupt_candidates(db)
-
-    sql = compiled_sql(db.statement)
-    assert "queued_message.interrupt IS true" in sql
-    # The turn being stopped is not COMPLETE, and the queue is held: the
-    # ordinary scan selects neither.
-    assert "session.status != 'RUNNING'" in sql
-    assert "session.status = 'COMPLETE'" not in sql
-    assert "held_at" not in sql
-    assert "session.deleted_at IS NULL" in sql
-    assert "\"user\".status = 'ACTIVE'" in sql
-    assert "DISTINCT ON (session.user_id)" in sql
-
-
-async def test_sends_the_armed_message_once_the_turn_has_stopped(monkeypatch) -> None:
-    session = SimpleNamespace(id=uuid4())
-    db = _FakeDb(session)
-    armed = SimpleNamespace(id=7)
-    dispatch = AsyncMock()
-    monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
-    monkeypatch.setattr(dispatcher, "_interrupt_message", AsyncMock(return_value=armed))
-    monkeypatch.setattr(dispatcher, "dispatch_queued_message", dispatch)
-
-    assert await dispatcher._dispatch_interrupt(session.id, "redis")
-
-    dispatch.assert_awaited_once_with(db, "redis", session, armed)
-    assert not _held(db)
-
-
-async def test_a_turn_still_running_is_not_sent_yet(monkeypatch) -> None:
-    # The candidate snapshot went stale: the worker has not stopped.
-    db = _FakeDb(None)
-    asked = AsyncMock()
-    monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
-    monkeypatch.setattr(dispatcher, "_interrupt_message", asked)
-    monkeypatch.setattr(dispatcher, "dispatch_queued_message", AsyncMock())
-
-    assert not await dispatcher._dispatch_interrupt(uuid4(), "redis")
-
-    asked.assert_not_awaited()
-
-
-async def test_a_refused_interrupt_clears_the_flag_and_holds(monkeypatch) -> None:
-    session = SimpleNamespace(id=uuid4())
-    db = _FakeDb(session)
-    monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
-    monkeypatch.setattr(
-        dispatcher, "_interrupt_message", AsyncMock(return_value=SimpleNamespace(id=7))
-    )
-    monkeypatch.setattr(
-        dispatcher,
-        "dispatch_queued_message",
-        AsyncMock(side_effect=InsufficientCreditsError("not enough")),
-    )
-
-    assert not await dispatcher._dispatch_interrupt(session.id, "redis")
-
-    assert db.rollbacks == 1
-    held = _held(db)[0]
-    assert "WHERE queued_message.id = 7" in held
-    assert "interrupt=false" in held
-
-
-async def test_an_interrupt_at_the_running_task_cap_keeps_its_flag(monkeypatch) -> None:
-    session = SimpleNamespace(id=uuid4())
-    db = _FakeDb(session)
-    monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
-    monkeypatch.setattr(
-        dispatcher, "_interrupt_message", AsyncMock(return_value=SimpleNamespace(id=7))
-    )
-    monkeypatch.setattr(
-        dispatcher,
-        "dispatch_queued_message",
-        AsyncMock(side_effect=ConcurrentTaskLimitError(3)),
-    )
-
-    with pytest.raises(ConcurrentTaskLimitError):
-        await dispatcher._dispatch_interrupt(session.id, "redis")
-
-    assert not _held(db)
-    assert db.commits == 0
-
-
-async def test_an_interrupt_goes_out_before_the_ordinary_queue(monkeypatch) -> None:
-    # Arming an interrupt holds the queue, so the ordinary scan should not
-    # select that session as well. Should it, the armed message, not the
-    # head, is the one that goes, and it goes once.
-    armed, ordinary = uuid4(), uuid4()
-    interrupt_attempts: list = []
-    ordinary_attempts: list = []
-
-    async def list_interrupts(_db):
-        return [armed]
-
-    async def list_candidates(_db):
-        return [armed, ordinary]
-
-    async def dispatch_interrupt(session_id, _redis):
-        interrupt_attempts.append(session_id)
-        return True
-
-    async def dispatch_next(session_id, _redis):
-        ordinary_attempts.append(session_id)
-        return True
-
-    monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(_LockDb()))
-    monkeypatch.setattr(dispatcher, "_list_interrupt_candidates", list_interrupts)
-    monkeypatch.setattr(dispatcher, "_list_candidates", list_candidates)
-    monkeypatch.setattr(dispatcher, "_dispatch_interrupt", dispatch_interrupt)
-    monkeypatch.setattr(dispatcher, "_dispatch_next", dispatch_next)
-
-    assert await dispatcher._tick("redis") == 2
-    assert interrupt_attempts == [armed]
-    assert ordinary_attempts == [ordinary]
 
 
 async def test_a_turn_ending_starts_the_next_tick_at_once(monkeypatch) -> None:

@@ -21,11 +21,16 @@ from app.database import release_connection
 from app.errors import (
     EmailSendUnconfirmedError,
     MailAccessLostError,
+    MailAttachmentNotFoundError,
+    MailAttachmentTooLargeError,
     MailMessageNotFoundError,
     MailProviderUnavailableError,
 )
 from app.integrations.mail.protocol import (
+    AttachmentFile,
     MailAccessLost,
+    MailAttachmentNotFound,
+    MailAttachmentTooLarge,
     Mailbox,
     MailFolder,
     MailInbox,
@@ -92,6 +97,32 @@ async def read_message(
         raise await _failure(db, account, error) from error
 
 
+async def read_attachment(
+    db: AsyncSession,
+    user_id: int,
+    account_id: int,
+    message_id: str,
+    attachment_id: str,
+    filename: str = "",
+) -> AttachmentFile:
+    """One file of a message in the user's mailbox ``account_id``.
+
+    Raises:
+        MailAccountNotFoundError: no such mailbox of theirs.
+        MailMessageNotFoundError: no such message in it.
+        MailAttachmentNotFoundError: no such file on the message.
+        MailAttachmentTooLargeError: past the size the page will fetch.
+        MailAccessLostError: as :func:`list_messages`.
+        MailProviderUnavailableError: as :func:`list_messages`.
+    """
+    inbox = _inbox()
+    account, mailbox = await _open(db, user_id, account_id)
+    try:
+        return await inbox.read_attachment(mailbox, message_id, attachment_id, filename)
+    except MailServiceError as error:
+        raise await _failure(db, account, error) from error
+
+
 async def reply(
     db: AsyncSession, user_id: int, account_id: int, message_id: str, text: str
 ) -> None:
@@ -152,6 +183,10 @@ async def _failure(db: AsyncSession, account: MailAccount, error: MailServiceErr
             return MailAccessLostError(str(error))
         case MailMessageNotFound():
             return MailMessageNotFoundError(str(error))
+        case MailAttachmentNotFound():
+            return MailAttachmentNotFoundError(str(error))
+        case MailAttachmentTooLarge():
+            return MailAttachmentTooLargeError(str(error))
         case MailSendUnconfirmed():
             return EmailSendUnconfirmedError(str(error))
         case _:

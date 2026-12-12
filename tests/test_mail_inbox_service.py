@@ -10,11 +10,16 @@ import pytest
 from app.errors import (
     EmailSendUnconfirmedError,
     MailAccessLostError,
+    MailAttachmentNotFoundError,
+    MailAttachmentTooLargeError,
     MailMessageNotFoundError,
     MailProviderUnavailableError,
 )
 from app.integrations.mail.protocol import (
+    AttachmentFile,
     MailAccessLost,
+    MailAttachmentNotFound,
+    MailAttachmentTooLarge,
     MailFolder,
     MailMessageNotFound,
     MailPage,
@@ -77,6 +82,35 @@ async def test_a_read_failure_answers_as_its_own_error(monkeypatch, db, failure,
 
     with pytest.raises(error):
         await service.read_message(db, 7, 3, "19b1")
+
+    service.accounts.mark_access_lost.assert_not_awaited()
+
+
+async def test_an_attachment_is_read_from_the_mailbox(monkeypatch, db) -> None:
+    file = AttachmentFile(filename="a.pdf", mime_type="application/pdf", content=b"%PDF")
+    inbox = _with_inbox(monkeypatch, read_attachment=AsyncMock(return_value=file))
+
+    assert await service.read_attachment(db, 7, 3, "19b1", "att") is file
+
+    inbox.read_attachment.assert_awaited_once()
+    (mailbox, message_id, attachment_id, filename), _ = inbox.read_attachment.await_args
+    assert (mailbox.account_id, message_id, attachment_id, filename) == ("ca_1", "19b1", "att", "")
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        (MailAttachmentNotFound("gone"), MailAttachmentNotFoundError),
+        (MailAttachmentTooLarge("big"), MailAttachmentTooLargeError),
+    ],
+)
+async def test_an_attachment_failure_answers_as_its_own_error(
+    monkeypatch, db, failure, error
+) -> None:
+    _with_inbox(monkeypatch, read_attachment=AsyncMock(side_effect=failure))
+
+    with pytest.raises(error):
+        await service.read_attachment(db, 7, 3, "19b1", "att")
 
     service.accounts.mark_access_lost.assert_not_awaited()
 

@@ -92,7 +92,6 @@ from app.schemas.session import (
     MessageQueuedResponse,
     MessageResponse,
     QueuedMessageCreate,
-    QueuedMessageInterruptResponse,
     QueuedMessageOrder,
     QueuedMessageResponse,
     SessionCreate,
@@ -130,17 +129,20 @@ from app.services.session import (
     pinning as session_pinning,
     queue_user_message,
     record_cancel_request,
-    running_turn_id,
     stream_events,
     upgrade_agent_type,
 )
-from app.services.session.files import assert_file_belongs_to_session, assert_upload_quota
+from app.services.session.files import (
+    assert_file_belongs_to_session,
+    assert_files_owned_by,
+    assert_upload_quota,
+)
 from app.services.session.message_queue import (
     dispatch_queued_message,
     hold_queue,
     list_queued_messages,
-    mark_interrupt,
     queue_is_moving,
+    steer_open_turn,
     waiting,
 )
 from app.services.user import publish_session_status, publish_session_update
@@ -1212,6 +1214,8 @@ async def create_queued_message(
         raise SessionIdleError("Nothing in this session to wait for.")
     if len(queue) >= QUEUED_MESSAGES_MAX:
         raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
+    file_keys = [file_ref.file_key for file_ref in body.files]
+    await assert_files_owned_by(db, user_id=current_user.id, file_keys=file_keys)
     queued = QueuedMessage(
         session_id=session_id,
         position=queue[-1].position + 1 if queue else 0,
@@ -1223,9 +1227,11 @@ async def create_queued_message(
     )
     db.add(queued)
     # Its files are bound only when it goes out, which may be days away.
-    await file_storage.retain(
-        file_storage.SESSION_FILE_POLICY, [file_ref.file_key for file_ref in body.files]
-    )
+    await file_storage.retain(file_storage.SESSION_FILE_POLICY, file_keys)
+    await db.flush()
+    # ``steer`` is derived, so the database answers it — before the commit,
+    # while the row is still this transaction's alone.
+    await db.refresh(queued, ["steer"])
     await db.commit()
     return queued
 
@@ -1256,7 +1262,8 @@ async def reorder_queued_messages(
     for position, queued in enumerate(queue):
         queued.position = position
     await db.commit()
-    return queue
+    # Read back: ``steer`` is derived, and a row's flush expires it.
+    return await list_queued_messages(db, session_id)
 
 
 @router.delete(
@@ -1269,7 +1276,9 @@ async def delete_queued_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ):
-    """Take a waiting message back. Nothing was reserved or bound for it.
+    """Take a waiting message back. Nothing was reserved for it; files
+    bound when its owner steered with it stay the session's, as any file
+    sent to the session does.
 
     One statement, waiting or not decided by the delete itself: a message
     the running turn took a moment ago is the agent's, and a 404 here, never
@@ -1319,84 +1328,30 @@ async def dispatch_queued_message_now(
 
 
 @router.post(
-    "/sessions/{session_id}/queued-messages/{queued_message_id}/interrupt",
-    response_model=QueuedMessageInterruptResponse,
+    "/sessions/{session_id}/queued-messages/{queued_message_id}/steer",
+    response_model=QueuedMessageResponse,
 )
 @limiter.limit(settings.rate_limit_message_create, exempt_when=_usage_unlimited)
-async def interrupt_with_queued_message(
+async def steer_with_queued_message(
     request: Request,
     session_id: uuid.UUID,
     queued_message_id: int,
     db: AsyncSession = Depends(get_db),
-    redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
 ):
-    """Stop the running turn and send this waiting message as the next one.
+    """Have a waiting message reach the session's open turn instead of
+    waiting for it to end: the worker takes it before the agent's next model
+    call, and it leaves the queue then. Its files and skills go with it. The
+    request is for that turn alone; one that ends first leaves the message
+    waiting as any other.
 
-    409 ``session_idle`` when no turn runs: there is nothing to stop; the
-    message stays queued, and the client stands down the turn it showed. A running turn is
-    stopped the way ``POST …/cancel`` stops one — the queue is held, an
-    unclaimed turn is cancelled here, a claimed one is signalled — and the
-    message is marked ``interrupt`` so the dispatcher sends it once the
-    session is no longer running. The request does not itself send it: the
-    stop is asynchronous, and a send during ``RUNNING`` is refused.
-
-    The mark is this message alone. Its steer, if it had one, is cleared,
-    so the worker does not take it into the turn being stopped. One the
-    turn already took is 404, and the turn is left running.
+    409 ``session_idle`` when no turn runs: there is nothing to steer, and
+    the queue sends it on as it is.
     """
     session = await _get_or_404(db, session_id, current_user.id, for_update=True)
     queued = await _queued_message_or_404(db, session_id, queued_message_id)
-    if session.status != SessionStatus.RUNNING:
-        raise SessionIdleError("No running turn to interrupt.")
-    if not await mark_interrupt(db, session.id, queued):
-        raise QueuedMessageNotFoundError("Queued message not found.")
-    await hold_queue(db, session.id)
-    # An unclaimed turn has no worker to race, so it is cancelled under the
-    # lock; a claimed one is stopped after the commit (``_stop_claimed_turn``).
-    stopped = await cancel_unclaimed_turn(db, session_id=session.id)
-    turn_id = None if stopped else await running_turn_id(db, session.id)
-    await db.refresh(queued)
-    await db.commit()
-    if stopped:
-        await publish_session_status(
-            redis,
-            user_id=current_user.id,
-            session_id=session_id,
-            status=SessionStatus.CANCELLED,
-        )
-    elif turn_id is not None:
-        await _stop_claimed_turn(db, redis, session_id, turn_id)
-    return QueuedMessageInterruptResponse(stopped=stopped, message=queued)
-
-
-async def _stop_claimed_turn(
-    db: AsyncSession, redis: aioredis.Redis, session_id: uuid.UUID, turn_id: int
-) -> None:
-    """Stop the claimed turn ``turn_id``: record the stop on it and signal
-    its worker on ``cancel:{session}``.
-
-    Called after the commit that released the session's row lock — see
-    :func:`record_cancel_request` for why, and for why a turn that has
-    ended by then gets neither the record nor the publish. The publish only
-    makes the stop immediate, so one that fails is logged, not answered
-    with an error: the worker reads the record with its next lease renewal.
-    """
-    recorded = await record_cancel_request(
-        db, turn_id=turn_id, reason=TerminationReason.USER_CANCELLED
-    )
-    await db.commit()
-    if not recorded:
-        return
-    try:
-        await redis.publish(cancel_channel(str(session_id)), TerminationReason.USER_CANCELLED.value)
-    except RedisError:
-        logger.warning(
-            "stop: publish failed for session %s; the worker reads the stop "
-            "with its next lease renewal",
-            session_id,
-            exc_info=True,
-        )
+    await steer_open_turn(db, session, queued)
+    return queued
 
 
 @router.post(
@@ -1456,13 +1411,10 @@ async def cancel_session(
     turn takes the pub/sub path for graceful mid-turn shutdown.
 
     A ``RUNNING`` turn's stop is recorded on it as well
-    (:func:`record_cancel_request`), and its worker reads it with its next
-    lease renewal. That write comes after the commit that releases the
-    session's row lock, fenced on the turn's id read under it: the worker's
-    terminal write locks the turn and then the session, so writing the
-    turn while holding the session can deadlock the two. The publish only
-    makes the stop immediate, so one that fails is logged, not answered
-    with an error: the stop is already on its way.
+    (:func:`record_cancel_request`), in the same commit, and its worker
+    reads it with its next lease renewal. The publish only makes it
+    immediate, so one that fails is logged, not answered with an error:
+    the stop is already on its way.
 
     **The session's queue is held** (:func:`hold_queue`), before either
     path: a stop is not followed by the next queued message going out on
@@ -1494,10 +1446,20 @@ async def cancel_session(
             status=SessionStatus.CANCELLED,
         )
         return CancelAcceptedResponse(already_stopped=True)
-    turn_id = await running_turn_id(db, session_id)
+    await record_cancel_request(db, session_id=session_id, reason=TerminationReason.USER_CANCELLED)
     await db.commit()
-    if turn_id is not None:
-        await _stop_claimed_turn(db, redis, session_id, turn_id)
+    try:
+        await redis.publish(
+            cancel_channel(str(session_id)),
+            TerminationReason.USER_CANCELLED.value,
+        )
+    except RedisError:
+        logger.warning(
+            "cancel: publish failed for session %s; the worker reads the stop "
+            "with its next lease renewal",
+            session_id,
+            exc_info=True,
+        )
     return CancelAcceptedResponse()
 
 

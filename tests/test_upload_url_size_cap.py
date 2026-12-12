@@ -6,6 +6,7 @@ Library and project files are uploaded through this same URL; a meeting
 recording's URL is minted by the same ``generate_upload_url``.
 """
 
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,9 +19,9 @@ from app.auth import authenticate_and_get_user
 from app.exception_handlers import install_error_handlers
 from app.models.user import User
 from app.rate_limit import limiter
-from app.schemas.meeting import MediaUploadUrlRequest
+from app.schemas.meeting import MediaRegistration, MediaUploadUrlRequest
 from app.services import file_storage
-from app.services.meeting.recordings import upload_url
+from app.services.meeting.recordings import register_upload, upload_url
 from config import settings
 
 
@@ -48,10 +49,40 @@ def test_an_attachment_over_the_cap_is_too_large(monkeypatch):
     assert error["details"] == {"size_bytes": size, "max_bytes": settings.max_file_bytes}
 
 
-def test_a_recording_over_the_cap_is_too_large():
-    cap = file_storage.MEETING_MEDIA_POLICY.max_bytes
+@pytest.mark.parametrize(
+    ("filename", "cap"),
+    [
+        ("talk.mp3", settings.meeting_max_audio_bytes),
+        ("talk.M4A", settings.meeting_max_audio_bytes),
+        ("talk.mp4", settings.meeting_max_video_bytes),
+        ("talk.mov", settings.meeting_max_video_bytes),
+    ],
+)
+def test_a_recording_is_held_to_its_kinds_cap(filename, cap):
+    upload_url(MediaUploadUrlRequest(filename=filename, size_bytes=cap))
 
     with pytest.raises(file_storage.FileTooLargeError) as refused:
-        upload_url(MediaUploadUrlRequest(filename="talk.mp3", size_bytes=cap + 1))
+        upload_url(MediaUploadUrlRequest(filename=filename, size_bytes=cap + 1))
 
     assert refused.value.details == {"size_bytes": cap + 1, "max_bytes": cap}
+
+
+async def test_a_video_over_its_cap_is_refused_at_registration(monkeypatch):
+    # Under the bucket policy's cap (the audio one) but over the video one:
+    # the size read back from storage decides, not the size the URL was
+    # minted for.
+    size = settings.meeting_max_video_bytes + 1
+    monkeypatch.setattr(file_storage, "confirmed_sizes", AsyncMock(return_value=[size]))
+    retain = AsyncMock()
+    monkeypatch.setattr(file_storage, "retain", retain)
+    body = MediaRegistration(
+        file_key=f"{file_storage.MEETING_MEDIA_POLICY.key_prefix}/x/talk.mp4",
+        filename="talk.mp4",
+        title="Talk",
+        duration_seconds=60,
+    )
+
+    with pytest.raises(file_storage.FileTooLargeError):
+        await register_upload(AsyncMock(), 7, body, session_id=uuid.uuid4())
+
+    retain.assert_not_called()
