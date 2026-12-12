@@ -430,8 +430,8 @@ class GenerationInProgressError(AppError):
 
 
 class ConcurrentTaskLimitError(AppError):
-    """The user already has ``settings.max_concurrent_running_tasks`` tasks
-    running. Its own kind rather than a status-derived 429, because the
+    """The user already has as many tasks running as the cap
+    (``settings.max_concurrent_running_tasks``) allows. Its own kind rather than a status-derived 429, because the
     remedy is to let a running task finish or stop it, not to slow down —
     and the slowapi 429 already owns ``rate_limited``."""
 
