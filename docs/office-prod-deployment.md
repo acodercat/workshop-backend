@@ -9,10 +9,10 @@
 ```
 浏览器 ─HTTPS→ 华为云 ELB（TLS）─HTTP→ office-prod:80 nginx
                                         ├─ office.hkgai.ai（及 office-temp.hkgai.net）→ 前端 :3315 → 后端 :8015
-                                        ├─ office-s3.hkgai.net    → RustFS :9000
-                                        └─ office-sites.hkgai.net → RustFS 桶 office-sites（发布的站点）
+                                        └─ office-sites.hkgai.net → RustFS 192.168.31.28:9000 桶 office-sites（发布的站点）
+浏览器 ─HTTPS→ 华为云 ELB（TLS）→ office-s3.hkgai.net → RustFS 192.168.31.28（不经过 office-prod）
 
-后端 ── 华为云 RDS（库 office）、华为云 DCS Redis（db 0）、RustFS（127.0.0.1:9000）
+后端 ── 华为云 RDS（库 office）、华为云 DCS Redis（db 0）、RustFS（内网 192.168.31.28:9000）
 worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与测试 worker 共用
 ```
 
@@ -21,9 +21,9 @@ worker（HKGAI-sandbox）── 同一个 RDS / Redis / RustFS，沙箱服务与
 | 机器 | `ssh office-prod`（189.1.243.8，经 HKGAI-jump） | Ubuntu 24.04，8 核 / 30G；内网 IP 192.168.22.17 |
 | 后端 | `/root/office-prod/backend`，分支 `office-prod` | uvicorn :8015（2 workers）+ 后台进程，`scripts/deploy.sh` 管理 |
 | 前端 | `/root/office-prod/frontend`，分支 `office-prod` | Next :3315，`serve.sh` 管理；`.env.production` 只有 `BACKEND_API_URL=http://127.0.0.1:8015` |
-| 对象存储 | RustFS 1.0.7，systemd 服务 `rustfs` | 配置 `/etc/default/rustfs`，数据 `/data/rustfs0`；桶 `office-files`（文件）、`office-skills`（技能包）、`office-sites`（发布的站点，对象匿名只读） |
+| 对象存储 | 独立机器 `ecs-office-s3`（`ssh office-s3`，内网 192.168.31.28，经 office-prod），RustFS 1.0.7，systemd 服务 `rustfs` | 2026-12-12 起（见「对象存储迁到独立机器」）。配置 `/etc/default/rustfs`，数据 `/data/rustfs0`（1000G 数据盘，XFS）；桶 `office-files`（文件）、`office-skills`（技能包）、`office-sites`（发布的站点，对象匿名只读） |
 | WhatsApp 桥 | Docker，`backend/deploy/whatsapp-bridge` | WAHA，`127.0.0.1:3080`，账号数据在 `sessions/` |
-| nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-s3.conf`、`office-sites.conf`、`elb-real-ip.conf` |
+| nginx | nginx.org 1.31，`/etc/nginx/conf.d/` | `office-temp.conf`、`office-sites.conf`（含 `upstream rustfs_s3` → 192.168.31.28:9000）、`elb-real-ip.conf`；`office-s3.conf` 已于 2026-12-12 删除 |
 | 数据库 | 华为云 RDS PostgreSQL 18，库 `office` | 只有华为云 VPC 内可达 |
 | Redis | 华为云 DCS，db 0 | 只有华为云 VPC 内可达，免密 |
 | worker | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker`，分支 `office-prod` | `../axon` 软链到 `../office/axon`，与测试 worker 共用 axon |
@@ -72,7 +72,7 @@ PORT=3315 ./serve.sh deploy
 - RustFS 的 IAM 用户 `office` 只对 `office-*` 桶有权限。
 - `RUSTFS_CORS_ALLOWED_ORIGINS="https://office-temp.hkgai.net,https://office.hkgai.net,https://office.hkgai.ai"`，改完要 `systemctl restart rustfs`。
 - `office-temp.conf`：应用，SSE 两个接口不缓冲、超时 24 小时；`client_max_body_size 200M`，与 200 MiB 的上传上限一致。
-- `office-s3.conf`：按 RustFS 的 nginx 指南，原样透传 `Host`（SigV4 签了它），上传下载不缓冲、不限大小。
+- `office-s3.conf`（2026-12-12 已删除，见「对象存储迁到独立机器」）：按 RustFS 的 nginx 指南，原样透传 `Host`（SigV4 签了它），上传下载不缓冲、不限大小。
 - 三个站点都监听 80（ELB 转发到 80；最初是 8081，后来改了），`X-Forwarded-Proto` 固定为 https（TLS 在 ELB 上结束）。**不要在这台机器上跑前端的 `deploy/install.sh`**，它会写入冲突的 nginx 配置。
 
 ### 6. worker
@@ -113,7 +113,7 @@ bash scripts/restart_all.sh
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office.hkgai.ai' http://127.0.0.1/   # 200
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-s3.hkgai.net' http://127.0.0.1/health/live   # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.31.28:9000/health/live   # 200（存储，不再经本机 nginx）
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http://127.0.0.1/   # 404（根路径没有内容）
 ```
 
@@ -129,6 +129,23 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: office-sites.hkgai.net' http:
 | `/root/nginx-ubuntu-etc.bak-20261210.tgz` | 换成 nginx.org 版本之前的 `/etc/nginx` |
 | `/etc/default/rustfs.bak-20261210-cors` | 加 CORS 之前的 RustFS 配置 |
 | HKGAI-sandbox `~/sandbox/agent-workers/office-prod/agent-worker/.env.bak-20261210-sites` | 站点改走 RustFS 之前的 worker `.env` |
+
+## 对象存储迁到独立机器（2026-12-12）
+
+RustFS 从 office-prod 本机（`127.0.0.1:9000`）迁到独立机器 `ecs-office-s3`（192.168.31.28:9000，与 office-prod 同一子网）。新机器上的 IAM 用户、密钥、三个桶、桶的匿名权限、`office-files` 的生命周期规则与 CORS 都与原来相同，所以 worker 与浏览器都不用改。
+
+- **数据**：`rc mirror --overwrite` 把三个桶从旧 RustFS 复制过来（office-files 55、office-skills 50、office-sites 2 个对象），逐个核对 key、大小、ETag 一致；后端重启后再同步一次，没有新增。
+- **后端**：`.env` 的 `s3_endpoint` 改为 `http://192.168.31.28:9000`，`PORT=8015 WORKERS=2 bash scripts/deploy.sh restart`。
+- **nginx**：先把 `office-s3.conf` 里 `upstream rustfs_s3` 改为 `server 192.168.31.28:9000;`；随后 ELB 把 `office-s3.hkgai.net` 直接转到新机器，`office-s3.conf` 就删掉了，它定义的 `upstream rustfs_s3` 挪进 `office-sites.conf`（站点仍经 office-prod 的 nginx，读的是新机器）。
+- **worker**：经 `https://office-s3.hkgai.net` 访问，没有改动、没有重启。
+- **旧 RustFS**：office-prod 本机的 `rustfs` 服务仍在运行、数据保留，已没有配置指向它。回滚：用下面的备份恢复后端 `.env`、`office-s3.conf`、`office-sites.conf`，ELB 把 `office-s3.hkgai.net` 转回 office-prod，`nginx -t && systemctl reload nginx`，再重启后端；回滚前先把新机器上多出的对象同步回来。
+
+| 备份 | 内容 |
+|---|---|
+| `/root/office-prod/backend/.env.bak-20261212-s3new` | `s3_endpoint` 改为新机器之前的后端 `.env` |
+| `/root/office-s3.conf.bak-20261212` | upstream 改为新机器之前的 `office-s3.conf` |
+| `/root/office-s3.conf.bak-20261212-removed` | 删除前的 `office-s3.conf`（upstream 已指向新机器） |
+| `/root/office-sites.conf.bak-20261212-upstream` | 挪入 upstream 之前的 `office-sites.conf` |
 
 ## 发布的站点（2026-12-10 改走 RustFS）
 
