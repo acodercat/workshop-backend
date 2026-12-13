@@ -77,8 +77,9 @@ class TeamMemberAdd(BaseModel):
 
 class TeamCandidate(BaseModel):
     """An address an account has, looked up before adding it. Only that it
-    has one, and its role in the team (``None`` if not in it): any user may
-    look addresses up, so no name or avatar is given away."""
+    has one, and its role in the team (``None`` if not in it): every owner
+    of every team may look addresses up, so no name or avatar is given
+    away."""
 
     email: str
     role: TeamRole | None

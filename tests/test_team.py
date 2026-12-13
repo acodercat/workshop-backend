@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from app.api.public import team as endpoint
 from app.errors import (
+    TeamCreationNotAllowedError,
     TeamLastOwnerError,
     TeamNotFoundError,
     TeamPermissionError,
@@ -93,14 +94,7 @@ class TestLastOwner:
         db = _owners(2)
         await members.set_role(db, member, TeamRole.ADMIN)
         assert member.role is TeamRole.ADMIN
-        # Still an admin, they may still add people: their links stand.
-        db.execute.assert_not_awaited()
-
-    async def test_one_who_can_no_longer_add_people_loses_their_links(self) -> None:
-        member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.ADMIN)
-        db = _owners(1)
-        await members.set_role(db, member, TeamRole.MEMBER)
-        assert member.role is TeamRole.MEMBER
+        # No longer an owner, they may no longer add people: their links go.
         db.execute.assert_awaited_once()
 
     async def test_an_admin_is_not_counted(self) -> None:
@@ -131,6 +125,17 @@ class TestAccess:
 
 
 class TestEndpoints:
+    async def test_creating_needs_the_operators_switch(self) -> None:
+        db = MagicMock()
+        with pytest.raises(TeamCreationNotAllowedError):
+            await endpoint.create_team.__wrapped__(
+                request=None,
+                body=TeamCreate(name="t"),
+                db=db,
+                current_user=SimpleNamespace(id=7, can_create_teams=False),
+            )
+        db.add.assert_not_called()
+
     @pytest.mark.parametrize(("user_id", "role"), [(7, TeamRole.MEMBER), (9, TeamRole.OWNER)])
     async def test_leaving_needs_membership_and_removing_someone_needs_an_owner(
         self, monkeypatch, user_id: int, role: TeamRole

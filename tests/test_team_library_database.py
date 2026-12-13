@@ -56,6 +56,9 @@ async def make_user() -> AsyncIterator[Callable[..., object]]:
     made: list[int] = []
 
     async def make(**fields: object) -> User:
+        # Every account here may start teams: the switch itself is tested in
+        # test_team.py.
+        fields.setdefault("can_create_teams", True)
         async with AsyncSessionLocal() as db:
             name = f"teamlib-{_RUN}-{secrets.token_hex(3)}"
             user = User(name=name, username=name, email=f"{name}@example.com", **fields)

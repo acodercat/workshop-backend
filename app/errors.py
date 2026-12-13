@@ -770,6 +770,14 @@ class TeamPermissionError(AppError):
     error_type = "team_permission"
 
 
+class TeamCreationNotAllowedError(AppError):
+    """The caller's account may not start teams. Cleared by an operator
+    turning it on; being added to a team needs nothing."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_creation_not_allowed"
+
+
 class TeamMemberExistsError(AppError):
     """An owner added someone already in the team; their role is left as
     it is."""
@@ -802,9 +810,9 @@ class TeamInvitationNotFoundError(AppError):
 
 
 class TeamInvitationInvalidError(AppError):
-    """The invitation link cannot be used: unknown, expired, already used,
-    revoked, or for a team since deleted. One answer for all of them, as
-    for a project's — its holder can only ask the owner for a new one."""
+    """The invitation link cannot be used: unknown, expired, revoked, or for
+    a team since deleted. One answer for all of them, as for a project's —
+    its holder can only ask whoever sent it for a new one."""
 
     status_code = status.HTTP_410_GONE
     error_type = "team_invitation_invalid"

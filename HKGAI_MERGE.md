@@ -244,10 +244,13 @@ the `websockets` dependency, and migrations `c059f96acc1e`, `ec7e789ba8dc` and `
 Teams — people sharing a library and skills — exist only on this branch: `app/models/team.py`,
 `app/models/team_member.py`, `app/services/team/`, `app/api/public/team.py`, `app/schemas/team.py`,
 `app/api/public/team_files.py`, `app/api/public/team_skills.py`, `app/models/team_skill_submission.py`,
-`tests/test_team.py`, `tests/test_team_database.py`,
+`scripts/manage_team_creation.py`, `tests/test_team.py`, `tests/test_team_database.py`,
 `tests/test_team_library_database.py`, `tests/test_team_skills_database.py`, and migrations
-`f3a7c1e9d2b5`, `a8d4e6f2c913`, `b3e9d1f7a2c4`, `c7a2e5f9b3d1` and `d4b8f2a6c7e1`. Shared files touched:
+`f3a7c1e9d2b5`, `a8d4e6f2c913`, `b3e9d1f7a2c4`, `c7a2e5f9b3d1`, `d4b8f2a6c7e1` and `e2c6a9f4b8d3`. Shared files touched:
 
+- `user.can_create_teams` (model, migration `e2c6a9f4b8d3`) and `app/schemas/user.py#UserResponse.can_create_teams`,
+  which the frontend reads to offer creating a team. A merge that takes metaseq's side of either drops
+  it — keep both;
 - the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`;
 - the team library, in the library's own files: `library_file.team_id` and its indexes
   (`app/models/library_file.py`), `GET /library/team-files` and `LibraryFileResponse.team_id`

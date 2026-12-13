@@ -164,11 +164,9 @@ async def add_by_email(
 async def set_role(db: AsyncSession, member: TeamMember, role: TeamRole) -> None:
     """Give a member another role. Raises
     :class:`~app.errors.TeamLastOwnerError` for the last owner stepping
-    down. Someone who stops being able to add people loses the links they
-    made."""
+    down. An owner who steps down loses the links they made."""
     if member.role is TeamRole.OWNER and role is not TeamRole.OWNER:
         await _assert_another_owner(db, member.team_id)
-    if member.role.allows(TeamRole.ADMIN) and not role.allows(TeamRole.ADMIN):
         await _revoke_invitations_by(db, member)
     member.role = role
 
@@ -334,8 +332,8 @@ async def accept_invitation(
 
 
 async def _revoke_invitations_by(db: AsyncSession, member: TeamMember) -> None:
-    """Revoke the invitations ``member`` created: a link is someone who may
-    add people vouching for whoever holds it, and they no longer can."""
+    """Revoke the invitations ``member`` created: a link is an owner
+    vouching for whoever holds it, and they no longer are one."""
     await db.execute(
         update(TeamInvitation)
         .where(

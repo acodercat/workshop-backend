@@ -49,6 +49,9 @@ async def make_user() -> AsyncIterator[Callable[..., object]]:
     made: list[int] = []
 
     async def make(email: str | None = None, **fields: object) -> User:
+        # Every account here may start teams: the switch itself is tested in
+        # test_team.py.
+        fields.setdefault("can_create_teams", True)
         async with AsyncSessionLocal() as db:
             name = f"team-{_RUN}-{secrets.token_hex(3)}"
             user = User(name=name, username=name, email=email, **fields)
@@ -349,35 +352,17 @@ async def test_a_member_opening_a_link_keeps_their_role_and_is_not_counted(make_
     assert listed.use_count == 1
 
 
-async def test_admins_add_people_until_they_are_made_members(make_user) -> None:
+async def test_only_owners_add_people(make_user) -> None:
     owner = await make_user(_address("owner12"))
-    admin = await make_user(_address("max"))
-    member = await make_user()
-    newcomer = await make_user()
+    admin = await make_user()
     await make_user(_address("pia"))
     created = await _create(owner)
     await _accept(admin, (await _invite(owner, created.id, TeamRole.ADMIN)).token)
-    await _accept(member, (await _invite(owner, created.id)).token)
 
-    pia = await _add(admin, created.id, _address("pia"))
-    # Addresses are the owners' to see, as in the member list.
-    assert (pia.role, pia.email) == (TeamRole.MEMBER, None)
-    link = await _invite(admin, created.id)
     with pytest.raises(TeamPermissionError):
-        await _invite(member, created.id)
-
-    async with AsyncSessionLocal() as db:
-        await endpoint.update_team_member.__wrapped__(
-            request=None,
-            team_id=created.id,
-            user_id=admin.id,
-            body=TeamMemberUpdate(role=TeamRole.MEMBER),
-            db=db,
-            current_user=owner,
-        )
-    # A link is someone who may add people vouching for its holder.
-    with pytest.raises(TeamInvitationInvalidError):
-        await _accept(newcomer, link.token)
+        await _add(admin, created.id, _address("pia"))
+    with pytest.raises(TeamPermissionError):
+        await _invite(admin, created.id)
 
 
 async def test_a_link_says_what_it_offers_before_it_is_used(make_user) -> None:
