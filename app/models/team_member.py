@@ -1,0 +1,71 @@
+"""Who is in a team, and as what.
+
+Every member sees the team: its members, files and skills. What else they
+may do is their :class:`TeamRole`. A team keeps at least one owner.
+
+Members are added directly, by the email of an account that already exists
+(``app/services/team/members.py``); there is no invitation to accept.
+Removing a member deletes the row: nothing else points at it.
+"""
+
+import uuid
+from datetime import datetime
+from enum import StrEnum
+
+from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Index, Integer, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import func
+
+from app.database import Base
+
+
+class TeamRole(StrEnum):
+    """What a member may do, each role including the ones below it.
+
+    - ``MEMBER`` — see the team, add files, use its skills.
+    - ``ADMIN`` — also look after what it shares: remove anyone's file,
+      review the skills members put forward.
+    - ``OWNER`` — also manage the team itself: its members, their roles,
+      its name, and deleting it.
+    """
+
+    MEMBER = "MEMBER"
+    ADMIN = "ADMIN"
+    OWNER = "OWNER"
+
+    def allows(self, needed: "TeamRole") -> bool:
+        return _RANKS[self] >= _RANKS[needed]
+
+
+_RANKS = {TeamRole.MEMBER: 0, TeamRole.ADMIN: 1, TeamRole.OWNER: 2}
+
+
+class TeamMember(Base):
+    __tablename__ = "team_member"
+
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("team.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[TeamRole] = mapped_column(
+        SAEnum(
+            TeamRole,
+            name="team_role",
+            values_callable=lambda cls: [member.value for member in cls],
+        ),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        # ``GET /teams`` starts from the caller: the teams they are in. The
+        # primary key leads with ``team_id`` and cannot.
+        Index("ix_team_member_user_id", "user_id"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<TeamMember(team_id={self.team_id}, user_id={self.user_id}, role={self.role})>"

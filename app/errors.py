@@ -750,6 +750,74 @@ class ProjectFileLimitError(AppError):
         )
 
 
+# ── Teams ───────────────────────────────────────────────────────────────────
+
+
+class TeamNotFoundError(AppError):
+    """No live team with that id that the caller is a member of. One answer
+    for a deleted team, someone else's and one that never existed, so ids
+    are not leaked."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_not_found"
+
+
+class TeamPermissionError(AppError):
+    """The caller is a member of the team, but their role does not allow
+    this. Cleared by an owner giving them a higher role."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_permission"
+
+
+class TeamCreationNotAllowedError(AppError):
+    """The caller's account may not start teams. Cleared by an operator
+    turning it on; being added to a team needs nothing."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_creation_not_allowed"
+
+
+class TeamMemberNotFoundError(AppError):
+    """No member with that user id in the team — the team itself has
+    already been resolved as one the caller is a member of."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_member_not_found"
+
+
+class TeamLastOwnerError(AppError):
+    """The change would leave the team with no owner. Cleared by making
+    someone else an owner first."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_last_owner"
+
+
+class TeamLimitError(AppError):
+    """The caller already owns the most teams an account may. Cleared by
+    deleting one."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} teams per account; delete some to make room.",
+            details={"limit": limit},
+        )
+
+
+class TeamMemberLimitError(AppError):
+    """The team already has the most members it may."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_member_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} members per team.", details={"limit": limit})
+
+
 # ── Library ─────────────────────────────────────────────────────────────────
 
 

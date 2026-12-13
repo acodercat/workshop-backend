@@ -239,6 +239,18 @@ the `websockets` dependency, and migrations `c059f96acc1e`, `ec7e789ba8dc` and `
 - `app/services/file_storage.py#generate_download_url` takes an optional `expires_in`, for the
   week-long file links sent to chats.
 
+## Teams (`office`)
+
+Teams — people sharing a library and skills — exist only on this branch: `app/models/team.py`,
+`app/models/team_member.py`, `app/services/team/`, `app/api/public/team.py`, `app/schemas/team.py`,
+`scripts/manage_team_creation.py`, `tests/test_team.py`, `tests/test_team_database.py`, and
+migration `f3a7c1e9d2b5`. Shared files touched:
+
+- `user.can_create_teams` (model, migration) and `app/schemas/user.py#UserResponse.can_create_teams`,
+  which the frontend reads to offer creating a team. A merge that takes metaseq's side of either drops
+  it — keep both;
+- the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`.
+
 ## Excluding local sign-in (`office`)
 
 Customers sign in through Meeting (`app/services/identity/`); metaseq still
