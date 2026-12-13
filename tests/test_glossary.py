@@ -310,6 +310,7 @@ class TestPage:
             size_bytes=10,
             origin="SESSION_FILE",
             origin_session_id=uuid.uuid4(),
+            team_id=None,
             kind="other",
             created_at=datetime.now(UTC),
             published_at=datetime.now(UTC),

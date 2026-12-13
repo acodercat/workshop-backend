@@ -148,18 +148,18 @@ class TestGet:
         await library_files.get(db, 7, 5)
         (sql,) = db.statements
         assert "library_file.id = 5" in sql
-        assert "library_file.user_id = 7" in sql
+        assert "library_file.user_id = 7 AND library_file.team_id IS NULL" in sql
         assert "library_file.deleted_at IS NULL" in sql
 
     async def test_anything_else_is_not_found(self) -> None:
         with pytest.raises(LibraryFileNotFoundError):
             await library_files.get(_Db(None), 7, 5)
 
-    async def test_a_published_file_of_someone_elses_is_readable(self) -> None:
+    async def test_a_published_file_or_a_teams_is_readable(self) -> None:
         db = _Db(LibraryFile(id=5))
         await library_files.get_readable(db, 7, 5)
         (sql,) = db.statements
-        assert "library_file.user_id = 7 OR library_file.published_at IS NOT NULL" in sql
+        assert "library_file.published_at IS NOT NULL OR library_file.team_id IN" in sql
         assert "library_file.deleted_at IS NULL" in sql
 
 
@@ -216,7 +216,7 @@ class TestAdd:
         assert (file.user_id, file.size_bytes) == (7, 123)
 
     async def test_a_meeting_is_an_upload_listed_as_a_meeting(self, steps) -> None:
-        file = await library_files.add(steps.db, 7, _upload("周会.md", meeting_id="meeting-m1"))
+        file = await library_files.add(steps.db, 7, _upload("周会.md"), meeting_id="meeting-m1")
         assert file.origin is LibraryFileOrigin.MEETING
         assert file.origin_session_id is None
         # By Meeting's own id, as the meeting tables keep it.

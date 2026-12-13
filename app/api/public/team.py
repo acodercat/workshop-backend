@@ -35,6 +35,7 @@ from app.schemas.team import (
     TeamResponse,
     TeamUpdate,
 )
+from app.services.library import files as library_files
 from app.services.team import access as team_access, members as team_members
 
 router = APIRouter(tags=["teams"])
@@ -151,11 +152,13 @@ async def delete_team(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Delete the team: it is gone for every member at once. Owners only."""
+    """Delete the team, and the files in its library: it is gone for every
+    member at once. Owners only."""
     team, _ = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )
     team.deleted_at = func.now()
+    await library_files.remove_of_team(db, team.id)
     await db.commit()
 
 

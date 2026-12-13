@@ -19,12 +19,21 @@ under it.
 both read this table by owner and by key
 (``app/services/session/files.py``).
 
-**Private or public.** A file is its owner's alone until they publish it
+**Private, public or a team's.** A file is its owner's alone until they publish it
 (``published_at``): the public library lists it to every signed-in user,
 who may open it and reference it in a message — the one way a key someone
 else holds may be bound — until the owner takes it back. Only the owner
 changes it. A published file is never replaced: the owner takes it back
 first.
+
+A **team's** file (``team_id``) is in the team's library rather than its
+uploader's: every member of the live team may open it and reference it,
+and its uploader or a team admin changes it (``app/api/public/team_files.py``).
+``user_id`` is still whoever added it — the key is theirs and counts against
+their quota. The team has its own one live file per name; a team file is
+never published, and is never read into a glossary (the worker's glossary
+rule knows only a file's owner and the public library). Deleting the team
+deletes its files.
 """
 
 import uuid
@@ -66,9 +75,10 @@ class LibraryFileOrigin(StrEnum):
     MEETING = "MEETING"
 
 
-# The index that holds a library to one live file per name; a save that
-# loses a race for the name is refused by it.
+# The indexes that hold a user's library, and a team's, to one live file per
+# name; a save that loses a race for the name is refused by one of them.
 ONE_LIVE_FILE_PER_NAME = "uq_library_file_user_id_filename_live"
+ONE_LIVE_TEAM_FILE_PER_NAME = "uq_library_file_team_id_filename_live"
 
 
 class LibraryFile(Base):
@@ -79,6 +89,12 @@ class LibraryFile(Base):
         Integer,
         ForeignKey("user.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    # The team whose library holds it; NULL = its owner's own library.
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("team.id", ondelete="CASCADE"),
+        nullable=True,
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_key: Mapped[str] = mapped_column(String, nullable=False)
@@ -124,7 +140,18 @@ class LibraryFile(Base):
             "user_id",
             "filename",
             unique=True,
-            postgresql_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL AND team_id IS NULL"),
+        ),
+        Index(
+            ONE_LIVE_TEAM_FILE_PER_NAME,
+            "team_id",
+            "filename",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND team_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "team_id IS NULL OR published_at IS NULL",
+            name="ck_library_file_team_unpublished",
         ),
         CheckConstraint(
             "(origin = 'SESSION_FILE') = (origin_session_id IS NOT NULL)",
@@ -144,6 +171,13 @@ class LibraryFile(Base):
             "user_id",
             "origin_meeting_id",
             postgresql_where=text("origin_meeting_id IS NOT NULL AND deleted_at IS NULL"),
+        ),
+        # A team's library, newest first.
+        Index(
+            "ix_library_file_team_id_created_at",
+            "team_id",
+            text("created_at DESC"),
+            postgresql_where=text("team_id IS NOT NULL"),
         ),
         # ``assert_files_owned_by`` looks keys up with no owner filter.
         Index("ix_library_file_file_key", "file_key"),

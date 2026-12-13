@@ -257,7 +257,14 @@ class TestOwnership:
         sql = await self._compiled(7, ["k"])
         assert "library_file.published_at IS NOT NULL" in sql
         # A file taken back or deleted is no longer public.
-        assert sql.count("deleted_at IS NULL") == 1
+        assert sql.count("library_file.deleted_at IS NULL") == 1
+
+    async def test_a_team_library_file_may_be_bound_by_its_members(self):
+        # Membership itself is checked against Postgres in
+        # ``test_team_library_database.py``.
+        sql = await self._compiled(7, ["k"])
+        assert "library_file.team_id IN (SELECT team_member.team_id" in sql
+        assert "team.deleted_at IS NULL" in sql
 
     async def test_only_the_requested_keys_are_consulted(self):
         sql = await self._compiled(7, ["a", "b"])

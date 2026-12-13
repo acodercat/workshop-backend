@@ -12,28 +12,35 @@ from app.schemas.file import FileSource
 from app.schemas.meeting import HostedMeetingId
 
 
-class LibraryFileCreate(FileSource):
-    """Body of ``POST /api/library/files``: a file to keep, from exactly one
-    source. ``meeting_id`` (``meeting-<id>``) marks an upload as that one of
-    the caller's meetings, written out by the meeting pages, so the library
-    lists it as a meeting and the meeting shows as saved. ``replace`` is the
-    user's word that a file of the same name may go; ``keep_both``, that
-    this one is kept beside it under a numbered name."""
+class LibraryFileSave(FileSource):
+    """A file to keep in a library, from exactly one source — the body of
+    ``POST /api/teams/{id}/files``, and the base of the user's own
+    (:class:`LibraryFileCreate`). ``replace`` is the user's word that a file
+    of the same name may go; ``keep_both``, that this one is kept beside it
+    under a numbered name."""
 
-    meeting_id: HostedMeetingId | None = None
     replace: bool = False
     keep_both: bool = False
 
     @model_validator(mode="after")
-    def _meeting_is_an_upload(self) -> "LibraryFileCreate":
-        if self.meeting_id is not None and self.upload is None:
-            raise ValueError("A meeting is saved as an upload")
-        return self
-
-    @model_validator(mode="after")
-    def _one_answer_to_a_taken_name(self) -> "LibraryFileCreate":
+    def _one_answer_to_a_taken_name(self) -> Self:
         if self.replace and self.keep_both:
             raise ValueError("Either replace the file of the same name or keep both")
+        return self
+
+
+class LibraryFileCreate(LibraryFileSave):
+    """Body of ``POST /api/library/files``: :class:`LibraryFileSave`, and
+    ``meeting_id`` (``meeting-<id>``), which marks an upload as that one of
+    the caller's meetings, written out by the meeting pages, so the library
+    lists it as a meeting and the meeting shows as saved."""
+
+    meeting_id: HostedMeetingId | None = None
+
+    @model_validator(mode="after")
+    def _meeting_is_an_upload(self) -> Self:
+        if self.meeting_id is not None and self.upload is None:
+            raise ValueError("A meeting is saved as an upload")
         return self
 
 
@@ -65,6 +72,8 @@ class LibraryFileResponse(BaseModel):
     size_bytes: int
     origin: LibraryFileOrigin
     origin_session_id: UUID | None
+    # The team whose library holds it; null for its owner's own library.
+    team_id: UUID | None
     # The type bucket the list's ``kind`` filter matches
     # (``app/common/file_kind.py``).
     kind: str
@@ -90,6 +99,27 @@ class PublicLibraryFileResponse(LibraryFileResponse):
 
     publisher: str
     mine: bool
+
+
+class TeamFileResponse(LibraryFileResponse):
+    """A file in a team's library: the team, who added it, and whether that
+    is the caller — who may change it, as the team's admins may."""
+
+    team_name: str
+    uploader: str
+    mine: bool
+
+    @classmethod
+    def seen_in_team(
+        cls, file: LibraryFile, *, team_name: str, uploader: str, user_id: int
+    ) -> Self:
+        """The team file as ``user_id`` sees it (:meth:`seen_by`)."""
+        return cls(
+            **LibraryFileResponse.seen_by(file, user_id).model_dump(),
+            team_name=team_name,
+            uploader=uploader,
+            mine=file.user_id == user_id,
+        )
 
 
 # Where a library file came from, as the list's ``origin`` filter and the

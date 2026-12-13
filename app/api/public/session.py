@@ -655,6 +655,7 @@ async def list_files(
         select(func.min(LibraryFile.id))
         .where(
             LibraryFile.user_id == current_user.id,
+            LibraryFile.team_id.is_(None),
             LibraryFile.file_key == deduped.c.file_key,
             LibraryFile.deleted_at.is_(None),
         )

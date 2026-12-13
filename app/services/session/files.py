@@ -35,6 +35,7 @@ from app.models.project_file import ProjectFile
 from app.models.session import Session
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.schemas.file import FileSource
+from app.services.team.access import team_ids_of
 from config import settings
 
 
@@ -164,10 +165,11 @@ async def assert_files_owned_by(
     A key nobody holds passes. It is only knowable by whoever minted the
     presigned upload, and refusing it would refuse every fresh upload.
 
-    A key the caller holds passes even where others hold it too, and a
-    published library file's key passes for anyone: referencing it binds
-    it to the caller's session, and the publisher must still be able to
-    use their own file after that. Once the file is taken back, only those
+    A key the caller holds passes even where others hold it too, a
+    published library file's key passes for anyone, and a team library
+    file's for every member of the live team: referencing it binds it to
+    the caller's session, and its owner must still be able to use their own
+    file after that. Once the file is taken back, only those
     who hold it may bind it again — which includes whoever added it to a
     project while it was public: the ``project_file`` row is theirs, and the
     project keeps it (see :func:`app.services.project.files.add`).
@@ -186,9 +188,9 @@ async def assert_files_owned_by(
         )
     ).cte("holders")
     held_by_caller = select(holders.c.file_key).where(holders.c.user_id == user_id)
-    published = select(LibraryFile.file_key).where(
+    shared = select(LibraryFile.file_key).where(
         LibraryFile.file_key.in_(file_keys),
-        LibraryFile.published_at.is_not(None),
+        LibraryFile.published_at.is_not(None) | LibraryFile.team_id.in_(team_ids_of(user_id)),
         LibraryFile.deleted_at.is_(None),
     )
     foreign_key = (
@@ -196,7 +198,7 @@ async def assert_files_owned_by(
         .where(
             holders.c.user_id.is_distinct_from(user_id),
             holders.c.file_key.not_in(held_by_caller),
-            holders.c.file_key.not_in(published),
+            holders.c.file_key.not_in(shared),
         )
         .limit(1)
     )
@@ -234,8 +236,9 @@ async def assert_upload_quota(
     to a project is folded in from ``project_file`` — uploaded on its page,
     or added from a session, which it outlives. Those count while both the
     file and its project are live: deleting either frees the quota, as
-    deleting a session does. Every file in the user's library is folded in
-    from ``library_file`` the same way, while it is live.
+    deleting a session does. Every file in the user's library, and every one
+    they added to a team's, is folded in from ``library_file`` the same way,
+    while it is live.
 
     ``size_bytes`` on every row is the size storage reported when the file was
     bound or attached (``file_storage.confirmed_sizes``), never a client's

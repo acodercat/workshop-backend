@@ -3,13 +3,16 @@ library — the files everyone has shared.
 
 A library file is uploaded here or saved from one of the caller's sessions,
 and is theirs alone until they publish it; then every signed-in user may
-open it and reference it, and still only its owner changes it. The rules —
+open it and reference it, and still only its owner changes it. The files
+of the caller's teams are listed here too, and opened like any other;
+they are changed through their team (``team_files.py``). The rules —
 one live file per name, what a save checks and in what order — live in :mod:`app.services.library.files`. An
 upload's bytes go to storage through ``POST /sessions/upload-url``, as a
 message attachment's and a project file's do; this surface only records
 the result.
 """
 
+import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -31,6 +34,7 @@ from app.schemas.library import (
     LibraryFileResponse,
     LibraryOriginFilter,
     PublicLibraryFileResponse,
+    TeamFileResponse,
 )
 from app.services import file_storage
 from app.services.library import files as library_files
@@ -102,6 +106,33 @@ async def list_public_library_files(
     )
 
 
+@router.get("/library/team-files")
+async def list_team_library_files(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    team_id: uuid.UUID | None = Query(None),
+    search: str | None = Query(None),
+    kind: str | None = Depends(file_kind_filter),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> PaginatedResponse[TeamFileResponse]:
+    """The files of the teams the caller is in — of one, given ``team_id``
+    — newest first, narrowed as the caller's own list is. A team they are
+    not in lists nothing."""
+    files = library_files.of_teams(current_user.id, team_id=team_id, search=search, kind=kind)
+    total = await db.scalar(select(func.count()).select_from(files.subquery())) or 0
+    rows = (await db.execute(paginate(files, page, page_size))).tuples().all()
+    return PaginatedResponse(
+        items=[
+            TeamFileResponse.seen_in_team(
+                file, team_name=team_name, uploader=uploader, user_id=current_user.id
+            )
+            for file, uploader, team_name in rows
+        ],
+        meta=PaginationMeta(total=total, page_size=page_size, page=page),
+    )
+
+
 @router.get("/library/files/counts")
 async def count_library_files(
     db: AsyncSession = Depends(get_db),
@@ -133,7 +164,7 @@ async def add_library_file(
     or ``keep_both`` keeps the new file beside it under a numbered name; a
     published file is never replaced.
     """
-    file = await library_files.add(db, current_user.id, body)
+    file = await library_files.add(db, current_user.id, body, meeting_id=body.meeting_id)
     await db.commit()
     await db.refresh(file)
     return LibraryFileResponse.model_validate(file)

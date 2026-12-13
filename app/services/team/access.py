@@ -7,10 +7,11 @@ way for a team that is deleted, someone else's or not there — as
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import TeamNotFoundError, TeamPermissionError
+from app.models.library_file import LibraryFile
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
 
@@ -59,3 +60,20 @@ async def require_team(
     if not member.role.allows(role):
         raise TeamPermissionError(f"This needs the {role} role in the team.")
     return team, member
+
+
+def team_ids_of(user_id: int) -> Select[tuple[uuid.UUID]]:
+    """The live teams ``user_id`` is in, as a subquery: whose files they may
+    open and reference."""
+    return (
+        select(TeamMember.team_id)
+        .join(Team, Team.id == TeamMember.team_id)
+        .where(TeamMember.user_id == user_id, Team.deleted_at.is_(None))
+    )
+
+
+def require_file_editor(member: TeamMember, file: LibraryFile) -> None:
+    """Refuse a change to a team file by anyone but whoever added it or an
+    admin of the team — :class:`~app.errors.TeamPermissionError`."""
+    if file.user_id != member.user_id and not member.role.allows(TeamRole.ADMIN):
+        raise TeamPermissionError("Only whoever added a file, or an admin, changes it.")

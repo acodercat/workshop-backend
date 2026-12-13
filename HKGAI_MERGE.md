@@ -243,13 +243,20 @@ the `websockets` dependency, and migrations `c059f96acc1e`, `ec7e789ba8dc` and `
 
 Teams — people sharing a library and skills — exist only on this branch: `app/models/team.py`,
 `app/models/team_member.py`, `app/services/team/`, `app/api/public/team.py`, `app/schemas/team.py`,
-`scripts/manage_team_creation.py`, `tests/test_team.py`, `tests/test_team_database.py`, and
-migration `f3a7c1e9d2b5`. Shared files touched:
+`app/api/public/team_files.py`, `scripts/manage_team_creation.py`, `tests/test_team.py`,
+`tests/test_team_database.py`, `tests/test_team_library_database.py`, and migrations `f3a7c1e9d2b5`
+and `a8d4e6f2c913`. Shared files touched:
 
 - `user.can_create_teams` (model, migration) and `app/schemas/user.py#UserResponse.can_create_teams`,
   which the frontend reads to offer creating a team. A merge that takes metaseq's side of either drops
   it — keep both;
-- the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`.
+- the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`;
+- the team library, in the library's own files: `library_file.team_id` and its indexes
+  (`app/models/library_file.py`), `GET /library/team-files` and `LibraryFileResponse.team_id`
+  (`app/api/public/library.py`, `app/schemas/library.py`), the team scope of `library/files.py`
+  (`of_teams`, `get_of_team`, `remove_of_team`, and `add`'s `member`), and the team arm of
+  `assert_files_owned_by` in `app/services/session/files.py`. That last one is the security seam —
+  a merge that rewrites the function must keep it, or members cannot attach team files.
 
 ## Excluding local sign-in (`office`)
 
