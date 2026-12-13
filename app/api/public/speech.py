@@ -2,9 +2,6 @@
 
 import asyncio
 import logging
-import struct
-import wave
-from io import BytesIO
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +12,6 @@ from app.api.uploads import read_capped_body
 from app.auth import authenticate_and_get_user
 from app.database import release_connection
 from app.errors import (
-    SpeechAudioEmptyError,
     SpeechAudioInvalidError,
     SpeechAudioTooLargeError,
     SpeechBusyError,
@@ -23,13 +19,16 @@ from app.errors import (
 )
 from app.rate_limit import limiter
 from app.schemas.speech import SpeechTranscript
-from app.services.speech import transcribe
+from app.services.speech import check_clip, transcribe
 from config import settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _in_flight = 0
+# The web proxy buffers the clip before relaying it, so this bounds a stalled
+# relay, not the user's uplink.
+_UPLOAD_DEADLINE_SECONDS = 10
 
 
 async def _read_clip(request: Request) -> bytes:
@@ -40,18 +39,7 @@ async def _read_clip(request: Request) -> bytes:
         settings.speech_max_audio_bytes,
         too_large=SpeechAudioTooLargeError("The recording is too long."),
     )
-    if not clip:
-        raise SpeechAudioEmptyError("The recording is empty.")
-    try:
-        with wave.open(BytesIO(clip), "rb") as wav:
-            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16_000, 1, 2):
-                raise SpeechAudioInvalidError("Expected 16 kHz mono PCM WAV.")
-            if not wav.getnframes():
-                raise SpeechAudioEmptyError("The recording is empty.")
-            if len(wav.readframes(wav.getnframes())) != wav.getnframes() * 2:
-                raise SpeechAudioInvalidError("The recording is truncated.")
-    except (wave.Error, EOFError, struct.error) as exc:
-        raise SpeechAudioInvalidError("Expected 16 kHz mono PCM WAV.") from exc
+    check_clip(clip)
     return clip
 
 
@@ -83,7 +71,7 @@ async def transcribe_speech(
     _in_flight += 1
     try:
         try:
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(_UPLOAD_DEADLINE_SECONDS):
                 clip = await _read_clip(request)
         except (TimeoutError, ClientDisconnect) as exc:
             raise SpeechUnavailableError("The recording upload did not finish.") from exc
