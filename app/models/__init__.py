@@ -57,7 +57,9 @@ from app.models.skill import Skill, SkillOrigin
 from app.models.skill_category import SkillCategory
 from app.models.staff import Staff, StaffStatus
 from app.models.team import Team
+from app.models.team_invitation import TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
+from app.models.team_skill_submission import TeamSkillSubmission, TeamSkillSubmissionStatus
 from app.models.user import User, UserStatus
 from app.models.user_feedback import FeedbackStatus, UserFeedback
 from app.models.user_identity import UserIdentity
@@ -115,8 +117,11 @@ __all__ = [
     "Staff",
     "StaffStatus",
     "Team",
+    "TeamInvitation",
     "TeamMember",
     "TeamRole",
+    "TeamSkillSubmission",
+    "TeamSkillSubmissionStatus",
     "User",
     "UserFeedback",
     "UserIdentity",

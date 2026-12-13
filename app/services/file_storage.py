@@ -393,6 +393,16 @@ def upload(policy: UploadPolicy, file_key: str, data: bytes) -> None:
     )
 
 
+def copy(policy: UploadPolicy, source_key: str, file_key: str) -> None:
+    """Copy an object within the policy's bucket, server-side: the bytes
+    never pass through this process."""
+    _ops_client().copy_object(
+        Bucket=policy.bucket_name,
+        Key=file_key,
+        CopySource={"Bucket": policy.bucket_name, "Key": source_key},
+    )
+
+
 def delete(policy: UploadPolicy, file_key: str) -> None:
     """Delete an object; a missing key is a no-op."""
     _ops_client().delete_object(Bucket=policy.bucket_name, Key=file_key)

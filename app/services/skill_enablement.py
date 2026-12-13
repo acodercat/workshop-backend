@@ -3,8 +3,9 @@ its reads and writes.
 
 Two rows decide whether a user is *offered* a skill: ``skill.status`` for
 whether the listing is live, and ``user_skill_preference.enabled`` for
-whether they keep it in their composer picker, where no row means no.
-Nothing combines them, which is why nothing here does — ``status`` is
+whether they keep it in their composer picker. No row means the default
+(:func:`resolve`): off, except for a team's skill, which the team chose to
+share with its members. Nothing combines them, which is why nothing here does — ``status`` is
 checked wherever a skill is looked up, and this row is read only to report
 where the toggle sits and written only when a user moves it.
 
@@ -23,14 +24,15 @@ from sqlalchemy import ColumnElement, and_, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.skill import Skill
+from app.models.skill import Skill, SkillOrigin
 from app.models.user_skill_preference import UserSkillPreference
 
 
 def preference_join(user_id: int) -> ColumnElement[bool]:
     """ON clause pairing each skill with *user_id*'s answer, if any.
 
-    Always an ``outerjoin``: no row is the common case, and it means off.
+    Always an ``outerjoin``: no row is the common case — read it through
+    :func:`resolve`.
     """
     return and_(
         UserSkillPreference.skill_id == Skill.id,
@@ -38,16 +40,21 @@ def preference_join(user_id: int) -> ColumnElement[bool]:
     )
 
 
-async def is_enabled(db: AsyncSession, user_id: int, skill_id: int) -> bool:
-    """*user_id*'s answer for one skill; ``False`` where they never gave one."""
-    return bool(
-        await db.scalar(
-            select(UserSkillPreference.enabled).where(
-                UserSkillPreference.user_id == user_id,
-                UserSkillPreference.skill_id == skill_id,
-            )
+def resolve(preference: bool | None, skill: Skill) -> bool:
+    """A user's answer for ``skill``, or the default where they never gave
+    one: on for a team's skill, off for any other."""
+    return preference if preference is not None else skill.origin is SkillOrigin.TEAM
+
+
+async def is_enabled(db: AsyncSession, user_id: int, skill: Skill) -> bool:
+    """*user_id*'s answer for one skill, as :func:`resolve` reads it."""
+    preference = await db.scalar(
+        select(UserSkillPreference.enabled).where(
+            UserSkillPreference.user_id == user_id,
+            UserSkillPreference.skill_id == skill.id,
         )
     )
+    return resolve(preference, skill)
 
 
 async def set_enabled(db: AsyncSession, user_id: int, skill_id: int, enabled: bool) -> None:

@@ -15,7 +15,6 @@ from pydantic import ValidationError
 
 from app.api.public import team as endpoint
 from app.errors import (
-    TeamCreationNotAllowedError,
     TeamLastOwnerError,
     TeamNotFoundError,
     TeamPermissionError,
@@ -23,10 +22,9 @@ from app.errors import (
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
 from app.schemas.team import (
-    MEMBER_EMAILS_MAX,
     TeamCreate,
+    TeamMemberAdd,
     TeamMemberResponse,
-    TeamMembersAdd,
     TeamUpdate,
 )
 from app.services.team import access, members
@@ -41,22 +39,18 @@ class TestSchemas:
         with pytest.raises(ValidationError):
             TeamUpdate(name=name)
 
-    def test_addresses_are_lower_cased_and_deduplicated_in_order(self) -> None:
-        body = TeamMembersAdd(emails=["Bo@Example.com", "ann@example.com", "bo@example.com"])
-        assert body.emails == ["bo@example.com", "ann@example.com"]
+    def test_an_address_is_lower_cased(self) -> None:
+        assert TeamMemberAdd(email="Bo@Example.com").email == "bo@example.com"
 
     def test_an_address_that_is_not_one_is_refused(self) -> None:
         with pytest.raises(ValidationError):
-            TeamMembersAdd(emails=["not-an-address"])
+            TeamMemberAdd(email="not-an-address")
 
-    def test_adding_needs_an_address_and_takes_at_most_the_cap(self) -> None:
+    def test_new_members_join_as_members_or_admins_never_owners(self) -> None:
+        assert TeamMemberAdd(email="a@example.com").role is TeamRole.MEMBER
+        assert TeamMemberAdd(email="a@example.com", role="ADMIN").role is TeamRole.ADMIN
         with pytest.raises(ValidationError):
-            TeamMembersAdd(emails=[])
-        with pytest.raises(ValidationError):
-            TeamMembersAdd(emails=[f"u{i}@example.com" for i in range(MEMBER_EMAILS_MAX + 1)])
-
-    def test_a_team_may_start_with_nobody_else(self) -> None:
-        assert TeamCreate(name="Solo").member_emails == []
+            TeamMemberAdd(email="a@example.com", role="OWNER")
 
 
 class TestRoles:
@@ -77,7 +71,7 @@ class TestRoles:
 
 
 def _owners(count: int) -> MagicMock:
-    return MagicMock(scalar=AsyncMock(return_value=count), delete=AsyncMock())
+    return MagicMock(scalar=AsyncMock(return_value=count), delete=AsyncMock(), execute=AsyncMock())
 
 
 class TestLastOwner:
@@ -96,8 +90,18 @@ class TestLastOwner:
 
     async def test_another_owner_lets_them(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.OWNER)
-        await members.set_role(_owners(2), member, TeamRole.ADMIN)
+        db = _owners(2)
+        await members.set_role(db, member, TeamRole.ADMIN)
         assert member.role is TeamRole.ADMIN
+        # Still an admin, they may still add people: their links stand.
+        db.execute.assert_not_awaited()
+
+    async def test_one_who_can_no_longer_add_people_loses_their_links(self) -> None:
+        member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.ADMIN)
+        db = _owners(1)
+        await members.set_role(db, member, TeamRole.MEMBER)
+        assert member.role is TeamRole.MEMBER
+        db.execute.assert_awaited_once()
 
     async def test_an_admin_is_not_counted(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.ADMIN)
@@ -127,17 +131,6 @@ class TestAccess:
 
 
 class TestEndpoints:
-    async def test_creating_needs_the_operators_switch(self) -> None:
-        db = MagicMock()
-        with pytest.raises(TeamCreationNotAllowedError):
-            await endpoint.create_team.__wrapped__(
-                request=None,
-                body=TeamCreate(name="t"),
-                db=db,
-                current_user=SimpleNamespace(id=7, can_create_teams=False),
-            )
-        db.add.assert_not_called()
-
     @pytest.mark.parametrize(("user_id", "role"), [(7, TeamRole.MEMBER), (9, TeamRole.OWNER)])
     async def test_leaving_needs_membership_and_removing_someone_needs_an_owner(
         self, monkeypatch, user_id: int, role: TeamRole

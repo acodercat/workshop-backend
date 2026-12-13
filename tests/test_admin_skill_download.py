@@ -157,7 +157,10 @@ def test_the_boundary_is_an_allowlist() -> None:
         SkillOrigin.SYSTEM,
         SkillOrigin.OFFICIAL,
     }
-    assert set(SkillOrigin) - admin_skill._DOWNLOADABLE_ORIGINS == {SkillOrigin.CUSTOM}
+    assert set(SkillOrigin) - admin_skill._DOWNLOADABLE_ORIGINS == {
+        SkillOrigin.CUSTOM,
+        SkillOrigin.TEAM,
+    }
 
 
 def test_an_unknown_id_is_a_404() -> None:

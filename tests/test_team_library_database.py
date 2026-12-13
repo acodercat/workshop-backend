@@ -27,7 +27,7 @@ from app.models.team_member import TeamRole
 from app.models.user import User
 from app.schemas.file import FileRef
 from app.schemas.library import LibraryFileRename, LibraryFileSave
-from app.schemas.team import TeamCreate, TeamMemberUpdate
+from app.schemas.team import TeamCreate, TeamMemberAdd, TeamMemberUpdate
 from app.services import file_storage
 from app.services.library import files as library_files
 from app.services.session.files import assert_files_owned_by
@@ -78,13 +78,19 @@ def _upload(name: str = "plan.pdf", **fields: bool) -> LibraryFileSave:
 
 async def _team(owner: User, *members: User):
     async with AsyncSessionLocal() as db:
-        created = await team_endpoint.create_team.__wrapped__(
-            request=None,
-            body=TeamCreate(name="Policy", member_emails=[m.email for m in members]),
-            db=db,
-            current_user=owner,
+        team = await team_endpoint.create_team.__wrapped__(
+            request=None, body=TeamCreate(name="Policy"), db=db, current_user=owner
         )
-    return created.team.id
+    for member in members:
+        async with AsyncSessionLocal() as db:
+            await team_endpoint.add_team_member.__wrapped__(
+                request=None,
+                team_id=team.id,
+                body=TeamMemberAdd(email=member.email),
+                db=db,
+                current_user=owner,
+            )
+    return team.id
 
 
 async def _add(team_id, user: User, body: LibraryFileSave):
@@ -105,7 +111,7 @@ async def _reference(user: User, file_key: str) -> None:
 
 
 async def test_members_open_and_reference_a_team_file_and_no_one_else(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     ann = await make_user()
     stranger = await make_user()
     team_id = await _team(owner, ann)
@@ -121,7 +127,7 @@ async def test_members_open_and_reference_a_team_file_and_no_one_else(make_user)
 
 
 async def test_a_team_file_is_not_in_its_uploaders_own_library(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     team_id = await _team(owner)
     added = await _add(team_id, owner, _upload("same.pdf"))
 
@@ -138,7 +144,7 @@ async def test_a_team_file_is_not_in_its_uploaders_own_library(make_user) -> Non
 
 
 async def test_a_taken_name_is_refused_and_only_its_editor_replaces_it(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     ann = await make_user()
     team_id = await _team(owner, ann)
     await _add(team_id, owner, _upload("brief.docx"))
@@ -152,7 +158,7 @@ async def test_a_taken_name_is_refused_and_only_its_editor_replaces_it(make_user
 
 
 async def test_whoever_added_a_file_or_an_admin_changes_it(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     ann = await make_user()
     bob = await make_user()
     team_id = await _team(owner, ann, bob)
@@ -191,7 +197,7 @@ async def test_whoever_added_a_file_or_an_admin_changes_it(make_user) -> None:
 
 
 async def test_leaving_or_deleting_the_team_ends_access(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     ann = await make_user()
     team_id = await _team(owner, ann)
     added = await _add(team_id, ann, _upload())
@@ -224,7 +230,7 @@ async def _listed(user: User, team_id=None) -> list[tuple[int, str]]:
 
 
 async def test_the_list_holds_the_callers_teams_and_one_on_request(make_user) -> None:
-    owner = await make_user(can_create_teams=True)
+    owner = await make_user()
     ann = await make_user()
     stranger = await make_user()
     first = await _team(owner, ann)

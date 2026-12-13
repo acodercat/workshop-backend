@@ -16,9 +16,6 @@ class UserResponse(BaseModel):
     name: str
     email: str | None
     avatar_revision: int
-    # Whether the account may start teams (an operator's setting); the
-    # client shows the create button only then.
-    can_create_teams: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime

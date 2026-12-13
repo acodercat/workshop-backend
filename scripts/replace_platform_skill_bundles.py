@@ -12,7 +12,7 @@ The previous bundle object is left in storage, as the service leaves it — a tu
 may be staging it — and its key is printed, so an unwanted version can be
 pointed back to.
 
-Only touches PLATFORM skills (``user_id IS NULL``) whose name matches a
+Only touches PLATFORM skills (no user, no team) whose name matches a
 ``<name>/`` subdir under ``--src``. Dry-run by default — it validates each
 bundle and writes nothing; pass ``--apply`` to write.
 
@@ -35,7 +35,7 @@ from app.models.skill import Skill
 from app.services.skill_registration import parse_payload, register_platform_skill_bundle
 
 # Platform skills to repoint. Each must exist both as a ``<name>/`` subdir
-# under ``--src`` and as a ``user_id IS NULL`` row in the ``skill`` table.
+# under ``--src`` and as a platform row (no user, no team) in the ``skill`` table.
 SKILLS = ["docx", "pdf", "pptx", "xlsx", "frontend-design"]
 
 # Build junk that must never make it into a bundle.
@@ -86,10 +86,12 @@ async def repoint(src: Path, *, apply: bool) -> int:
                 continue
 
             skill = await db.scalar(
-                select(Skill).where(Skill.user_id.is_(None), Skill.name == name)
+                select(Skill).where(
+                    Skill.user_id.is_(None), Skill.team_id.is_(None), Skill.name == name
+                )
             )
             if skill is None:
-                print(f"  ✗ {name}: no platform skill row (user_id IS NULL)")
+                print(f"  ✗ {name}: no platform skill row (no user, no team)")
                 continue
 
             print(f"  {name}: {len(data)} bytes, name ok")

@@ -3,9 +3,10 @@
 Every member sees the team: its members, files and skills. What else they
 may do is their :class:`TeamRole`. A team keeps at least one owner.
 
-Members are added directly, by the email of an account that already exists
-(``app/services/team/members.py``); there is no invitation to accept.
-Removing a member deletes the row: nothing else points at it.
+Members are added directly, by the email of an account that already exists,
+or join through an invitation link (``app/models/team_invitation.py``); the
+rules are ``app/services/team/members.py``. Removing a member deletes the
+row: nothing else points at it.
 """
 
 import uuid
@@ -39,6 +40,12 @@ class TeamRole(StrEnum):
 
 _RANKS = {TeamRole.MEMBER: 0, TeamRole.ADMIN: 1, TeamRole.OWNER: 2}
 
+team_role_enum = SAEnum(
+    TeamRole,
+    name="team_role",
+    values_callable=lambda cls: [member.value for member in cls],
+)
+
 
 class TeamMember(Base):
     __tablename__ = "team_member"
@@ -49,14 +56,7 @@ class TeamMember(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
     )
-    role: Mapped[TeamRole] = mapped_column(
-        SAEnum(
-            TeamRole,
-            name="team_role",
-            values_callable=lambda cls: [member.value for member in cls],
-        ),
-        nullable=False,
-    )
+    role: Mapped[TeamRole] = mapped_column(team_role_enum, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

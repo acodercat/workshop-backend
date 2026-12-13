@@ -1,6 +1,6 @@
 """Skill — uploaded SKILL.md bundle (ZIP) metadata.
 
-Three origins:
+Four origins:
 - ``SYSTEM`` — system-level, always-on skills for the agent, no owner
   (``user_id IS NULL``). **Hidden from users**: never returned by the
   user-facing ``/api/skills`` endpoints. Managed by operators.
@@ -8,9 +8,12 @@ Three origins:
   no owner (``user_id IS NULL``). Managed by operators / seed scripts.
 - ``CUSTOM`` — user-uploaded, scoped to one user (``user_id`` set).
   Managed via ``/api/skills`` endpoints.
+- ``TEAM`` — a team's, scoped to its members (``team_id`` set, no
+  ``user_id``). Published from a member's own skill once an admin of the
+  team approves it (``app/services/team/skills.py``).
 
-User-facing visibility is ``OFFICIAL`` + the caller's own ``CUSTOM``;
-``SYSTEM`` is agent-only. ``SYSTEM`` and ``OFFICIAL`` are both
+User-facing visibility is ``OFFICIAL``, the caller's own ``CUSTOM`` and the
+``TEAM`` skills of the live teams they are in; ``SYSTEM`` is agent-only. ``SYSTEM`` and ``OFFICIAL`` are both
 platform-owned (``user_id IS NULL``). The worker offers ``use_skill`` the
 published ``SYSTEM`` skills plus the turn's explicit picks, and stages a
 bundle into the sandbox when the model invokes it.
@@ -29,6 +32,7 @@ rides along unasked. The worker holds that rule in one place
 (``agent_worker.infra.skill_repository``).
 """
 
+import uuid
 from datetime import datetime
 from enum import StrEnum
 
@@ -43,6 +47,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -57,6 +62,7 @@ class SkillOrigin(StrEnum):
     SYSTEM = "SYSTEM"
     OFFICIAL = "OFFICIAL"
     CUSTOM = "CUSTOM"
+    TEAM = "TEAM"
 
 
 class SkillStatus(StrEnum):
@@ -74,7 +80,10 @@ class SkillStatus(StrEnum):
     say about a row, not in what they do to it, and an operator moves
     between them freely. A ``CUSTOM`` skill is ``PUBLISHED`` from birth
     and stays there — it has no review to wait for and no audience to be
-    pulled from, and its owner removes it by deleting it.
+    pulled from, and its owner removes it by deleting it. A ``TEAM`` skill
+    is ``PUBLISHED`` when an approval puts it up and ``RETIRED`` when an
+    admin of the team takes it down; the next approval of its name puts it
+    back up.
 
     Orthogonal to ``user_skill_preference``, which answers a different
     question: not *is this listing live* but *does this user keep it in
@@ -99,6 +108,12 @@ class Skill(Base):
     user_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("user.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    # The team whose skill it is; set exactly for ``TEAM``.
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("team.id", ondelete="CASCADE"),
         nullable=True,
     )
     origin: Mapped[SkillOrigin] = mapped_column(
@@ -192,7 +207,7 @@ class Skill(Base):
     __table_args__ = (
         # CUSTOM skills: per-user name uniqueness.
         UniqueConstraint("user_id", "name", name="uq_skill_user_id_name"),
-        # Platform skills (SYSTEM/OFFICIAL): user_id IS NULL → the
+        # Platform skills (SYSTEM/OFFICIAL): no user nor team → the
         # composite unique above won't prevent duplicates (NULL ≠ NULL in
         # SQL). This partial index enforces name uniqueness across the
         # whole platform-owned set.
@@ -200,19 +215,29 @@ class Skill(Base):
             "uq_skill_platform_name",
             "name",
             unique=True,
-            postgresql_where=text("user_id IS NULL"),
+            postgresql_where=text("user_id IS NULL AND team_id IS NULL"),
         ),
-        # ``origin`` and ``user_id`` must agree. Worker/API visibility
-        # uses ``(user_id = $1 OR origin IN ('SYSTEM', 'OFFICIAL'))``, so
-        # an orphan row with a platform origin AND an owner would be
-        # visible to *every* user — letting one customer's CUSTOM bundle
-        # leak as a platform default. The reverse (``origin='CUSTOM' AND
-        # user_id IS NULL``) is invisible to everyone. Both are nonsense;
-        # reject at the DB so neither code nor manual SQL can introduce them.
+        # TEAM skills: per-team name uniqueness.
+        Index(
+            "uq_skill_team_id_name",
+            "team_id",
+            "name",
+            unique=True,
+            postgresql_where=text("team_id IS NOT NULL"),
+        ),
+        # ``origin`` and the owner — ``user_id`` or ``team_id`` — must
+        # agree. Worker/API visibility uses ``(user_id = $1 OR team_id IN
+        # (their teams) OR origin IN ('SYSTEM', 'OFFICIAL'))``, so an
+        # orphan row with a platform origin AND an owner would be visible
+        # to *every* user — letting one customer's CUSTOM bundle leak as a
+        # platform default. The reverse (``origin='CUSTOM' AND user_id IS
+        # NULL``) is invisible to everyone. Both are nonsense; reject at
+        # the DB so neither code nor manual SQL can introduce them.
         CheckConstraint(
-            "(origin IN ('SYSTEM', 'OFFICIAL') AND user_id IS NULL) "
-            "OR (origin = 'CUSTOM' AND user_id IS NOT NULL)",
-            name="ck_skill_origin_user_id_consistent",
+            "(origin IN ('SYSTEM', 'OFFICIAL') AND user_id IS NULL AND team_id IS NULL) "
+            "OR (origin = 'CUSTOM' AND user_id IS NOT NULL AND team_id IS NULL) "
+            "OR (origin = 'TEAM' AND user_id IS NULL AND team_id IS NOT NULL)",
+            name="ck_skill_origin_owner_consistent",
         ),
     )
 

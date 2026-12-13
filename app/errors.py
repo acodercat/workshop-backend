@@ -770,12 +770,12 @@ class TeamPermissionError(AppError):
     error_type = "team_permission"
 
 
-class TeamCreationNotAllowedError(AppError):
-    """The caller's account may not start teams. Cleared by an operator
-    turning it on; being added to a team needs nothing."""
+class TeamMemberExistsError(AppError):
+    """An owner added someone already in the team; their role is left as
+    it is."""
 
-    status_code = status.HTTP_403_FORBIDDEN
-    error_type = "team_creation_not_allowed"
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_member_exists"
 
 
 class TeamMemberNotFoundError(AppError):
@@ -784,6 +784,30 @@ class TeamMemberNotFoundError(AppError):
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "team_member_not_found"
+
+
+class TeamAccountNotFoundError(AppError):
+    """No active account has the address an owner looked up. Cleared by its
+    owner signing up."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_account_not_found"
+
+
+class TeamInvitationNotFoundError(AppError):
+    """An owner named an invitation the team does not have."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_invitation_not_found"
+
+
+class TeamInvitationInvalidError(AppError):
+    """The invitation link cannot be used: unknown, expired, already used,
+    revoked, or for a team since deleted. One answer for all of them, as
+    for a project's — its holder can only ask the owner for a new one."""
+
+    status_code = status.HTTP_410_GONE
+    error_type = "team_invitation_invalid"
 
 
 class TeamLastOwnerError(AppError):
@@ -808,6 +832,37 @@ class TeamLimitError(AppError):
         )
 
 
+class TeamSkillSubmissionNotFoundError(AppError):
+    """No submission with that id in the team that the caller may see —
+    every one, for an admin; their own, for anyone else."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_skill_submission_not_found"
+
+
+class TeamSkillPendingError(AppError):
+    """A submission of a skill of that name already waits for review in
+    the team. Cleared by its review, or by its author withdrawing it."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_pending"
+
+
+class TeamSkillSubmissionSettledError(AppError):
+    """The submission was reviewed already, so it can no longer be
+    approved, rejected or withdrawn."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_submission_settled"
+
+
+class TeamSkillNotFoundError(AppError):
+    """No live skill with that id in the team."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_skill_not_found"
+
+
 class TeamMemberLimitError(AppError):
     """The team already has the most members it may."""
 
@@ -816,6 +871,17 @@ class TeamMemberLimitError(AppError):
 
     def __init__(self, limit: int) -> None:
         super().__init__(f"At most {limit} members per team.", details={"limit": limit})
+
+
+class TeamSkillSubmissionLimitError(AppError):
+    """The team already has the most submissions waiting for review that it
+    may. Cleared by its admins reviewing some."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_skill_submission_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} submissions wait per team.", details={"limit": limit})
 
 
 # ── Library ─────────────────────────────────────────────────────────────────
@@ -1158,9 +1224,9 @@ class SkillQuotaExceededError(AppError):
 
 
 class SkillNotFoundError(AppError):
-    """No skill with that id (admin-console lookup — unlike the
-    customer surface, the console sees every origin, so this fires only
-    for ids that never existed)."""
+    """No skill with that id that the caller may use here: on the console,
+    which sees every origin, one that never existed; when submitting to a
+    team, one that is not the caller's own live skill."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "skill_not_found"

@@ -1,11 +1,11 @@
 """Teams and their members.
 
 A team is a group of people sharing a library and skills
-(``app/models/team.py``). Only an account an operator has let create teams
-may start one (403 ``team_creation_not_allowed``); anyone may be added to
-one. Who may do what is the caller's role (``app/models/team_member.py``),
-checked by :func:`app.services.team.access.require_team`. The rules for who
-is in a team live in :mod:`app.services.team.members`.
+(``app/models/team.py``). Anyone signed in may start one; others are added
+to it by email or join by an invitation link. Who may do what is the
+caller's role (``app/models/team_member.py``), checked by
+:func:`app.services.team.access.require_team`. The rules for who is in a
+team live in :mod:`app.services.team.members`.
 
 Every change to who is in a team locks the team row first, so two owners
 demoting each other at once cannot leave it with none.
@@ -13,24 +13,30 @@ demoting each other at once cannot leave it with none.
 
 import uuid
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
-from app.errors import TeamCreationNotAllowedError, TeamLimitError
+from app.common.email import NormalizedEmail
+from app.errors import TeamLimitError
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.team import (
-    MembersAdded,
+    TeamCandidate,
     TeamCreate,
-    TeamCreated,
+    TeamInvitationAccepted,
+    TeamInvitationCreate,
+    TeamInvitationCreated,
+    TeamInvitationPreview,
+    TeamInvitationResponse,
+    TeamInvitationToken,
+    TeamMemberAdd,
     TeamMemberResponse,
-    TeamMembersAdd,
     TeamMemberUpdate,
     TeamResponse,
     TeamUpdate,
@@ -43,6 +49,14 @@ router = APIRouter(tags=["teams"])
 # Per-account cap on the live teams a user owns. Bounds rows, and the
 # client's one-request read of the whole list.
 _MAX_TEAMS_PER_USER = 20
+
+
+def _seen_by(member: TeamMemberResponse, caller: TeamMember) -> TeamMemberResponse:
+    """A member as ``caller`` may see them: addresses are for the owners,
+    who manage the members, and for each member their own."""
+    if caller.role is TeamRole.OWNER or member.user_id == caller.user_id:
+        return member
+    return member.model_copy(update={"email": None})
 
 
 def _response(team: Team, role: TeamRole, member_count: int) -> TeamResponse:
@@ -96,23 +110,17 @@ async def create_team(
     body: TeamCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> TeamCreated:
-    """Start a team, with the caller its owner, and add the accounts
-    ``member_emails`` name as members. 403 ``team_creation_not_allowed``
-    for an account not let create teams; 403 ``team_limit`` at the
-    per-account cap."""
-    if not current_user.can_create_teams:
-        raise TeamCreationNotAllowedError("This account may not create teams.")
+) -> TeamResponse:
+    """Start a team, with the caller its only member and owner; members
+    are added afterwards. 403 ``team_limit`` at the per-account cap."""
     await _assert_headroom(db, current_user.id)
     team = Team(name=body.name, created_by=current_user.id)
     db.add(team)
     await db.flush()
-    db.add(team_members.owner_of(team.id, current_user.id))
-    await db.flush()
-    added = await team_members.add_by_email(db, team.id, body.member_emails)
+    db.add(TeamMember(team_id=team.id, user_id=current_user.id, role=TeamRole.OWNER))
     await db.commit()
     await db.refresh(team)
-    return TeamCreated(team=_response(team, TeamRole.OWNER, 1 + len(added.added)), members=added)
+    return _response(team, TeamRole.OWNER, 1)
 
 
 @router.get("/teams/{team_id}")
@@ -172,34 +180,49 @@ async def list_team_members(
     order they joined. Email addresses are for the owners, who manage the
     members; anyone else sees only their own."""
     team, caller = await team_access.require_team(db, user_id=current_user.id, team_id=team_id)
-    members = await team_members.list_members(db, team.id)
-    if caller.role is TeamRole.OWNER:
-        return members
-    return [
-        member if member.user_id == current_user.id else member.model_copy(update={"email": None})
-        for member in members
-    ]
+    return [_seen_by(member, caller) for member in await team_members.list_members(db, team.id)]
 
 
-@router.post("/teams/{team_id}/members")
-@limiter.limit("30/minute")
-async def add_team_members(
+@router.get("/teams/{team_id}/candidates")
+# Tighter than the rest: any user may make a team and look addresses up,
+# so this bounds how many addresses one account can test.
+@limiter.limit("10/minute;100/hour")
+async def find_team_candidate(
     request: Request,
     team_id: uuid.UUID,
-    body: TeamMembersAdd,
+    email: NormalizedEmail = Query(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> MembersAdded:
-    """Add the accounts ``emails`` name as members. Owners only. An address
-    that matches no account is returned in ``not_found`` rather than
-    refused, so the rest are still added; 403 ``team_member_limit`` if the
-    team would grow past its cap, and then nobody is."""
+) -> TeamCandidate:
+    """Whether an account has ``email``, and its role in the team, checked
+    before adding it. Admins and owners, an exact address only; 404
+    ``team_account_not_found`` when no account has it."""
     team, _ = await team_access.require_team(
-        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN
     )
-    added = await team_members.add_by_email(db, team.id, body.emails)
+    return await team_members.find_candidate(db, team.id, email)
+
+
+@router.post("/teams/{team_id}/members", status_code=status.HTTP_201_CREATED)
+# As tight as looking an address up, since adding answers the same question.
+@limiter.limit("10/minute;100/hour")
+async def add_team_member(
+    request: Request,
+    team_id: uuid.UUID,
+    body: TeamMemberAdd,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TeamMemberResponse:
+    """Add the account ``email`` names, with ``role`` (a member unless it
+    says admin). Admins and owners. 404 ``team_account_not_found`` when no
+    account has the address, 409 ``team_member_exists`` for someone already
+    in, 403 ``team_member_limit`` for a full team."""
+    team, caller = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN, for_update=True
+    )
+    added = await team_members.add_by_email(db, team.id, body.email, body.role)
     await db.commit()
-    return added
+    return _seen_by(added, caller)
 
 
 @router.patch("/teams/{team_id}/members/{user_id}")
@@ -246,3 +269,90 @@ async def remove_team_member(
     member, _ = await team_members.require_member(db, team.id, user_id)
     await team_members.remove(db, member)
     await db.commit()
+
+
+@router.get("/teams/{team_id}/invitations")
+async def list_team_invitations(
+    team_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> list[TeamInvitationResponse]:
+    """The team's latest invitations, newest first. Admins and owners."""
+    team, _ = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN
+    )
+    return await team_members.list_invitations(db, team.id)
+
+
+@router.post("/teams/{team_id}/invitations", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+async def create_team_invitation(
+    request: Request,
+    team_id: uuid.UUID,
+    body: TeamInvitationCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TeamInvitationCreated:
+    """Mint an invitation link for members or admins, which everyone who
+    opens it may use until it expires or is revoked. Admins and owners. The token
+    is in this answer and nowhere else."""
+    team, _ = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN, for_update=True
+    )
+    created = await team_members.create_invitation(
+        db, team_id=team.id, role=body.role, created_by=current_user.id
+    )
+    await db.commit()
+    return created
+
+
+@router.delete(
+    "/teams/{team_id}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+@limiter.limit("30/minute")
+async def revoke_team_invitation(
+    request: Request,
+    team_id: uuid.UUID,
+    invitation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """Revoke an invitation, so its link no longer works. Admins and owners; 404
+    ``team_invitation_not_found`` for one the team does not have. Revoking
+    one already revoked changes nothing."""
+    team, _ = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN
+    )
+    await team_members.revoke_invitation(db, team.id, invitation_id)
+    await db.commit()
+
+
+@router.post("/team-invitations/preview")
+@limiter.limit("30/minute")
+async def preview_team_invitation(
+    request: Request,
+    body: TeamInvitationToken,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TeamInvitationPreview:
+    """What an invitation link offers — the team, the role, who sent it —
+    for the caller to decide before joining. 410 ``team_invitation_invalid``
+    for one that cannot be used."""
+    return await team_members.preview_invitation(db, token=body.token, user_id=current_user.id)
+
+
+@router.post("/team-invitations/accept")
+@limiter.limit("10/minute")
+async def accept_team_invitation(
+    request: Request,
+    body: TeamInvitationToken,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TeamInvitationAccepted:
+    """Join the team an invitation link is for. 410
+    ``team_invitation_invalid`` for one that cannot be used, whoever opens
+    it; 403 ``team_member_limit`` for a full team. A member already keeps
+    their role."""
+    accepted = await team_members.accept_invitation(db, token=body.token, user_id=current_user.id)
+    await db.commit()
+    return accepted

@@ -1,6 +1,7 @@
-"""Schemas for the /api/skills surface (per-user uploaded skill bundles)."""
+"""Schemas for the /api/skills surface, and a team's skills under /api/teams."""
 
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,6 +36,9 @@ class SkillResponse(BaseModel):
     category_id: int | None
     # A name from the client's icon catalog; ``None`` draws its default.
     icon: str | None
+    # The team a ``TEAM`` skill belongs to; ``None`` for every other origin.
+    team_id: UUID | None
+    team_name: str | None
     created_at: datetime
     updated_at: datetime
 

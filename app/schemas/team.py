@@ -1,6 +1,8 @@
 """Schemas for the /api/teams surface."""
 
 from datetime import datetime
+from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -9,10 +11,14 @@ from app.common.email import NormalizedEmail
 from app.common.text import printable
 from app.models.team import TEAM_NAME_MAX_LENGTH
 from app.models.team_member import TeamRole
+from app.models.team_skill_submission import (
+    REVIEW_NOTE_MAX_LENGTH,
+    TeamSkillSubmission,
+    TeamSkillSubmissionStatus,
+)
 
-# How many addresses one request may add. A team's size is capped on its
-# own (``app/services/team/members.py``); this bounds one paste.
-MEMBER_EMAILS_MAX = 50
+# The roles someone joins a team with: owners are made from members.
+JoiningRole = Literal[TeamRole.MEMBER, TeamRole.ADMIN]
 
 
 def _checked_name(value: str) -> str:
@@ -26,19 +32,12 @@ def _checked_name(value: str) -> str:
     return name
 
 
-def _unique(emails: list[str]) -> list[str]:
-    return list(dict.fromkeys(emails))
-
-
 class TeamCreate(BaseModel):
-    """Body of ``POST /api/teams``. ``member_emails`` are added as members
-    in the same request (see :class:`MembersAdded`)."""
+    """Body of ``POST /api/teams``."""
 
     name: str = Field(..., min_length=1, max_length=TEAM_NAME_MAX_LENGTH)
-    member_emails: list[NormalizedEmail] = Field(default_factory=list, max_length=MEMBER_EMAILS_MAX)
 
     _check_name = field_validator("name")(_checked_name)
-    _dedupe = field_validator("member_emails")(_unique)
 
 
 class TeamUpdate(BaseModel):
@@ -68,29 +67,147 @@ class TeamMemberResponse(BaseModel):
     joined_at: datetime
 
 
-class TeamMembersAdd(BaseModel):
-    """Body of ``POST /api/teams/{id}/members``."""
+class TeamMemberAdd(BaseModel):
+    """Body of ``POST /api/teams/{id}/members``: the account an address
+    names, and the role it joins with."""
 
-    emails: list[NormalizedEmail] = Field(..., min_length=1, max_length=MEMBER_EMAILS_MAX)
+    email: NormalizedEmail
+    role: JoiningRole = TeamRole.MEMBER
 
-    _dedupe = field_validator("emails")(_unique)
+
+class TeamCandidate(BaseModel):
+    """An address an account has, looked up before adding it. Only that it
+    has one, and its role in the team (``None`` if not in it): any user may
+    look addresses up, so no name or avatar is given away."""
+
+    email: str
+    role: TeamRole | None
+
+
+class TeamInvitationStatus(StrEnum):
+    """Derived from the row, never stored: a link is usable until it
+    expires or is revoked."""
+
+    ACTIVE = "ACTIVE"
+    REVOKED = "REVOKED"
+    EXPIRED = "EXPIRED"
+
+
+class TeamInvitationCreate(BaseModel):
+    role: JoiningRole = TeamRole.MEMBER
+
+
+class TeamInvitationResponse(BaseModel):
+    id: UUID
+    role: TeamRole
+    status: TeamInvitationStatus
+    created_at: datetime
+    expires_at: datetime
+    # How many joined through it.
+    use_count: int
+
+
+class TeamInvitationCreated(BaseModel):
+    """The new invitation, and its token — returned this once and never
+    again, since only its hash is kept."""
+
+    invitation: TeamInvitationResponse
+    token: str
+
+
+class TeamInvitationToken(BaseModel):
+    """Body of ``POST /api/team-invitations/preview`` and ``…/accept``. In a
+    body rather than the address, which access logs keep."""
+
+    token: str = Field(..., min_length=1, max_length=200)
+
+
+class TeamInvitationPreview(BaseModel):
+    """What an invitation link offers, shown before joining."""
+
+    team_id: UUID
+    team_name: str
+    role: TeamRole
+    # ``None`` once the inviter's account is gone.
+    inviter_name: str | None
+    # Already in the team: joining changes nothing.
+    member: bool
+
+
+class TeamInvitationAccepted(BaseModel):
+    team_id: UUID
+    role: TeamRole
+    # False for someone already a member: nothing changed, and they are not
+    # counted as joining through the link.
+    joined: bool
 
 
 class TeamMemberUpdate(BaseModel):
     role: TeamRole
 
 
-class MembersAdded(BaseModel):
-    """What adding members by email came to. Each address given is in
-    exactly one list: ``added`` are new members, ``already_members`` were
-    in the team before, ``not_found`` match no account — they can be added
-    once their owner has signed up."""
+class TeamSkillSubmit(BaseModel):
+    """Body of ``POST /api/teams/{id}/skill-submissions``: one of the
+    caller's own skills."""
 
-    added: list[TeamMemberResponse]
-    already_members: list[str]
-    not_found: list[str]
+    skill_id: int
 
 
-class TeamCreated(BaseModel):
-    team: TeamResponse
-    members: MembersAdded
+class TeamSkillReject(BaseModel):
+    """Body of ``POST …/skill-submissions/{id}/reject``: why, for the
+    author."""
+
+    note: str = Field(..., min_length=1, max_length=REVIEW_NOTE_MAX_LENGTH)
+
+    @field_validator("note")
+    @classmethod
+    def _visible(cls, value: str) -> str:
+        note = printable(value).strip()
+        if not note:
+            raise ValueError("note must contain visible text")
+        return note
+
+
+class TeamSkillSubmissionResponse(BaseModel):
+    id: int
+    team_id: UUID
+    team_name: str
+    name: str
+    display_name: str
+    description: str
+    icon: str | None
+    bundle_size: int
+    status: TeamSkillSubmissionStatus
+    # Why it was rejected; ``None`` otherwise.
+    review_note: str | None
+    submitter_name: str
+    # Whether the caller submitted it.
+    mine: bool
+    created_at: datetime
+    reviewed_at: datetime | None
+
+    @classmethod
+    def of(
+        cls,
+        submission: TeamSkillSubmission,
+        *,
+        team_name: str,
+        submitter_name: str,
+        user_id: int,
+    ) -> "TeamSkillSubmissionResponse":
+        return cls(
+            id=submission.id,
+            team_id=submission.team_id,
+            team_name=team_name,
+            name=submission.name,
+            display_name=submission.display_name,
+            description=submission.description,
+            icon=submission.icon,
+            bundle_size=submission.bundle_size,
+            status=submission.status,
+            review_note=submission.review_note,
+            submitter_name=submitter_name,
+            mine=submission.submitted_by == user_id,
+            created_at=submission.created_at,
+            reviewed_at=submission.reviewed_at,
+        )

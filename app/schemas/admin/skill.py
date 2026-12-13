@@ -16,9 +16,9 @@ from app.models.skill import SkillOrigin, SkillStatus
 PlatformSkillOrigin = Literal["SYSTEM", "OFFICIAL"]
 """The origins an operator may upload into.
 
-``CUSTOM`` is absent, and not by omission: a ``CUSTOM`` skill belongs to
-one user (``ck_skill_origin_user_id_consistent`` requires the owner), so
-there is no such thing as an operator uploading one.
+``CUSTOM`` and ``TEAM`` are absent, and not by omission: each belongs to
+one user or one team (``ck_skill_origin_owner_consistent`` requires the
+owner), so there is no such thing as an operator uploading one.
 """
 
 
@@ -28,7 +28,7 @@ class SkillResponse(BaseModel):
     ``owner_username`` and ``owner_name`` are joined in for `CUSTOM`
     rows — the identity pair every console table renders together — and
     are ``None`` for the platform origins, which have no owner by
-    construction (the ``ck_skill_origin_user_id_consistent`` check
+    construction (the ``ck_skill_origin_owner_consistent`` check
     enforces that).
 
     ``status`` is the listing's own state and applies to everyone: a

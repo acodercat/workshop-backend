@@ -5,8 +5,7 @@ shares, and their role says what else they may do. Unlike a project, a team
 holds no sessions: what a member does with the team's files and skills
 happens in their own conversations.
 
-Only a user an operator has let create teams (``user.can_create_teams``)
-may start one; anyone may be added to one.
+Anyone signed in may start one.
 
 Soft-deleted, like ``project``. ``created_by`` is provenance only and grants
 nothing: the creator's access is their ``OWNER`` row in ``team_member``.

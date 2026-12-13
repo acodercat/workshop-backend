@@ -1,12 +1,10 @@
-"""teams: team, team_member, user.can_create_teams
+"""teams: team, team_member
 
 A team is a group of people sharing a library and skills; ``team_member``
-says who is in it, and as what. ``user.can_create_teams`` is the operator's
-switch for who may start one, off for everyone.
+says who is in it, and as what.
 
 **Additive.** A backend or worker that predates it reads none of it, so it
-can run ahead of the code. Not the other way round: the new ``User`` model
-selects ``can_create_teams``, so run it before deploying the code.
+can run ahead of the code.
 
 Revision ID: f3a7c1e9d2b5
 Revises: e5b9c2d4f781
@@ -62,16 +60,8 @@ def upgrade() -> None:
     )
     op.create_index("ix_team_member_user_id", "team_member", ["user_id"])
 
-    op.add_column(
-        "user",
-        sa.Column(
-            "can_create_teams", sa.Boolean(), server_default=sa.text("false"), nullable=False
-        ),
-    )
-
 
 def downgrade() -> None:
-    op.drop_column("user", "can_create_teams")
     op.drop_index("ix_team_member_user_id", table_name="team_member")
     op.drop_table("team_member")
     op.drop_index("ix_team_created_by", table_name="team")

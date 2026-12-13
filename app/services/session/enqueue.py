@@ -86,6 +86,7 @@ from app.services.redis import (
 from app.services.session import connectors as session_connectors
 from app.services.session.agent_type import upgrade_agent_type
 from app.services.session.files import assert_files_owned_by
+from app.services.skill_visibility import PRECEDENCE, visible_to
 from app.services.user import publish_session_status
 from config import settings
 
@@ -549,12 +550,13 @@ async def filter_invokable_skills(
     skill row that existed then so the worker loads the
     exact bundle bytes the user picked, even if the row is later
     mutated (delete / re-upload / a same-named CUSTOM appearing and
-    overriding an OFFICIAL skill). The ``id`` pins the lineage; the
+    overriding a TEAM or OFFICIAL skill). The ``id`` pins the lineage; the
     ``bundle_key`` pins the bytes; ``name`` rides along for log and
     LLM-reminder display.
 
     A skill is invokable when it is live and visible to the user: their
-    own CUSTOM, or any OFFICIAL skill, and ``PUBLISHED`` either way. The
+    own CUSTOM, a TEAM skill of a team they are in, or any OFFICIAL skill,
+    and ``PUBLISHED`` either way. The
     user's own toggle is deliberately **not** checked — it governs which
     skills the composer *offers* (see
     :mod:`app.models.user_skill_preference`), which is a convenience for
@@ -580,10 +582,11 @@ async def filter_invokable_skills(
     one chip was stale, and surfacing a 4xx mid-conversation would be a
     worse UX than gracefully proceeding without that skill.
 
-    Slug collisions between CUSTOM + OFFICIAL resolve CUSTOM-wins, matching
-    the worker repo's ``ORDER BY (user_id IS NULL) ASC`` rule — unless
-    ``official_only``, which leaves the user's CUSTOM skills out (an
-    expert's skills). Order is
+    A name several visible skills share resolves by
+    :data:`~app.services.skill_visibility.PRECEDENCE` — the user's own, then
+    a team's, then the platform's, as the worker's ``skill_repository``
+    orders them — unless ``official_only``, which leaves out all but the
+    OFFICIAL ones (an expert's skills). Order is
     preserved from the request so the worker's reminder lists skills in
     the order the user picked them.
     """
@@ -593,22 +596,20 @@ async def filter_invokable_skills(
     # the snapshot list and the LLM reminder.
     requested_unique = list(dict.fromkeys(requested))
 
-    stmt = select(Skill.id, Skill.name, Skill.bundle_key, Skill.user_id).where(
-        Skill.name.in_(requested_unique),
-        Skill.status == SkillStatus.PUBLISHED,
-        Skill.origin == SkillOrigin.OFFICIAL
-        if official_only
-        else (Skill.user_id == user_id) | (Skill.origin == SkillOrigin.OFFICIAL),
+    stmt = (
+        select(Skill.id, Skill.name, Skill.bundle_key)
+        .where(
+            Skill.name.in_(requested_unique),
+            Skill.status == SkillStatus.PUBLISHED,
+            Skill.origin == SkillOrigin.OFFICIAL if official_only else visible_to(user_id),
+        )
+        .order_by(*PRECEDENCE)
     )
     result = await db.execute(stmt)
-    # CUSTOM-wins: keep the row owned by this user when both a CUSTOM
-    # and an OFFICIAL skill of the same name pass the filter.
+    # The first row of a name is the one that wins it.
     by_name: dict[str, dict[str, str | int]] = {}
-    for skill_id, name, bundle_key, row_user_id in result.all():
-        snapshot = {"id": skill_id, "name": name, "bundle_key": bundle_key}
-        existing = by_name.get(name)
-        if existing is None or row_user_id is not None:
-            by_name[name] = snapshot
+    for skill_id, name, bundle_key in result.all():
+        by_name.setdefault(name, {"id": skill_id, "name": name, "bundle_key": bundle_key})
     return [by_name[name] for name in requested_unique if name in by_name]
 
 
