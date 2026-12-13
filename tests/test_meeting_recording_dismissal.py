@@ -1,5 +1,5 @@
-"""Dismissing a failed recording: only a failure goes, and its upload is let
-go only once the row's deletion is committed."""
+"""Dismissing a recording: only a failed one or a live one still recording
+goes, and its upload is let go only once the row's deletion is committed."""
 
 import uuid
 from types import SimpleNamespace
@@ -30,10 +30,8 @@ def owned(monkeypatch):
     return arrange
 
 
-@pytest.mark.parametrize(
-    "status", [RecordingStatus.RECORDING, RecordingStatus.ARCHIVING, RecordingStatus.ARCHIVED]
-)
-async def test_only_a_failed_recording_can_be_dismissed(owned, status) -> None:
+@pytest.mark.parametrize("status", [RecordingStatus.ARCHIVING, RecordingStatus.ARCHIVED])
+async def test_a_recording_on_its_way_to_meeting_cannot_be_dismissed(owned, status) -> None:
     owned(_row(status))
     db = AsyncMock()
 

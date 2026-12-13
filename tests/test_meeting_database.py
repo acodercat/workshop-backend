@@ -214,9 +214,10 @@ async def test_the_list_holds_what_is_not_yet_a_meeting_newest_first() -> None:
     ]
 
 
-async def test_a_dismissed_recording_takes_its_audio_with_it() -> None:
+@pytest.mark.parametrize("status", [RecordingStatus.FAILED, RecordingStatus.RECORDING])
+async def test_a_dismissed_recording_takes_its_audio_with_it(status: RecordingStatus) -> None:
     user_id = (await _sign_in(_provider(f"dismiss-{uuid.uuid4()}"))).user.id
-    recording_id = await _recording(user_id, RecordingStatus.FAILED)
+    recording_id = await _recording(user_id, status)
     async with AsyncSessionLocal() as db:
         db.add(MeetingRecordingWindow(recording_id=recording_id, seq=0, pcm=b"\x00\x00"))
         await db.commit()

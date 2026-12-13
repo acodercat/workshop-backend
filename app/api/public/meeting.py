@@ -535,8 +535,8 @@ async def dismiss_recording(
     principal: Principal = Depends(authenticate_session),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a failed recording, then its upload. Any other is
-    ``recording_conflict``."""
+    """Delete a failed recording, then its upload, or discard a live one
+    still recording. Any other is ``recording_conflict``."""
     media_key = await recordings.dismiss(db, principal.user.id, recording_id)
     await db.commit()
     if media_key:

@@ -1,10 +1,11 @@
 """Making recordings — live or uploaded — that are archived to Meeting.
 
 The request-side half: starting a live recording, taking its audio and
-caption lines, reopening its caption stream, closing it, registering an
-upload, retrying or dismissing a failure, and reading a recording's state
-or the list of those still on their way. Handing the closed recording to
-Meeting is the background half, :mod:`app.workers.meeting_archiver`.
+caption lines, reopening its caption stream, closing or discarding it,
+registering an upload, retrying or dismissing a failure, and reading a
+recording's state or the list of those still on their way. Handing the
+closed recording to Meeting is the background half,
+:mod:`app.workers.meeting_archiver`.
 
 The caller commits. Two functions end the transaction themselves, because
 they call Meeting afterwards and a pooled connection must not idle in a
@@ -386,13 +387,14 @@ async def retry(
 
 
 async def dismiss(db: AsyncSession, user_id: int, recording_id: str) -> str | None:
-    """Delete a failed recording — the user giving up on it, retryable or
-    not. Its windows and lines go with it (``ON DELETE CASCADE``). Returns
-    its uploaded object's key, for the caller to :func:`release_upload`
-    after the commit."""
+    """Delete a recording the user gives up on: a failed one, retryable or
+    not, or a live one still recording, discarded rather than saved. Its
+    windows and lines go with it (``ON DELETE CASCADE``). Returns its
+    uploaded object's key, for the caller to :func:`release_upload` after
+    the commit."""
     row = await owned(db, user_id, recording_id, for_update=True)
-    if row.status != RecordingStatus.FAILED:
-        raise RecordingConflictError("Only a failed recording can be dismissed.")
+    if row.status not in (RecordingStatus.FAILED, RecordingStatus.RECORDING):
+        raise RecordingConflictError("Only a failed or live recording can be dismissed.")
     media_key = row.media_key
     await db.delete(row)
     await db.flush()
