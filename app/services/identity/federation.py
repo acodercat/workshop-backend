@@ -7,16 +7,35 @@ address, and an account found by one would follow it to its next holder.
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.email import normalize_email
 from app.models.user import User
 from app.models.user_identity import UserIdentity
 from app.services.identity.provider import ExternalIdentity
 from app.services.identity.provisioning import provision_user
 
 logger = logging.getLogger(__name__)
+
+
+async def is_registered_email(db: AsyncSession, *, email: str, provider: str, issuer: str) -> bool:
+    """Only suppress registration mail for an address known to this deployment.
+
+    The local email is a snapshot, never a key for resolving sign-ins.
+    """
+    registered = (
+        select(User.id)
+        .join(UserIdentity, UserIdentity.user_id == User.id)
+        .where(
+            UserIdentity.provider == provider,
+            UserIdentity.issuer == issuer,
+            func.lower(func.trim(User.email)) == normalize_email(email),
+        )
+        .exists()
+    )
+    return bool(await db.scalar(select(registered)))
 
 
 async def _find(db: AsyncSession, identity: ExternalIdentity) -> tuple[UserIdentity, User] | None:
