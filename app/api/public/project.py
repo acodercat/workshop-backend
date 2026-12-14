@@ -403,8 +403,9 @@ async def add_project_file(
     """Add an upload, one of the caller's session files or a library file
     they may open to the project. Editors only.
 
-    A name the project already has becomes its next version; the same file
-    again is answered with the version it is, 200, and no activity. The project
+    An occupied name requires an explicit replacement or a numbered copy;
+    the same object under the same name is answered with the version it is,
+    200, and no activity. The project
     is locked for the whole add, which includes two round trips to object
     storage; a concurrent add to the same project waits that long, which
     is the price of an exact version and cap.

@@ -760,6 +760,30 @@ class ProjectFileLimitError(AppError):
         )
 
 
+class ProjectFileNameConflictError(AppError):
+    """The live version of this name was not chosen for replacement."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_file_name_conflict"
+
+    def __init__(self, filename: str, current_file_id: int, suggested_filename: str) -> None:
+        super().__init__(
+            "The project has a file by this name.",
+            details={
+                "filename": filename,
+                "current_file_id": current_file_id,
+                "suggested_filename": suggested_filename,
+            },
+        )
+
+
+class ProjectFileReplaceChangedError(AppError):
+    """The version chosen for replacement disappeared before the save."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_file_replace_changed"
+
+
 # ── Teams ───────────────────────────────────────────────────────────────────
 
 

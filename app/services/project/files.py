@@ -20,7 +20,13 @@ from sqlalchemy import Select, distinct, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.errors import ProjectFileLimitError, ProjectFileNotFoundError
+from app.common.filenames import numbered_name
+from app.errors import (
+    ProjectFileLimitError,
+    ProjectFileNameConflictError,
+    ProjectFileNotFoundError,
+    ProjectFileReplaceChangedError,
+)
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
 from app.schemas.project import ProjectFileSource
@@ -72,8 +78,9 @@ async def get(db: AsyncSession, project_id: uuid.UUID, file_id: int) -> ProjectF
 async def add(
     db: AsyncSession, project: Project, body: ProjectFileSource, *, user_id: int
 ) -> tuple[ProjectFile, bool]:
-    """Add a file to the project for ``user_id``, as a new name or the next
-    version of one, and say whether it was added. The source is checked
+    """Add a file to the project for ``user_id`` and say whether it was added.
+    A taken name requires an explicit choice: a numbered name for the new
+    file or a new version of the row the caller saw. The source is checked
     against them, and the file counts against their upload quota.
 
     The same file again — the current version of its name already holds
@@ -114,6 +121,14 @@ async def add(
     current = await _current(db, project.id, file.filename)
     if current is not None and current.file_key == file.file_key:
         return current, False
+    if current is None:
+        if body.replace_file_id is not None:
+            raise ProjectFileReplaceChangedError("The chosen project file no longer exists.")
+    elif body.keep_both or body.replace_file_id != current.id:
+        suggested = await _numbered_filename(db, project.id, file.filename)
+        if not body.keep_both:
+            raise ProjectFileNameConflictError(file.filename, current.id, suggested)
+        file.filename = suggested
     await _assert_headroom(db, project.id, file.filename)
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
@@ -158,6 +173,16 @@ async def _current(db: AsyncSession, project_id: uuid.UUID, filename: str) -> Pr
         .order_by(ProjectFile.version.desc())
         .limit(1)
     )
+
+
+async def _numbered_filename(db: AsyncSession, project_id: uuid.UUID, filename: str) -> str:
+    """First free numbered name under the same project lock as the write."""
+    taken = await db.scalars(
+        select(ProjectFile.filename)
+        .where(ProjectFile.project_id == project_id, ProjectFile.deleted_at.is_(None))
+        .distinct()
+    )
+    return numbered_name(filename, set(taken), start=1)
 
 
 async def _assert_headroom(db: AsyncSession, project_id: uuid.UUID, filename: str) -> None:

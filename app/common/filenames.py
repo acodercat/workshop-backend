@@ -57,15 +57,15 @@ def fit_filename(filename: str) -> str:
     return f"{stem[: _MAX_FILENAME_LENGTH - len(extension) - 1]}.{extension}"
 
 
-def numbered_name(filename: str, taken: Collection[str]) -> str:
+def numbered_name(filename: str, taken: Collection[str], *, start: int = 2) -> str:
     """``filename`` while ``taken`` has no such name, else the first of
-    ``name (2).ext``, ``name (3).ext``, … it has not: the number goes before
+    ``name (start).ext``, … it has not: the number goes before
     the extension, and the name is cut to the column as :func:`fit_filename`
     cuts it."""
     if filename not in taken:
         return filename
     stem, extension = _numbering_parts(filename)
-    number = 2
+    number = start
     while True:
         suffix = f" ({number}){extension}"
         candidate = stem[: _MAX_FILENAME_LENGTH - len(suffix)] + suffix

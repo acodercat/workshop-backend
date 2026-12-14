@@ -140,15 +140,20 @@ class LibraryFileRef(BaseModel):
 
 class ProjectFileSource(FileSource):
     """Body of ``POST /api/projects/{id}/files``: :class:`FileSource`'s two
-    sources, or a library file. Exactly one."""
+    sources, or a library file. Exactly one. A name conflict requires
+    either numbering the incoming file or replacing the exact live row."""
 
     library_file: LibraryFileRef | None = None
+    keep_both: bool = False
+    replace_file_id: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> "ProjectFileSource":
         given = [self.upload, self.session_file, self.library_file]
         if sum(source is not None for source in given) != 1:
             raise ValueError("Give exactly one of upload, session_file or library_file")
+        if self.keep_both and self.replace_file_id is not None:
+            raise ValueError("Choose either keep_both or replace_file_id")
         return self
 
 
