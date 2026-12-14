@@ -1,9 +1,10 @@
 """A project's members, and the invitations that add them.
 
 Who may do what is :mod:`app.services.project.access`; this module changes
-who is in the project. Every change that could leave a project without an
-owner runs on a project row the endpoint has locked ``FOR UPDATE``, so two
-owners demoting each other at once cannot both pass the check. Nothing here
+who is in the project. Every such change runs on a project row locked
+``FOR UPDATE`` — by the endpoint for an owner's changes, by :func:`accept`
+for a join — so two owners demoting each other at once cannot both pass the
+owner check, nor many people opening one link the size cap. Nothing here
 commits; the caller owns the transaction.
 """
 
@@ -13,22 +14,29 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
-from app.errors import ProjectInvitationInvalidError, ProjectLastOwnerError
+from app.errors import (
+    ProjectInvitationInvalidError,
+    ProjectLastOwnerError,
+    ProjectMemberLimitError,
+)
 from app.models.project import Project
 from app.models.project_invitation import INVITATION_LIFETIME, ProjectInvitation
 from app.models.project_member import ProjectMember, ProjectRole
 from app.models.user import User
 from app.schemas.project import (
     InvitationStatus,
+    ProjectInvitationPreview,
     ProjectInvitationResponse,
     ProjectMemberResponse,
 )
 
-# What the invitation history shows. Older ones are spent or expired, and
+# How many people one project may hold, as a team: a link anyone may use
+# needs a bound, and the member list is read whole.
+MAX_MEMBERS_PER_PROJECT = 500
+
+# What the invitation history shows. Older ones are revoked or expired, and
 # nothing can be done with them.
 _INVITATIONS_SHOWN = 50
 
@@ -97,14 +105,13 @@ async def remove(db: AsyncSession, member: ProjectMember) -> None:
 
 
 async def _revoke_invitations_by(db: AsyncSession, member: ProjectMember) -> None:
-    """Revoke the unused invitations ``member`` created: a link is an owner
+    """Revoke the invitations ``member`` created: a link is an owner
     vouching for whoever holds it, and they no longer can."""
     await db.execute(
         update(ProjectInvitation)
         .where(
             ProjectInvitation.project_id == member.project_id,
             ProjectInvitation.created_by == member.user_id,
-            ProjectInvitation.accepted_at.is_(None),
             ProjectInvitation.revoked_at.is_(None),
         )
         .values(revoked_at=func.now())
@@ -126,33 +133,29 @@ def _token_hash(token: str) -> str:
 
 
 def invitation_status(invitation: ProjectInvitation, now: datetime) -> InvitationStatus:
-    if invitation.accepted_at is not None:
-        return InvitationStatus.ACCEPTED
     if invitation.revoked_at is not None:
         return InvitationStatus.REVOKED
     if invitation.expires_at <= now:
         return InvitationStatus.EXPIRED
-    return InvitationStatus.PENDING
+    return InvitationStatus.ACTIVE
 
 
-def invitation_response(
-    invitation: ProjectInvitation, accepted_by_name: str | None, now: datetime
-) -> ProjectInvitationResponse:
+def invitation_response(invitation: ProjectInvitation, now: datetime) -> ProjectInvitationResponse:
     return ProjectInvitationResponse(
         id=invitation.id,
         role=invitation.role,
         status=invitation_status(invitation, now),
         created_at=invitation.created_at,
         expires_at=invitation.expires_at,
-        accepted_by_name=accepted_by_name,
+        use_count=invitation.use_count,
     )
 
 
 async def create_invitation(
     db: AsyncSession, *, project_id: uuid.UUID, role: ProjectRole, created_by: int
 ) -> tuple[ProjectInvitation, str]:
-    """A new single-use invitation, and its token — the only time the token
-    exists outside the link."""
+    """A new invitation, and its token — the only time the token exists
+    outside the link."""
     token = secrets.token_urlsafe(32)
     invitation = ProjectInvitation(
         project_id=project_id,
@@ -171,16 +174,14 @@ async def list_invitations(
     db: AsyncSession, project_id: uuid.UUID
 ) -> list[ProjectInvitationResponse]:
     """The project's latest invitations, newest first."""
-    accepter = aliased(User)
-    rows = await db.execute(
-        select(ProjectInvitation, accepter.name)
-        .outerjoin(accepter, accepter.id == ProjectInvitation.accepted_by)
+    invitations = await db.scalars(
+        select(ProjectInvitation)
         .where(ProjectInvitation.project_id == project_id)
         .order_by(ProjectInvitation.created_at.desc())
         .limit(_INVITATIONS_SHOWN)
     )
     now = datetime.now(UTC)
-    return [invitation_response(invitation, name, now) for invitation, name in rows.tuples()]
+    return [invitation_response(invitation, now) for invitation in invitations]
 
 
 async def get_invitation(
@@ -193,58 +194,76 @@ async def get_invitation(
     )
 
 
+async def _usable_invitation(
+    db: AsyncSession, token: str, *, for_update: bool = False
+) -> tuple[ProjectInvitation, Project]:
+    """The invitation ``token`` is for, with its project. Raises
+    :class:`~app.errors.ProjectInvitationInvalidError` for a token that is
+    unknown, revoked or expired, or for a deleted project — whoever opens
+    it. ``for_update`` takes the project's lock, and the invitation's: a
+    locked row is read again once the lock is had, so a join counts on the
+    latest count and sees a revoke made while it waited."""
+    query = (
+        select(ProjectInvitation, Project)
+        .join(Project, Project.id == ProjectInvitation.project_id)
+        .where(ProjectInvitation.token_hash == _token_hash(token), Project.deleted_at.is_(None))
+    )
+    if for_update:
+        query = query.with_for_update(of=(Project, ProjectInvitation))
+    row = (await db.execute(query)).one_or_none()
+    if row is None:
+        raise ProjectInvitationInvalidError("The invitation cannot be used.")
+    invitation, project = row
+    if invitation_status(invitation, datetime.now(UTC)) is not InvitationStatus.ACTIVE:
+        raise ProjectInvitationInvalidError("The invitation cannot be used.")
+    return invitation, project
+
+
+async def preview_invitation(
+    db: AsyncSession, *, token: str, user_id: int
+) -> ProjectInvitationPreview:
+    """What the invitation offers ``user_id``, for them to decide on before
+    joining. Raises as :func:`_usable_invitation` does."""
+    invitation, project = await _usable_invitation(db, token)
+    inviter = (
+        await db.get(User, invitation.created_by) if invitation.created_by is not None else None
+    )
+    membership = await db.get(ProjectMember, (project.id, user_id))
+    return ProjectInvitationPreview(
+        project_id=project.id,
+        project_name=project.name,
+        role=invitation.role,
+        inviter_name=inviter.name if inviter else None,
+        member=membership is not None,
+    )
+
+
 async def accept(
     db: AsyncSession, *, token: str, user_id: int
 ) -> tuple[uuid.UUID, ProjectRole, bool]:
     """Join the project an invitation is for: its id, the caller's role in
     it, and whether they joined just now.
 
-    Raises :class:`~app.errors.ProjectInvitationInvalidError` for a token
-    that is unknown, used, revoked or expired, or for a deleted project —
-    whoever opens it. Someone already a member keeps their role (a link is
-    not a way to lower anyone), and the invitation stays unused, so whoever
-    it was meant for can still open it.
-
-    Locks the invitation, so two people opening one link at once cannot
-    both join; the insert does nothing on a membership that already exists,
-    so the same person joining twice at once (two links) cannot fail on
-    the key either.
+    Raises as :func:`_usable_invitation` does, and
+    :class:`~app.errors.ProjectMemberLimitError` for a full project. Someone
+    already a member keeps their role (a link is not a way to lower anyone)
+    and is not counted as joining.
     """
-    row = (
-        await db.execute(
-            select(ProjectInvitation, Project)
-            .join(Project, Project.id == ProjectInvitation.project_id)
-            .where(
-                ProjectInvitation.token_hash == _token_hash(token),
-                Project.deleted_at.is_(None),
-            )
-            .with_for_update(of=ProjectInvitation)
+    invitation, project = await _usable_invitation(db, token, for_update=True)
+    current = await db.scalar(
+        select(ProjectMember.role).where(
+            ProjectMember.project_id == project.id, ProjectMember.user_id == user_id
         )
-    ).one_or_none()
-    if row is None:
-        raise ProjectInvitationInvalidError("The invitation cannot be used.")
-    invitation, project = row[0], row[1]
-    if invitation_status(invitation, datetime.now(UTC)) != InvitationStatus.PENDING:
-        raise ProjectInvitationInvalidError("The invitation cannot be used.")
-    joined = await db.scalar(
-        insert(ProjectMember)
-        .values(project_id=project.id, user_id=user_id, role=invitation.role)
-        .on_conflict_do_nothing(index_elements=["project_id", "user_id"])
-        .returning(ProjectMember.role)
     )
-    if joined is None:
-        # Already a member: the conflicting row is committed by now (the
-        # insert waits out an open one), so this statement sees it.
-        existing = await db.execute(
-            select(ProjectMember.role).where(
-                ProjectMember.project_id == project.id, ProjectMember.user_id == user_id
-            )
-        )
-        return project.id, existing.scalar_one(), False
-    invitation.accepted_by = user_id
-    invitation.accepted_at = func.now()
+    if current is not None:
+        return project.id, current, False
+    members = await db.scalar(select(func.count()).where(ProjectMember.project_id == project.id))
+    if (members or 0) >= MAX_MEMBERS_PER_PROJECT:
+        raise ProjectMemberLimitError(MAX_MEMBERS_PER_PROJECT)
+    db.add(ProjectMember(project_id=project.id, user_id=user_id, role=invitation.role))
+    invitation.use_count += 1
     await db.flush()
-    return project.id, joined, True
+    return project.id, invitation.role, True
 
 
 async def unpin_for_everyone(db: AsyncSession, project_id: uuid.UUID) -> None:

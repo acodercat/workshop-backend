@@ -167,8 +167,10 @@ class ProjectMemberUpdate(BaseModel):
 
 
 class InvitationStatus(StrEnum):
-    PENDING = "PENDING"
-    ACCEPTED = "ACCEPTED"
+    """Derived from the row, never stored: a link is usable until it
+    expires or is revoked."""
+
+    ACTIVE = "ACTIVE"
     REVOKED = "REVOKED"
     EXPIRED = "EXPIRED"
 
@@ -186,7 +188,8 @@ class ProjectInvitationResponse(BaseModel):
     status: InvitationStatus
     created_at: datetime
     expires_at: datetime
-    accepted_by_name: str | None
+    # How many joined through it.
+    use_count: int
 
 
 class ProjectInvitationCreated(BaseModel):
@@ -197,15 +200,30 @@ class ProjectInvitationCreated(BaseModel):
     token: str
 
 
-class ProjectInvitationAccept(BaseModel):
+class ProjectInvitationToken(BaseModel):
+    """Body of ``POST /api/project-invitations/preview`` and ``…/accept``.
+    In a body rather than the address, which access logs keep."""
+
     token: str = Field(..., min_length=1, max_length=200)
+
+
+class ProjectInvitationPreview(BaseModel):
+    """What an invitation link offers, shown before joining."""
+
+    project_id: UUID
+    project_name: str
+    role: ProjectRole
+    # ``None`` once the inviter's account is gone.
+    inviter_name: str | None
+    # Already in the project: joining changes nothing.
+    member: bool
 
 
 class ProjectInvitationAccepted(BaseModel):
     project_id: UUID
     role: ProjectRole
-    # False for someone already a member: nothing changed, the link is
-    # left unused.
+    # False for someone already a member: nothing changed, and they are not
+    # counted as joining through the link.
     joined: bool
 
 

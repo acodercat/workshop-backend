@@ -676,13 +676,23 @@ class ProjectInvitationNotFoundError(AppError):
 
 
 class ProjectInvitationInvalidError(AppError):
-    """The invitation link cannot be used: unknown, expired, already used
-    or revoked. One answer for all four — the link is a credential, and
-    which of them it is tells its holder nothing they can act on but asking
-    the owner for a new one."""
+    """The invitation link cannot be used: unknown, expired or revoked.
+    One answer for all three — the link is a credential, and which of them
+    it is tells its holder nothing they can act on but asking the owner for
+    a new one."""
 
     status_code = status.HTTP_410_GONE
     error_type = "project_invitation_invalid"
+
+
+class ProjectMemberLimitError(AppError):
+    """The project already has the most members it may."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "project_member_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} members per project.", details={"limit": limit})
 
 
 class ProjectWorkItemNotFoundError(AppError):

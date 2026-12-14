@@ -2,8 +2,8 @@
 
 An owner mints one for a role; everyone who opens it, signed in, joins the
 team as that role — the way to add people who have no account yet, since
-adding by email needs one. Unlike a project's it is not single use: one
-link is sent to a group. So it is a bearer credential anyone it is
+adding by email needs one. It is not single use: one link is sent to a
+group. So it is a bearer credential anyone it is
 forwarded to holds, and is bounded by :data:`INVITATION_LIFETIME` and by
 its owner revoking it.
 
