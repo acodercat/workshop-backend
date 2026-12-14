@@ -6,6 +6,7 @@ sign-in first) and the bulk insert are SQL a fake cannot check, so these run
 against a scratch database (``RUN_DB_TESTS=1``).
 """
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -334,6 +335,19 @@ async def test_one_link_adds_everyone_who_opens_it(make_user) -> None:
         )
     [listed] = await _invitations(owner, created.id)
     assert (listed.status, listed.use_count) == (TeamInvitationStatus.ACTIVE, 2)
+
+
+async def test_people_opening_one_link_at_once_are_each_counted(make_user) -> None:
+    owner = await make_user(_address("owner17"))
+    people = [await make_user() for _ in range(5)]
+    created = await _create(owner)
+    invited = await _invite(owner, created.id)
+
+    # Each join waits on the one before it and counts on what it wrote.
+    await asyncio.gather(*(_accept(person, invited.token) for person in people))
+
+    [listed] = await _invitations(owner, created.id)
+    assert listed.use_count == len(people)
 
 
 async def test_a_member_opening_a_link_keeps_their_role_and_is_not_counted(make_user) -> None:

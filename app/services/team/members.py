@@ -272,14 +272,16 @@ async def _usable_invitation(
     """The invitation ``token`` is for, with its team. Raises
     :class:`~app.errors.TeamInvitationInvalidError` for a token that is
     unknown, revoked or expired, or for a deleted team — whoever opens it.
-    ``for_update`` takes the team's lock."""
+    ``for_update`` takes the team's lock, and the invitation's: a locked row
+    is read again once the lock is had, so a join counts on the latest count
+    and sees a revoke made while it waited."""
     query = (
         select(TeamInvitation, Team)
         .join(Team, Team.id == TeamInvitation.team_id)
         .where(TeamInvitation.token_hash == _token_hash(token), Team.deleted_at.is_(None))
     )
     if for_update:
-        query = query.with_for_update(of=Team)
+        query = query.with_for_update(of=(Team, TeamInvitation))
     row = (await db.execute(query)).one_or_none()
     if row is None:
         raise TeamInvitationInvalidError("The invitation cannot be used.")
