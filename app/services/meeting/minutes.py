@@ -37,7 +37,7 @@ from app.integrations.meeting.output import OutputEmpty, OutputError, OutputInco
 from app.integrations.meeting.records import MeetingRecord
 from app.integrations.meeting.transport import MeetingRefused, MeetingUnavailable
 from app.models.meeting_settings import MinutesSource
-from app.schemas.meeting import GeneratedText, Minutes, MinutesLanguage
+from app.schemas.meeting import Minutes, MinutesDraft, MinutesLanguage
 from app.schemas.meeting_library import TemplateDraft
 from app.services.generation import (
     Finished,
@@ -176,7 +176,7 @@ def _stream_with_model(
 ) -> AsyncGenerator[str, None]:
     return stream_completion(
         model,
-        instructions=writing_prompt(),
+        instructions=writing_prompt(template.output_language),
         material={
             "meeting": {
                 "title": record.title,
@@ -364,7 +364,7 @@ async def stream_draft(
     remote_id: str,
     *,
     template: TemplateDraft | None,
-) -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
+) -> AsyncGenerator[GenerationEvent[MinutesDraft], None]:
     """Draft minutes for the user to review and, if they want, save.
 
     To a template, the model writes them. Without one, whoever the settings
@@ -375,8 +375,11 @@ async def stream_draft(
     current = await settings.read(db)
     yield Started()
 
-    def by_model(draft: TemplateDraft) -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
-        return text_events(_stream_with_model(current.model, record, draft), _as_draft)
+    def by_model(draft: TemplateDraft) -> AsyncGenerator[GenerationEvent[MinutesDraft], None]:
+        return text_events(
+            _stream_with_model(current.model, record, draft),
+            lambda content: MinutesDraft(content=content, language=draft.output_language),
+        )
 
     if template is not None:
         async with aclosing(by_model(template)) as events:
@@ -384,8 +387,11 @@ async def stream_draft(
                 yield event
         return
 
-    def by_meeting() -> AsyncGenerator[GenerationEvent[GeneratedText], None]:
-        return text_events(ctx.meetings.stream_overview(ctx.actor, remote_id), _as_draft)
+    def by_meeting() -> AsyncGenerator[GenerationEvent[MinutesDraft], None]:
+        return text_events(
+            ctx.meetings.stream_overview(ctx.actor, remote_id),
+            lambda content: MinutesDraft(content=content, language="tc"),
+        )
 
     async with aclosing(
         _stream_by_source(
@@ -394,7 +400,3 @@ async def stream_draft(
     ) as events:
         async for event in events:
             yield event
-
-
-def _as_draft(content: str) -> GeneratedText:
-    return GeneratedText(content=content)

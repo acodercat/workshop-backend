@@ -28,12 +28,18 @@ _Name = Annotated[
 ]
 
 
+# The languages Meeting stores: Traditional Chinese, Simplified Chinese, English.
+MinutesLanguage = Literal["tc", "sc", "en"]
+
+
 class TemplateOptions(BaseModel):
     """How the model should write to a template. Strict: an unknown option
     is a client bug, not something to store and ignore."""
 
     model_config = ConfigDict(extra="forbid")
 
+    # Copied and exported with the template. Older drafts default to Traditional.
+    output_language: MinutesLanguage | None = None
     tone: Annotated[str, StringConstraints(max_length=TONE_MAX_CHARS)] | None = None
     missing: Annotated[str, StringConstraints(max_length=40)] | None = None
     instructions: Annotated[str, StringConstraints(max_length=INSTRUCTIONS_MAX_CHARS)] | None = None
@@ -59,6 +65,10 @@ class TemplateDraft(BaseModel):
     description: Annotated[str, StringConstraints(max_length=DESCRIPTION_MAX_CHARS)] = ""
     sections: Annotated[list[_Name], Field(min_length=1, max_length=MAX_SECTIONS)]
     options: TemplateOptions = TemplateOptions()
+
+    @property
+    def output_language(self) -> MinutesLanguage:
+        return self.options.output_language or "tc"
 
     @model_validator(mode="after")
     def _guidance_per_section(self) -> "TemplateDraft":

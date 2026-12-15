@@ -13,7 +13,7 @@ from app.errors import (
     MeetingSessionExpiredError,
 )
 from app.models.meeting_settings import MinutesSource
-from app.schemas.meeting import GeneratedText
+from app.schemas.meeting import MinutesDraft, MinutesDraftRequest
 from app.services.generation import (
     Finished,
     GenerationEvent,
@@ -21,7 +21,7 @@ from app.services.generation import (
     TextChunk,
     TextRestarted,
 )
-from app.services.meeting import hosted, minutes
+from app.services.meeting import hosted, minutes, templates
 from app.services.meeting.settings import CurrentSettings
 from tests.meeting_fakes import FakeMeeting, library_holding, meeting_context_for
 
@@ -258,8 +258,49 @@ async def test_auto_restarts_with_the_model_when_meeting_fails_mid_way(monkeypat
         TextRestarted(),
         TextChunk("from "),
         TextChunk("the model"),
-        Finished(GeneratedText(content="from the model")),
+        Finished(MinutesDraft(content="from the model", language="tc")),
     ]
+
+
+@pytest.mark.parametrize(
+    ("locale", "language", "prompt", "heading"),
+    [
+        ("zh-HK", "tc", "繁体中文", "會議概覽"),
+        ("zh-CN", "sc", "简体中文", "会议概览"),
+        ("en-US", "en", "英文", "Meeting Overview"),
+    ],
+)
+async def test_localized_draft_uses_preview_language_and_saves_to_its_slot(
+    monkeypatch, locale, language, prompt, heading
+) -> None:
+    _source(monkeypatch, MinutesSource.SYSTEM)
+    monkeypatch.setattr(templates, "_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(templates, "_default_id", AsyncMock(return_value="public-general"))
+    public = (await templates.list_templates(AsyncMock(), 1, locale)).public[0]
+    request = MinutesDraftRequest.model_validate({"template": public.model_dump()})
+    writer = _model_writes(monkeypatch, f"## {heading}")
+    fake = FakeMeeting()
+    async with meeting_context_for(fake) as ctx:
+        events = await _events(
+            minutes.stream_draft(ctx, AsyncMock(), "m1", template=request.template)
+        )
+        draft = events[-1].result
+        assert draft == MinutesDraft(language=language, content=f"## {heading}")
+        assert prompt in writer.call_args.kwargs["instructions"]
+        assert writer.call_args.kwargs["material"]["template"]["sections"] == public.sections
+        assert not fake.writes
+        before = await hosted.read(ctx, "m1")
+        await hosted.save_minutes(
+            ctx,
+            "m1",
+            content=draft.content,
+            revision=before.revision,
+            language=None if draft.language == "tc" else draft.language,
+        )
+        after = await hosted.read(ctx, "m1")
+        assert getattr(after.overviews, language) == draft.content
+        if language != "tc":
+            assert after.overviews.tc == before.overviews.tc
 
 
 async def test_system_source_writes_and_stores_minutes_with_the_model(monkeypatch) -> None:

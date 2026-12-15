@@ -26,14 +26,9 @@ from app.schemas.meeting_library import (
     TemplateDraft,
     TemplatePreview,
 )
-from app.services.meeting import template_import
+from app.services.meeting import template_import, templates
 from app.services.meeting.template_import import _MAX_PDF_PAGES, _pdf_text, import_template
-from app.services.meeting.templates import (
-    builtin_draft,
-    builtin_templates,
-    copy_title,
-    writing_prompt,
-)
+from app.services.meeting.templates import copy_title
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
@@ -380,17 +375,86 @@ async def test_unacceptable_uploads(name, data, error) -> None:
         await _import(name, data)
 
 
-def test_every_builtin_template_is_a_valid_draft() -> None:
-    for template in builtin_templates():
-        assert builtin_draft(template["id"]) is not None
+@pytest.mark.parametrize(
+    ("locale", "language", "titles", "headings", "owner", "instruction"),
+    [
+        (
+            "zh-HK",
+            "tc",
+            ["通用會議概要", "決策與行動"],
+            ["會議概覽", "會議背景"],
+            "負責人",
+            "正文使用繁體中文。",
+        ),
+        (
+            "zh-CN",
+            "sc",
+            ["通用会议概要", "决策与行动"],
+            ["会议概览", "会议背景"],
+            "负责人",
+            "正文使用简体中文。",
+        ),
+        (
+            "en-US",
+            "en",
+            ["General meeting summary", "Decisions and actions"],
+            ["Meeting Overview", "Meeting Background"],
+            "Owner",
+            "Write the body in English.",
+        ),
+    ],
+)
+async def test_public_templates_follow_locale(
+    locale, language, titles, headings, owner, instruction, monkeypatch
+) -> None:
+    monkeypatch.setattr(templates, "_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(templates, "_default_id", AsyncMock(return_value="public-decision"))
+    db = AsyncMock()
+    public = (await templates.list_templates(db, 1, locale)).public
+    assert [item.id for item in public] == ["public-general", "public-decision"]
+    assert [item.is_default for item in public] == [False, True]
+    assert [item.title for item in public] == titles
+    assert [item.sections[0] for item in public] == headings
+    assert "[L" not in templates.writing_prompt(language)
+    for item, count in zip(public, [5, 4], strict=True):
+        assert item.options.output_language == language
+        assert item.options.instructions.endswith(instruction)
+        assert len(item.sections) == len(item.options.section_guidance) == count
+        assert all("[L" not in text for text in item.options.section_guidance)
+        assert item.options.table_fields[1] == owner
+        assert item.description and item.options.tone
+        assert item.options.missing
+        if locale == "en-US":
+            assert not any("\u4e00" <= ch <= "\u9fff" for ch in item.model_dump_json())
 
 
-def test_minutes_prompt_and_builtins_do_not_request_line_citations() -> None:
-    assert "[L" not in writing_prompt()
-    for template in builtin_templates():
-        guidance = template.get("options", {}).get("section_guidance") or []
-        for item in guidance:
-            assert "[L" not in item
+async def test_public_copy_freezes_the_selected_locale(monkeypatch) -> None:
+    db = AsyncMock()
+    db.scalars.return_value = []
+    create = AsyncMock()
+    monkeypatch.setattr(templates, "create", create)
+    await templates.copy(db, 1, "public-decision", "en-US")
+    copied = create.await_args.args[2]
+    assert copied.title == "Decisions and actions"
+    assert copied.output_language == "en"
+    assert copied.sections[0] == "Meeting Background"
+
+
+async def test_public_default_is_an_id_not_a_language(monkeypatch) -> None:
+    save = AsyncMock()
+    monkeypatch.setattr(templates, "_save_default", save)
+    db = AsyncMock()
+    selected = await templates.set_default(db, 1, "public-general", "en-US")
+    save.assert_awaited_once_with(db, 1, "public-general")
+    assert selected.is_default and selected.output_language == "en"
+    fallback = await templates.set_default(db, 1, selected.id, "unsupported")
+    assert fallback.output_language == templates.default_draft().output_language == "tc"
+
+
+def test_legacy_templates_and_unrecognized_languages() -> None:
+    assert TemplateDraft(title="t", sections=["a"]).output_language == "tc"
+    with pytest.raises(ValidationError):
+        TemplateDraft(title="t", sections=["a"], options={"output_language": "unknown"})
 
 
 def test_guidance_must_cover_every_section() -> None:

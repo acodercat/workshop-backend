@@ -379,7 +379,7 @@ async def draft_minutes(
 ) -> EventSourceResponse:
     """A draft of the minutes, streamed as it is written
     (:mod:`app.api.generation_stream`); ``done`` carries
-    :class:`GeneratedText`."""
+    :class:`MinutesDraft`."""
     return await generation_response(
         minutes.stream_draft(ctx, db, remote_id, template=body.template)
     )
