@@ -470,6 +470,22 @@ class MessagePageResponse(BaseModel):
     has_more_messages: bool
 
 
+class TurnSummary(BaseModel):
+    """A user message and its one-based position before any search filter."""
+
+    id: int
+    position: int
+    title: str
+    created_at: datetime
+
+
+class TurnPageResponse(BaseModel):
+    """Matching turns before the live tail, newest first."""
+
+    total: int
+    items: list[TurnSummary]
+
+
 class TitleGenerateRequest(BaseModel):
     """Body for ``POST /sessions/titles`` — content of the user's
     first message."""
