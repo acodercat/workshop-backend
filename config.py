@@ -1013,7 +1013,8 @@ class Settings(BaseSettings):
         description="Timeout for one speech_recognize call",
     )
     speech_max_audio_bytes: int = Field(
-        default=2 * 1024 * 1024,
+        # Five minutes of 16 kHz mono PCM16 is 9.6 MB, plus WAV header and timer drift.
+        default=12 * 1024 * 1024,
         gt=0,
         description="Largest dictation clip accepted, in bytes",
     )

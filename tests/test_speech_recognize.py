@@ -80,6 +80,22 @@ async def test_rejects_bad_audio_before_the_provider(
     provider.assert_not_awaited()
 
 
+async def test_default_limit_accepts_five_minutes_of_dictation(
+    monkeypatch: pytest.MonkeyPatch, api: tuple[FastAPI, MagicMock]
+) -> None:
+    limit = Settings.model_fields["speech_max_audio_bytes"].default
+    monkeypatch.setattr(settings, "speech_max_audio_bytes", limit)
+    audio = _wav(b"\x01\x00" * (16_000 * 300))
+    provider = AsyncMock(return_value="transcript")
+    monkeypatch.setattr(speech_api, "transcribe", provider)
+
+    async with _api_client(api[0]) as client:
+        response = await client.post(_ROUTE, content=audio, headers=_WAV_HEADERS)
+
+    assert response.status_code == 200
+    provider.assert_awaited_once_with(audio)
+
+
 async def test_unauthenticated_upload_is_not_read(api: tuple[FastAPI, MagicMock]) -> None:
     app, _ = api
     del app.dependency_overrides[authenticate_and_get_user]
