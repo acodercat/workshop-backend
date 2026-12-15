@@ -281,7 +281,7 @@ async def list_team_invitations(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> list[TeamInvitationResponse]:
-    """The team's latest invitations, newest first. Owners only."""
+    """The team's latest invitations, active ones first. Owners only."""
     team, _ = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER
     )
@@ -298,8 +298,9 @@ async def create_team_invitation(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> TeamInvitationCreated:
     """Mint an invitation link for members or admins, which everyone who
-    opens it may use until it expires or is revoked. Owners only. The
-    token is in this answer and nowhere else."""
+    opens it may use until it expires or is revoked. Owners only; 403
+    ``team_invitation_limit`` at the active-link cap. The token is in this
+    answer and nowhere else."""
     team, _ = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )

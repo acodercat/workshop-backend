@@ -19,6 +19,7 @@ from app.database import AsyncSessionLocal
 from app.errors import (
     TeamAccountNotFoundError,
     TeamInvitationInvalidError,
+    TeamInvitationLimitError,
     TeamLastOwnerError,
     TeamMemberExistsError,
     TeamMemberLimitError,
@@ -474,3 +475,44 @@ async def test_a_link_to_a_full_team_adds_nobody(make_user, monkeypatch) -> None
         await _accept(ola, invited.token)
     [listed] = await _invitations(owner, created.id)
     assert (listed.status, listed.use_count) == (TeamInvitationStatus.ACTIVE, 0)
+
+
+async def test_active_links_are_capped_and_revoking_or_expiry_frees_a_slot(
+    make_user, monkeypatch
+) -> None:
+    owner = await make_user(_address("owner18"))
+    created = await _create(owner)
+    monkeypatch.setattr(team_members, "MAX_ACTIVE_INVITATIONS_PER_TEAM", 2)
+
+    first = await _invite(owner, created.id, TeamRole.MEMBER)
+    second = await _invite(owner, created.id, TeamRole.ADMIN)
+    with pytest.raises(TeamInvitationLimitError):
+        await _invite(owner, created.id, TeamRole.MEMBER)
+
+    async with AsyncSessionLocal() as db:
+        await endpoint.revoke_team_invitation.__wrapped__(
+            request=None,
+            team_id=created.id,
+            invitation_id=first.invitation.id,
+            db=db,
+            current_user=owner,
+        )
+    third = await _invite(owner, created.id, TeamRole.MEMBER)
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(TeamInvitation)
+            .where(TeamInvitation.id == second.invitation.id)
+            .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
+        )
+        await db.commit()
+    fourth = await _invite(owner, created.id, TeamRole.ADMIN)
+
+    listed = await _invitations(owner, created.id)
+    assert [i.id for i in listed[:2]] == [fourth.invitation.id, third.invitation.id]
+    assert [i.status for i in listed] == [
+        TeamInvitationStatus.ACTIVE,
+        TeamInvitationStatus.ACTIVE,
+        TeamInvitationStatus.EXPIRED,
+        TeamInvitationStatus.REVOKED,
+    ]

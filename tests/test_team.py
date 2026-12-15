@@ -16,11 +16,13 @@ from pydantic import ValidationError
 from app.api.public import team as endpoint
 from app.errors import (
     TeamCreationNotAllowedError,
+    TeamInvitationLimitError,
     TeamLastOwnerError,
     TeamNotFoundError,
     TeamPermissionError,
 )
 from app.models.team import Team
+from app.models.team_invitation import TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
 from app.schemas.team import (
     TeamCreate,
@@ -29,6 +31,7 @@ from app.schemas.team import (
     TeamUpdate,
 )
 from app.services.team import access, members
+from tests.compiled_sql import compiled_sql
 
 
 class TestSchemas:
@@ -179,3 +182,57 @@ class TestEndpoints:
                 team_id=team.id, db=MagicMock(), current_user=SimpleNamespace(id=7)
             )
             assert {member.user_id: member.email for member in seen} == expected
+
+
+class TestInvitations:
+    async def test_creating_below_the_cap_stores_only_the_tokens_hash(self) -> None:
+        added: list[TeamInvitation] = []
+
+        async def _refresh(inv: TeamInvitation) -> None:
+            inv.id = uuid.uuid4()
+            inv.created_at = datetime.now(UTC)
+            inv.use_count = 0
+
+        db = MagicMock(
+            scalar=AsyncMock(return_value=members.MAX_ACTIVE_INVITATIONS_PER_TEAM - 1),
+            add=added.append,
+            flush=AsyncMock(),
+            refresh=AsyncMock(side_effect=_refresh),
+        )
+
+        created = await members.create_invitation(
+            db, team_id=uuid.uuid4(), role=TeamRole.MEMBER, created_by=7
+        )
+
+        assert len(added) == 1
+        assert created.token not in added[0].token_hash
+        assert added[0].token_hash == members._token_hash(created.token)
+        sql = compiled_sql(db.scalar.await_args.args[0])
+        assert "team_invitation.revoked_at IS NULL" in sql
+        assert "team_invitation.expires_at >" in sql
+
+    async def test_creating_at_the_active_cap_is_refused(self) -> None:
+        db = MagicMock(
+            scalar=AsyncMock(return_value=members.MAX_ACTIVE_INVITATIONS_PER_TEAM),
+            add=MagicMock(),
+            flush=AsyncMock(),
+        )
+
+        with pytest.raises(TeamInvitationLimitError) as exc:
+            await members.create_invitation(
+                db, team_id=uuid.uuid4(), role=TeamRole.ADMIN, created_by=7
+            )
+
+        assert exc.value.details == {"limit": members.MAX_ACTIVE_INVITATIONS_PER_TEAM}
+        db.add.assert_not_called()
+
+    async def test_listing_puts_active_links_ahead_of_closed_ones(self) -> None:
+        db = MagicMock(scalars=AsyncMock(return_value=[]))
+
+        await members.list_invitations(db, uuid.uuid4())
+
+        sql = compiled_sql(db.scalars.await_args.args[0])
+        assert (
+            "ORDER BY (team_invitation.revoked_at IS NULL AND team_invitation.expires_at >" in sql
+        )
+        assert "team_invitation.created_at DESC" in sql

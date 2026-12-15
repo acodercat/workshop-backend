@@ -693,6 +693,20 @@ class ProjectInvitationInvalidError(AppError):
     error_type = "project_invitation_invalid"
 
 
+class ProjectInvitationLimitError(AppError):
+    """The project already has the most active invitation links it may.
+    Cleared by revoking one, or letting one expire."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "project_invitation_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} active invitation links per project; revoke some to make room.",
+            details={"limit": limit},
+        )
+
+
 class ProjectMemberLimitError(AppError):
     """The project already has the most members it may."""
 
@@ -858,6 +872,20 @@ class TeamInvitationInvalidError(AppError):
 
     status_code = status.HTTP_410_GONE
     error_type = "team_invitation_invalid"
+
+
+class TeamInvitationLimitError(AppError):
+    """The team already has the most active invitation links it may.
+    Cleared by revoking one, or letting one expire."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_invitation_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} active invitation links per team; revoke some to make room.",
+            details={"limit": limit},
+        )
 
 
 class TeamLastOwnerError(AppError):

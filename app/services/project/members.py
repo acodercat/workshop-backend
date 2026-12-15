@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import (
     ProjectInvitationInvalidError,
+    ProjectInvitationLimitError,
     ProjectLastOwnerError,
     ProjectMemberLimitError,
 )
@@ -35,6 +36,10 @@ from app.schemas.project import (
 # How many people one project may hold, as a team: a link anyone may use
 # needs a bound, and the member list is read whole.
 MAX_MEMBERS_PER_PROJECT = 500
+
+# How many invitation links may be live at once. Each is a bearer
+# credential anyone it is forwarded to can use.
+MAX_ACTIVE_INVITATIONS_PER_PROJECT = 10
 
 # What the invitation history shows. Older ones are revoked or expired, and
 # nothing can be done with them.
@@ -155,14 +160,28 @@ async def create_invitation(
     db: AsyncSession, *, project_id: uuid.UUID, role: ProjectRole, created_by: int
 ) -> tuple[ProjectInvitation, str]:
     """A new invitation, and its token — the only time the token exists
-    outside the link."""
+    outside the link. Raises
+    :class:`~app.errors.ProjectInvitationLimitError` when the project
+    already holds the most active links it may."""
+    now = datetime.now(UTC)
+    active = await db.scalar(
+        select(func.count())
+        .select_from(ProjectInvitation)
+        .where(
+            ProjectInvitation.project_id == project_id,
+            ProjectInvitation.revoked_at.is_(None),
+            ProjectInvitation.expires_at > now,
+        )
+    )
+    if (active or 0) >= MAX_ACTIVE_INVITATIONS_PER_PROJECT:
+        raise ProjectInvitationLimitError(MAX_ACTIVE_INVITATIONS_PER_PROJECT)
     token = secrets.token_urlsafe(32)
     invitation = ProjectInvitation(
         project_id=project_id,
         token_hash=_token_hash(token),
         role=role,
         created_by=created_by,
-        expires_at=datetime.now(UTC) + INVITATION_LIFETIME,
+        expires_at=now + INVITATION_LIFETIME,
     )
     db.add(invitation)
     await db.flush()
@@ -173,14 +192,15 @@ async def create_invitation(
 async def list_invitations(
     db: AsyncSession, project_id: uuid.UUID
 ) -> list[ProjectInvitationResponse]:
-    """The project's latest invitations, newest first."""
+    """The project's latest invitations, active ones first, then newest first."""
+    now = datetime.now(UTC)
+    is_active = ProjectInvitation.revoked_at.is_(None) & (ProjectInvitation.expires_at > now)
     invitations = await db.scalars(
         select(ProjectInvitation)
         .where(ProjectInvitation.project_id == project_id)
-        .order_by(ProjectInvitation.created_at.desc())
+        .order_by(is_active.desc(), ProjectInvitation.created_at.desc())
         .limit(_INVITATIONS_SHOWN)
     )
-    now = datetime.now(UTC)
     return [invitation_response(invitation, now) for invitation in invitations]
 
 

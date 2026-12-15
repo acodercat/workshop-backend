@@ -11,6 +11,7 @@ import pytest
 from app.api.public import project_members as endpoint
 from app.errors import (
     ProjectInvitationInvalidError,
+    ProjectInvitationLimitError,
     ProjectInvitationNotFoundError,
     ProjectLastOwnerError,
     ProjectMemberLimitError,
@@ -93,7 +94,12 @@ class TestInvitationStatus:
 class TestCreateInvitation:
     async def test_only_the_tokens_hash_is_stored(self) -> None:
         added: list[ProjectInvitation] = []
-        db = MagicMock(add=added.append, flush=AsyncMock(), refresh=AsyncMock())
+        db = MagicMock(
+            scalar=AsyncMock(return_value=0),
+            add=added.append,
+            flush=AsyncMock(),
+            refresh=AsyncMock(),
+        )
 
         invitation, token = await members.create_invitation(
             db, project_id=uuid.uuid4(), role=ProjectRole.VIEWER, created_by=7
@@ -103,6 +109,36 @@ class TestCreateInvitation:
         assert token not in invitation.token_hash
         assert invitation.token_hash == members._token_hash(token)
         assert invitation.expires_at - datetime.now(UTC) > timedelta(hours=71)
+        sql = compiled_sql(db.scalar.await_args.args[0])
+        assert "project_invitation.revoked_at IS NULL" in sql
+        assert "project_invitation.expires_at >" in sql
+
+    async def test_creating_at_the_active_cap_is_refused(self) -> None:
+        db = MagicMock(
+            scalar=AsyncMock(return_value=members.MAX_ACTIVE_INVITATIONS_PER_PROJECT),
+            add=MagicMock(),
+            flush=AsyncMock(),
+        )
+
+        with pytest.raises(ProjectInvitationLimitError) as exc:
+            await members.create_invitation(
+                db, project_id=uuid.uuid4(), role=ProjectRole.EDITOR, created_by=7
+            )
+
+        assert exc.value.details == {"limit": members.MAX_ACTIVE_INVITATIONS_PER_PROJECT}
+        db.add.assert_not_called()
+
+    async def test_listing_puts_active_links_ahead_of_closed_ones(self) -> None:
+        db = MagicMock(scalars=AsyncMock(return_value=[]))
+
+        await members.list_invitations(db, uuid.uuid4())
+
+        sql = compiled_sql(db.scalars.await_args.args[0])
+        assert (
+            "ORDER BY (project_invitation.revoked_at IS NULL AND project_invitation.expires_at >"
+            in sql
+        )
+        assert "project_invitation.created_at DESC" in sql
 
 
 def _active(**fields) -> ProjectInvitation:
