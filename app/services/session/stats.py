@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
-from sqlalchemy import ColumnElement, Select, exists, func, select
+from sqlalchemy import ColumnElement, ScalarSelect, Select, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.business_time import business_date, business_days
@@ -173,8 +173,8 @@ class UserTokenUsage(NamedTuple):
     """One user's token consumption over the window."""
 
     user_id: int
-    username: str
     name: str
+    email: str | None
     input_tokens: int
     output_tokens: int
     turns: int
@@ -199,8 +199,8 @@ async def user_token_usage(
         await db.execute(
             select(
                 User.id,
-                User.username,
                 User.name,
+                User.email,
                 input_tokens,
                 output_tokens,
                 func.count().label("turns"),
@@ -210,7 +210,7 @@ async def user_token_usage(
             .join(Session, Session.id == SessionTurn.session_id)
             .join(User, User.id == Session.user_id)
             .where(SessionTurn.terminated_at >= since)
-            .group_by(User.id, User.username, User.name)
+            .group_by(User.id, User.name, User.email)
             .order_by(*order_by)
             .limit(limit)
         )
@@ -218,8 +218,8 @@ async def user_token_usage(
     return [
         UserTokenUsage(
             user_id=row.id,
-            username=row.username,
             name=row.name,
+            email=row.email,
             input_tokens=int(row.input_tokens),
             output_tokens=int(row.output_tokens),
             turns=int(row.turns),
@@ -413,13 +413,9 @@ async def per_session_usage(
 ) -> dict[uuid.UUID, TurnUsage]:
     """Turns run and tokens burned per session, in one grouped query.
 
-    One query for a whole page rather than two per row, and its own
-    query rather than a join onto the session page: each domain answers
-    its own question over the page's ids and the caller stitches the
-    answers by id, the same shape
-    :func:`app.services.credits.analytics.session_spend` uses for money.
-    A single wide join across sessions, turns and the ledger would have
-    to live somewhere, and no module owns all three.
+    One query for a whole page rather than one per row, and its own query
+    rather than a join onto the session page: the caller stitches the
+    answer onto its rows by id.
 
     The two token columns are coalesced **separately** for the reason
     :func:`count_tokens_since` gives, with one addition that only
@@ -450,6 +446,25 @@ async def per_session_usage(
         )
         for row in rows
     }
+
+
+def last_termination_reason() -> ScalarSelect[TerminationReason | None]:
+    """Why a session's most recent turn ended — a subquery correlated to
+    ``session.id``, for a query over sessions to select.
+
+    The *latest* turn, because it is the one that set ``session.status``: a
+    list showing 已失败 beside some earlier turn's reason would explain the
+    wrong failure. ``None`` while that turn is still running, and for a
+    session that has run none. Served by ``ix_session_turn_session_id``.
+    """
+    return (
+        select(SessionTurn.termination_reason)
+        .where(SessionTurn.session_id == Session.id)
+        .order_by(SessionTurn.id.desc())
+        .limit(1)
+        .correlate(Session)
+        .scalar_subquery()
+    )
 
 
 def _conversations_opened_since(since: datetime) -> tuple[ColumnElement[bool], ...]:

@@ -1,10 +1,5 @@
-"""The platform-wide session list names the owner, and opens nothing.
-
-``GET /sessions`` is the console's cross-user view of the same rows
-``GET /users/{id}/sessions`` shows one user at a time (pinned in
-:mod:`tests.test_admin_session_usage`). It differs by the owner column,
-so these pin that the owner reaches the row — including when there is
-none — and that the module still exposes exactly one route.
+"""The session list carries usage and how each session ended, names no
+owner and no title, and opens nothing.
 
 asyncio_mode = "auto" (see pyproject.toml), so no ``@pytest.mark.asyncio``.
 """
@@ -16,21 +11,23 @@ from typing import NamedTuple
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.admin import session as admin_session, session_rows
+from app.api.admin import session as admin_session
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_staff
 from app.exception_handlers import install_error_handlers
 from app.models.session import AgentType, Session, SessionStatus, Tier
+from app.models.session_turn import TerminationReason
 from app.models.staff import Staff, StaffStatus
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
-_OWNED = uuid.UUID("11111111-1111-1111-1111-111111111111")
+_BUSY = uuid.UUID("11111111-1111-1111-1111-111111111111")
+_FRESH = uuid.UUID("22222222-2222-2222-2222-222222222222")
 
 
-def _session(session_id: uuid.UUID, user_id: int | None) -> Session:
+def _session(session_id: uuid.UUID) -> Session:
     session = Session(
         id=session_id,
-        user_id=user_id,
+        user_id=42,
         title="调研报告",
         model_id="qwen-main",
         tier=Tier.STANDARD,
@@ -62,9 +59,9 @@ class _Rows:
 
 
 class _FakeDb:
-    """Serves the endpoint's fixed call order: the count, the joined
-    page of ``(session, owner_username, owner_name)``, then the grouped
-    turn aggregate."""
+    """Serves the endpoint's fixed call order: the count, the page of
+    ``(session, last_termination_reason)``, then the grouped turn
+    aggregate."""
 
     def __init__(self, page: list, turn_rows: list) -> None:
         self._total = len(page)
@@ -77,7 +74,7 @@ class _FakeDb:
         return self._results.pop(0)
 
 
-def _client(db: _FakeDb) -> TestClient:
+def _items(db: _FakeDb) -> list:
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(admin_session.router)
@@ -90,52 +87,51 @@ def _client(db: _FakeDb) -> TestClient:
         status=StaffStatus.ACTIVE,
         token_version=0,
     )
-    return TestClient(app)
+    return TestClient(app).get("/sessions").json()["items"]
 
 
-def _items(db: _FakeDb, monkeypatch, spend: dict) -> list:
-    async def fake_spend(_db, _session_ids):
-        return spend
-
-    monkeypatch.setattr(session_rows.analytics, "session_spend", fake_spend)
-    return _client(db).get("/sessions").json()["items"]
-
-
-def test_owner_and_usage_land_on_the_row(monkeypatch) -> None:
-    """The username comes off the join, turns and tokens off the grouped
-    ``session_turn`` query, credits off the ledger's own module —
-    3_000_000_000 µ-credits is 300 whole credits at the console's 1e7
-    rate."""
+def test_usage_lands_on_each_row() -> None:
+    """Turns and tokens come from the grouped ``session_turn`` query."""
     db = _FakeDb(
-        [(_session(_OWNED, 42), "axon_42", "王小明")],
-        [_TurnRow(_OWNED, 3, 120_000)],
+        [(_session(_BUSY), TerminationReason.COMPLETED), (_session(_FRESH), None)],
+        [_TurnRow(_BUSY, 3, 120_000)],
     )
 
-    (row,) = _items(db, monkeypatch, {_OWNED: 3_000_000_000})
+    busy, fresh = _items(db)
 
-    # Both name columns, off the one join: the console shows the username
-    # with the display name under it, the same identity the leaderboards
-    # render beside this list on the dashboard.
-    assert (row["user_id"], row["owner_username"], row["owner_name"]) == (
-        42,
-        "axon_42",
-        "王小明",
-    )
-    assert (row["turn_count"], row["total_tokens"], row["spent_credits"]) == (3, 120_000, 300)
-    # ``model_id`` is what ran and was billed; ``tier`` is only what the
-    # customer picked, and the console does not carry it.
-    assert row["model_id"] == "qwen-main"
-    assert "tier" not in row
+    assert (busy["turn_count"], busy["total_tokens"]) == (3, 120_000)
+    # A session with no turns is absent from the aggregate; the row still
+    # renders, as zeros rather than nulls.
+    assert (fresh["turn_count"], fresh["total_tokens"]) == (0, 0)
 
 
-def test_the_row_carries_no_conversation(monkeypatch) -> None:
-    """The list is the only session surface on this side, so it must not
-    grow a content field by way of a schema someone reuses."""
-    db = _FakeDb([(_session(_OWNED, 42), "axon_42", "王小明")], [])
+def test_a_failed_row_says_which_failure() -> None:
+    """The latest turn's reason rides on the row, so 已失败 is never the
+    whole answer."""
+    db = _FakeDb([(_session(_BUSY), TerminationReason.MODEL_ERROR)], [])
 
-    (row,) = _items(db, monkeypatch, {})
+    (row,) = _items(db)
 
-    assert "messages" not in row and "blocks" not in row
+    assert row["last_termination_reason"] == "model_error"
+
+
+def test_the_row_names_no_owner_and_carries_no_conversation() -> None:
+    """The list is read for how the platform is used, not for what one
+    person does, and it is the only session surface on this side — so it
+    must not grow an owner, a title or a content field by way of a reused
+    schema. The title is the model's summary of the user's first message."""
+    (row,) = _items(_FakeDb([(_session(_BUSY), None)], []))
+
+    assert set(row) == {
+        "id",
+        "status",
+        "last_termination_reason",
+        "turn_count",
+        "total_tokens",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+    }
 
 
 def test_the_module_exposes_one_route_and_no_session_detail() -> None:

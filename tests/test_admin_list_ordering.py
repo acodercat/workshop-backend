@@ -61,7 +61,6 @@ def _last_order_by_key(endpoint) -> str | None:
 # lists are absent because they are not paginated.
 _PAGINATED_LISTS = [
     (admin_user, "list_users", "User", "/users"),
-    (admin_user, "list_user_sessions", "Session", "/users/{user_id}/sessions"),
     (admin_session, "list_sessions", "Session", "/sessions"),
     (admin_skill, "list_skills", "Skill", "/skills"),
     (admin_connector, "list_connectors", "MCPServer", "/connectors"),

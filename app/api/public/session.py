@@ -1094,8 +1094,8 @@ async def create_message(
 ):
     """Create a user message and enqueue LLM generation to the worker.
 
-    ``locale`` is the sender's: an expert the message brings in is named on
-    it in their language, as the composer showed it.
+    ``locale`` is the sender's: an expert brought in, and skills picked,
+    are named on the message in that language — as the composer showed.
 
     Every refusal ``queue_user_message`` can make is a typed ``AppError``
     that reaches the client as its own ``error_type``. The DB-lease design
@@ -1103,6 +1103,7 @@ async def create_message(
     never raises into this handler.
     """
     session = await _get_or_404(db, session_id, current_user.id)
+    locale = normalize_locale(locale)
     # Ids only: titles and subjects are the client's, and stay out of what
     # the model is told.
     reminders: list[str] = []
@@ -1117,9 +1118,7 @@ async def create_message(
         expert_skills = expert.skills
         expert_reference = ExpertReference(
             id=expert.id,
-            display_name=resolve(
-                expert.display_name, expert.display_name_i18n, normalize_locale(locale)
-            ),
+            display_name=resolve(expert.display_name, expert.display_name_i18n, locale),
         )
         # Its skills run in the sandbox, as a project's do.
         agent_type = AgentType.FULL
@@ -1157,6 +1156,7 @@ async def create_message(
         expert=expert_reference,
         expert_skills=expert_skills,
         reminders=reminders or None,
+        locale=locale,
     )
     return MessageQueuedResponse()
 

@@ -9,17 +9,34 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.api.public import project as endpoint
+from app.api.public import project as endpoint, session as session_api
 from app.errors import ConnectorNotOwnedError, ExpertNotFoundError
+from app.models.message import Message
 from app.models.project import Project
 from app.models.project_member import ProjectRole
+from app.models.session import Session
+from app.models.user import User
 from app.schemas.project import EXPERTS_MAX, ProjectCreate, ProjectUpdate
-from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX, SkillReference
+from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX, MessageCreate, SkillReference
 from app.services.session import enqueue
 from tests.compiled_sql import compiled_sql
 from tests.project_fakes import access_db, member_of, project_row
 
 _NOW = datetime(2026, 12, 1, tzinfo=UTC)
+
+_DECK_I18N = {"zh-CN": "简报", "zh-HK": "簡報", "en-US": "Deck"}
+
+
+def _skill_row(**over: object) -> SimpleNamespace:
+    return SimpleNamespace(
+        **{"id": 2, "name": "deck", "display_name": "简报", "display_name_i18n": _DECK_I18N, **over}
+    )
+
+
+def _refs_db(*rows: SimpleNamespace) -> MagicMock:
+    return MagicMock(
+        execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=list(rows))))
+    )
 
 
 class TestSchema:
@@ -198,21 +215,70 @@ class TestTurnSkills:
 
     async def test_the_message_names_only_its_own_picks(self) -> None:
         # Shown in the conversation in place of their ``/name``: the
-        # project's skills ride along unseen, as before.
-        rows = [
-            SimpleNamespace(id=2, name="deck", display_name="簡報"),
-            SimpleNamespace(id=1, name="pdf", display_name="PDF"),
-        ]
-        db = MagicMock(execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=rows))))
+        # project's skills ride along unseen, as before. Names follow
+        # ``locale`` (zh-HK here) from ``display_name_i18n``.
+        db = _refs_db(
+            _skill_row(), _skill_row(id=1, name="pdf", display_name="PDF", display_name_i18n=None)
+        )
         snapshots: list[dict[str, str | int]] = [
             {"id": 1, "name": "pdf", "bundle_key": "a"},
             {"id": 2, "name": "deck", "bundle_key": "b"},
             {"id": 3, "name": "sheet", "bundle_key": "c"},
         ]
 
-        assert await enqueue._skill_references(db, snapshots, ["deck", "pdf"]) == [
+        assert await enqueue._skill_references(db, snapshots, ["deck", "pdf"], locale="zh-HK") == [
             SkillReference(name="pdf", display_name="PDF"),
             SkillReference(name="deck", display_name="簡報"),
+        ]
+
+    async def test_skill_names_follow_the_senders_locale(self) -> None:
+        assert await enqueue._skill_references(
+            _refs_db(_skill_row()),
+            [{"id": 2, "name": "deck", "bundle_key": "b"}],
+            ["deck"],
+            locale="en-US",
+        ) == [SkillReference(name="deck", display_name="Deck")]
+
+    async def test_no_picks_means_no_query(self) -> None:
+        db = MagicMock(execute=AsyncMock())
+
+        assert (
+            await enqueue._skill_references(
+                db, [{"id": 1, "name": "pdf", "bundle_key": "a"}], [], locale="en-US"
+            )
+            == []
+        )
+        db.execute.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "locale,display_name",
+        [
+            ("en-US", "Deck"),
+            # Schedule / IM / queue dispatch omit locale → default language.
+            (None, "简报"),
+        ],
+    )
+    async def test_enqueue_stores_skill_names_for_the_locale(
+        self, monkeypatch, run_enqueue, locale: str | None, display_name: str
+    ) -> None:
+        monkeypatch.setattr(
+            enqueue,
+            "filter_invokable_skills",
+            AsyncMock(return_value=[{"id": 2, "name": "deck", "bundle_key": "b"}]),
+        )
+        db = MagicMock(flush=AsyncMock(), commit=AsyncMock())
+        db.execute = AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[_skill_row()])))
+        options: dict[str, object] = {"skills": ["deck"]}
+        if locale is not None:
+            options["locale"] = locale
+
+        await run_enqueue(AsyncMock(), db, **options)
+
+        user_messages = [
+            call.args[0] for call in db.add.call_args_list if isinstance(call.args[0], Message)
+        ]
+        assert user_messages[0].blocks[0]["skills"] == [
+            {"name": "deck", "display_name": display_name}
         ]
 
     async def test_they_follow_the_turns_own_picks_through_the_same_filter(
@@ -230,3 +296,35 @@ class TestTurnSkills:
         picks = resolved.await_args_list[0]
         assert picks.args[2] == ["pdf", "deck", "pdf"]
         assert "official_only" not in picks.kwargs
+
+
+class TestCreateMessageLocale:
+    """The message endpoint forwards the sender's locale so skill names
+    on the message match the composer — same query param experts use."""
+
+    async def _send(self, monkeypatch, *, locale: str) -> AsyncMock:
+        session = Session(id=uuid4(), user_id=7)
+        queue = AsyncMock()
+        monkeypatch.setattr(session_api, "_get_or_404", AsyncMock(return_value=session))
+        monkeypatch.setattr(session_api, "queue_user_message", queue)
+        await session_api.create_message.__wrapped__(
+            request=MagicMock(),
+            session_id=session.id,
+            body=MessageCreate(content="hi", skills=["deck"]),
+            db=MagicMock(),
+            redis=AsyncMock(),
+            current_user=User(id=7),
+            locale=locale,
+        )
+        return queue
+
+    async def test_forwards_the_senders_locale(self, monkeypatch) -> None:
+        queue = await self._send(monkeypatch, locale="en-US")
+
+        assert queue.await_args.kwargs["locale"] == "en-US"
+        assert queue.await_args.kwargs["skills"] == ["deck"]
+
+    async def test_an_unsupported_locale_becomes_the_default(self, monkeypatch) -> None:
+        queue = await self._send(monkeypatch, locale="de-DE")
+
+        assert queue.await_args.kwargs["locale"] == "zh-CN"

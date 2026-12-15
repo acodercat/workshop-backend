@@ -173,8 +173,8 @@ def test_the_token_ranking_passes_its_order_and_limit(monkeypatch) -> None:
         return [
             UserTokenUsage(
                 user_id=1,
-                username="alice",
                 name="Alice",
+                email="alice@example.com",
                 input_tokens=10,
                 output_tokens=5,
                 turns=2,
