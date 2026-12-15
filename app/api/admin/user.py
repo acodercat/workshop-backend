@@ -1,11 +1,10 @@
-"""The console's user directory — profile, credits, sessions.
+"""The console's user directory — profile and credits.
 
 - ``GET   /users``                              — search / list.
-- ``GET   /users/{id}``                         — profile + balance + session count.
+- ``GET   /users/{id}``                         — profile + balance.
 - ``PATCH /users/{id}``                         — account status.
 - ``GET   /users/{id}/credits/transactions``    — the user's ledger, as they see it.
 - ``POST  /users/{id}/credits/adjustments``     — manual signed correction.
-- ``GET   /users/{id}/sessions``                — session list, soft-deleted included.
 
 Deliberately absent: email edits, password resets and user creation
 (the identity provider owns accounts; a user is created by their first
@@ -17,13 +16,10 @@ from fastapi import APIRouter, Query, status
 from sqlalchemy import func, select
 
 from app.api.admin.dependencies import StaffContext
-from app.api.admin.session_rows import session_responses
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
 from app.errors import AdjustmentAlreadyAppliedError, UserNotFoundError
-from app.models.session import Session
 from app.models.user import User, UserStatus
-from app.schemas.admin.session import SessionResponse
 from app.schemas.admin.user import (
     CreditAdjustmentCreate,
     CreditAdjustmentResponse,
@@ -72,24 +68,23 @@ def _to_user_response(user: User) -> UserResponse:
 @router.get("/users", response_model=PaginatedResponse[UserResponse])
 async def list_users(
     ctx: StaffContext,
-    q: str | None = Query(
-        None, min_length=1, max_length=64, description="Matches username or email"
-    ),
+    q: str | None = Query(None, min_length=1, max_length=64, description="Matches name or email"),
     status_: UserStatus | None = Query(None, alias="status"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> PaginatedResponse[UserResponse]:
     """Return one page of the user directory, newest first.
 
-    One ``q`` searched across the two identifiers a support ticket
-    arrives with (username and email). Plain ILIKE — at the current user
-    count a trigram index would be jewellery.
+    One ``q`` searched across the two things an operator knows a person
+    by: their name and their email. Not the username — it is generated
+    (``hkgai_{id}``), and the console no longer shows it. Plain ILIKE — at
+    the current user count a trigram index would be jewellery.
     """
     filters = []
     if q is not None:
         filters.append(
             sa.or_(
-                ilike_contains(User.username, q),
+                ilike_contains(User.name, q),
                 ilike_contains(User.email, q),
             )
         )
@@ -114,15 +109,11 @@ async def list_users(
 
 @router.get("/users/{user_id}", response_model=UserDetailResponse)
 async def read_user(ctx: StaffContext, user_id: int) -> UserDetailResponse:
-    """Return one user's profile, balance, and session count."""
+    """Return one user's profile and balance."""
     user = await _get_or_404(ctx, user_id)
-    session_count = await ctx.db.scalar(
-        select(func.count()).select_from(Session).where(Session.user_id == user.id)
-    )
     return UserDetailResponse(
         **_to_user_response(user).model_dump(),
         last_login_at=user.last_login_at,
-        session_count=session_count,
     )
 
 
@@ -225,39 +216,4 @@ async def create_credit_adjustment(
         ledger_id=entry.id,
         amount_credits=body.amount_credits,
         balance_credits=credits_from_micro(balance_micro),
-    )
-
-
-@router.get("/users/{user_id}/sessions", response_model=PaginatedResponse[SessionResponse])
-async def list_user_sessions(
-    ctx: StaffContext,
-    user_id: int,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-) -> PaginatedResponse[SessionResponse]:
-    """Return one page of the user's sessions, most recently active
-    first — **including soft-deleted ones**, ``deleted_at`` visible.
-    The customer list hides those; support is often asked about exactly
-    them."""
-    user = await _get_or_404(ctx, user_id)
-    filter_clause = Session.user_id == user.id
-    total = await ctx.db.scalar(select(func.count()).select_from(Session).where(filter_clause))
-    rows = (
-        await ctx.db.scalars(
-            paginate(
-                select(Session)
-                .where(filter_clause)
-                # Same tiebreak as the platform-wide list, for the same
-                # reason: OFFSET paging over a sort free to reorder equal
-                # keys drops or repeats rows between pages.
-                .order_by(Session.updated_at.desc(), Session.id.desc()),
-                page,
-                page_size,
-            )
-        )
-    ).all()
-
-    return PaginatedResponse(
-        items=await session_responses(ctx.db, rows),
-        meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )

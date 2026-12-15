@@ -73,8 +73,8 @@ def check_in_calls(monkeypatch) -> list[dict]:
         return [
             CheckInActivity(
                 user_id=1,
-                username="hkgai_1",
                 name="Ann",
+                email="ann@example.com",
                 check_ins=4,
                 streak_day=2,
                 last_check_in_at=_NOW,

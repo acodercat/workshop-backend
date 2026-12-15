@@ -61,8 +61,10 @@ def _where(query: str) -> str:
         token_version=0,
     )
     assert TestClient(app).get(f"/sessions{query}").status_code == 200
-    # The count comes first, the page second; either carries the filters.
-    sql = " ".join(str(db.statements[-1].compile(dialect=postgresql.dialect())).split())
+    # The count, which carries the same filters as the page (pinned below):
+    # the page also selects the latest turn's reason through a correlated
+    # subquery, whose own WHERE would be read first.
+    sql = " ".join(str(db.statements[0].compile(dialect=postgresql.dialect())).split())
     return sql[sql.index("WHERE") :] if "WHERE" in sql else ""
 
 
@@ -128,10 +130,5 @@ def test_an_unoffered_window_reaches_the_query_as_no_filter() -> None:
     assert _where("?days=365") == ""
 
 
-def test_search_matches_the_owner_never_the_title() -> None:
-    # The owner column is what an operator reads, so it is what they
-    # search; a title is the user's own words and stays unread.
-    where = _where("?q=ali")
-    assert '"user".username ILIKE' in where
-    assert '"user".name ILIKE' in where
-    assert "title" not in where
+def test_the_status_becomes_a_bound_on_session_status() -> None:
+    assert "session.status = " in _where("?status=FAILED")

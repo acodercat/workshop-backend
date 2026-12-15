@@ -39,7 +39,6 @@ class UserDetailResponse(UserResponse):
     """The directory row plus what a support conversation needs next."""
 
     last_login_at: datetime | None
-    session_count: int
 
 
 class UserUpdate(BaseModel):

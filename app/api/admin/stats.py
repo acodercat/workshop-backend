@@ -150,8 +150,8 @@ async def read_check_in_activity(
     return [
         CheckInActivityEntry(
             user_id=row.user_id,
-            username=row.username,
             name=row.name,
+            email=row.email,
             check_ins=row.check_ins,
             streak_day=row.streak_day,
             last_check_in_at=row.last_check_in_at,
@@ -270,8 +270,8 @@ async def read_user_tokens(
     return [
         UserTokenEntry(
             user_id=row.user_id,
-            username=row.username,
             name=row.name,
+            email=row.email,
             input_tokens=row.input_tokens,
             output_tokens=row.output_tokens,
             turns=row.turns,

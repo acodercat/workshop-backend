@@ -91,8 +91,8 @@ automated path does.
 
 | Route | What |
 |---|---|
-| `GET /users?q=&status=` | Paginated directory. One `q` ILIKE-matched against username / email (at ~100 users no index needed). Row: id, username, name, email, status, balance_credits, created_at. |
-| `GET /users/{id}` | Profile + credit balance + session count. |
+| `GET /users?q=&status=` | Paginated directory. One `q` ILIKE-matched against name / email — not the generated username, which the console's directory does not show (at ~100 users no index needed). Row: id, username, name, email, status, balance_credits, created_at. |
+| `GET /users/{id}` | Profile + credit balance. |
 | `PATCH /users/{id}` | `{status, can_create_teams}`, each optional. `status` — ACTIVE / DISABLED / SUSPENDED, takes effect on the user's next request (status is checked per request; no token bump needed). `can_create_teams` — whether the account may start teams; revoking it stops new teams only. Replaces `scripts/manage_team_creation.py` for one account at a time. |
 
 Not included: editing email, password resets and user creation (the
@@ -114,54 +114,34 @@ storage stays µ-credits — same convention as the customer endpoints.
 The console's idempotency keys are namespaced `admin:` in the ledger so
 they can never collide with another producer's keys.
 
-### Sessions (two lists, no detail)
+### Sessions (one list, no owner, no title, no detail)
 
 | Route | What |
 |---|---|
-| `GET /sessions?days=&q=` | The platform-wide list, `ORDER BY updated_at DESC, id DESC`. `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing. `q` matches the owner's username or name — never the title, which is the user's own words. Same row plus `user_id` / `owner_username` / `owner_name`, always present — `session.user_id` is NOT NULL, so the owner is an inner join. The display name rides along so the row renders the same operator-facing identity the dashboard leaderboards do beside it. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
-| `GET /users/{id}/sessions` | The same rows for one user, `ORDER BY updated_at DESC`. Paginated **including soft-deleted** (`deleted_at` visible — unlike the customer list, support needs to see what was deleted). Row: id, title, status, agent_type, `model_id`, `turn_count`, `total_tokens`, `spent_credits`, created_at, updated_at, deleted_at. |
+| `GET /sessions?days=&status=` | Every session on the platform, `ORDER BY updated_at DESC, id DESC`, **including soft-deleted** (`deleted_at` visible — support is asked about exactly those). `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing; `status` keeps one `SessionStatus`. Row: id, status, `last_termination_reason` (the latest turn's, the one that set `status` — a correlated subquery on `ix_session_turn_session_id`; `null` while it runs or before any), `turn_count`, `total_tokens`, created_at, updated_at, deleted_at. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
 
-`session.tier` is deliberately **not** on either row. It is the capability
-the customer picked; `model_id` is what
-`settings.session_tier_models[tier]` resolved it to, which is what ran and
-what the spend was billed against. A console that exists to explain cost
-carries the second one.
+**The row names no owner and carries no title.** The list is read for how
+the platform is being used, not for what one person is doing, so there is
+no owner column, no title (the model's summary of the user's first
+message — the conversation in miniature), no search, no per-user list (`GET /users/{id}/sessions`
+and the user detail's session count were removed) and no model or agent
+type, and no credits. The row's usage is stitched on per page: the page
+query, then one grouped `session_turn` aggregate
+(`services.session.stats.per_session_usage`) over the page's ids — never a
+query per row.
 
-The two differ by the owner column and the sort tiebreak, and nothing
-else — same page size, same soft-delete policy, same usage columns — so
-an operator who learns one reads the other. Both stitch their rows the
-same way: the page query, then one grouped `session_turn` aggregate
-(`services.session.stats.per_session_usage`) and one grouped ledger
-aggregate (`credits.analytics.session_spend`) over the page's ids. Two
-queries per page, never two per row, and each asked of the module that
-owns the table it reads — a single wide join across sessions, turns and
-the ledger would have to live somewhere, and no module owns all three.
-
-**Neither list can open a session, and there is no endpoint that would
+**The list cannot open a session, and there is no endpoint that would
 let it.** A conversation is the most private thing the platform holds,
 and no question this surface exists to answer needs one — so there is no
 `GET /sessions/{id}`, and the console has no way to read one customer's
-content at all. The one
-thing it *can* pull bytes of is a platform skill bundle
-(`GET /skills/{id}/download-url`), which is the platform's own artifact
-and refuses `CUSTOM` for exactly this reason — the rule is about whose
-content it is, not about whether bytes move.
-
-What replaced it is usage on the list row. `turn_count` counts
-`session_turn` rows; `total_tokens` sums their measured
-`input_tokens + output_tokens`; `spent_credits` comes from
-`credits.analytics.session_spend`, which counts negative `SETTLE` rows
-like every other money figure — so a turn still running adds a turn and
-no credits, because its `RESERVE` is an estimate and estimates do not
-belong in a column of actuals. Together they answer "was this session
-expensive, and why" without anyone reading a word the user wrote.
+content at all. The one thing it *can* pull bytes of is a platform skill
+bundle (`GET /skills/{id}/download-url`), which is the platform's own
+artifact and refuses `CUSTOM` for exactly this reason.
 
 **No cancel, no delete** in v1. Cancel would need a Redis client in the
 console process (deliberately absent) and stuck turns are already
 recovered by the worker's stale-lease cron and the budget enforcer;
-delete is the user's own action. If ops later needs a kill switch, that
-is the decision that re-opens the no-Redis choice — take it then, not
-by default.
+delete is the user's own action.
 
 ### Feedback (`app/api/admin/feedback.py` — routes under `/feedback`)
 
@@ -247,12 +227,12 @@ Credit-usage monitoring — the console's landing page.
 | `GET /stats/credits?days=1\|7\|30\|90` | No longer read by the console, which shows tokens instead. Tiles (spend, granted + the free share of it, clawed back, active users, settled turns, outstanding liability) + gap-filled daily series + spend by model. |
 | `GET /stats/user-activity?order=&days=&limit=` | No longer read by the console. Spend ranking — `order=spend` (default) biggest first, `order=recent` last-active first. A bare list, not paginated: a top-N is what it is; paging into the tail is the users list. |
 | `GET /stats/check-ins?days=` | Check-ins claimed and the distinct users who claimed them |
-| `GET /stats/check-in-activity?order=&days=&limit=` | Check-in ranking — `order=count` (default) by days claimed, `order=recent` by who came back most recently |
+| `GET /stats/check-in-activity?order=&days=&limit=` | Check-in ranking — `order=count` (default) by days claimed, `order=recent` by who came back most recently. Each row names the user by name and email, never the generated username |
 | `GET /stats/users?days=` | Accounts created in the window and per business day (`daily`), plus `total_users` — every account right now, not windowed |
 | `GET /stats/active-users?days=` | Users who sent a message (a turn, cut on its `created_at`) in the window and per business day |
 | `GET /stats/sessions?days=` | Conversations opened in the window (sessions with at least one turn, cut on `session.created_at`) and the distinct users who opened them. Platform-wide: a conversation whose owner is gone counts, and is not in `users` |
 | `GET /stats/tokens?days=` | Input / output tokens burned in the window (cut on `terminated_at`), per business day, and per model |
-| `GET /stats/user-tokens?order=&days=&limit=` | Token ranking — `order=tokens` (default) heaviest first, `order=recent` by who finished a turn last. A bare list, like the other rankings |
+| `GET /stats/user-tokens?order=&days=&limit=` | Token ranking — `order=tokens` (default) heaviest first, `order=recent` by who finished a turn last. A bare list, like the other rankings; each row names the user by name and email |
 | `GET /stats/turns?days=` | How finished turns ended (cut on `terminated_at`): completed / cancelled / failed, per business day, and the failed and cancelled ones by `termination_reason` (`null` for rows that predate the column) |
 | `GET /stats/turn-latency?days=` | Median and p95 duration of completed turns, from `created_at` (queueing counts) to `terminated_at`, overall and per model |
 | `GET /stats/retention?days=` | Users who signed up in the window at least 14 days ago, and how many sent a message in their first week (activated) and their second (retained) |
@@ -267,10 +247,10 @@ far, not a rolling 24 hours.
 control.** It shows two time frames and names both: a snapshot row
 (`total_users`, `outstanding_credits`, and `days=1` for today's
 conversations and spend) and one "last 30 days" block holding
-every windowed figure, the rankings, and the latest sessions
-(`GET /sessions?days=30`). It used to carry a 7/30/90 selector that
-governed most panels and not all of them, which read as a bug; the
-parameter stays because the ratings and session pages still offer it.
+every windowed figure and the rankings. It used to carry a 7/30/90
+selector that governed most panels and not all of them, which read as a
+bug; the parameter stays because the ratings and session pages still
+offer it.
 
 **Granted is reported with its giveaway share beside it.** `granted`
 is every credit added — `TOPUP`, `CHECKIN`, `REFERRAL` and positive

@@ -177,8 +177,8 @@ class CheckInActivity:
     """One user's check-in habit over the window, for either ranking."""
 
     user_id: int
-    username: str
     name: str
+    email: str | None
     check_ins: int
     streak_day: int
     last_check_in_at: datetime
@@ -204,8 +204,8 @@ async def user_activity(
             text(f"""
             SELECT
                 c.user_id,
-                u.username,
                 u.name,
+                u.email,
                 COUNT(*) AS check_ins,
                 MAX(c.created_at) AS last_check_in_at,
                 (ARRAY_AGG(c.streak_day ORDER BY c.check_in_date DESC))[1]
@@ -213,7 +213,7 @@ async def user_activity(
             FROM check_in c
             JOIN "user" u ON u.id = c.user_id
             WHERE c.created_at >= :since
-            GROUP BY c.user_id, u.username, u.name
+            GROUP BY c.user_id, u.name, u.email
             ORDER BY {_RANK_ORDER_BY[order]}
             LIMIT :limit
             """),
@@ -223,8 +223,8 @@ async def user_activity(
     return [
         CheckInActivity(
             user_id=row.user_id,
-            username=row.username,
             name=row.name,
+            email=row.email,
             check_ins=int(row.check_ins),
             streak_day=int(row.streak_day),
             last_check_in_at=row.last_check_in_at,

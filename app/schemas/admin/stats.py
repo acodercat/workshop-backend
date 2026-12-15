@@ -167,8 +167,8 @@ class UserTokenEntry(BaseModel):
     both orderings of the token ranking."""
 
     user_id: int
-    username: str
     name: str
+    email: str | None
     input_tokens: int
     output_tokens: int
     turns: int
@@ -248,8 +248,8 @@ class CheckInActivityEntry(BaseModel):
     """
 
     user_id: int
-    username: str
     name: str
+    email: str | None
     check_ins: int
     streak_day: int
     last_check_in_at: datetime
