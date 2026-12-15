@@ -14,6 +14,9 @@ matters is that this module is the only place it is read.
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import ColumnElement, Date, cast, func
+from sqlalchemy.orm import InstrumentedAttribute
+
 from config import settings
 
 
@@ -45,3 +48,12 @@ def business_days(days: int) -> list[date]:
     """
     today = business_today()
     return [today - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+
+
+def business_date(
+    column: InstrumentedAttribute[datetime] | InstrumentedAttribute[datetime | None],
+) -> ColumnElement[date]:
+    """SQL for the business date an instant column falls on — the bucket
+    every daily series is grouped by, so a row lands on the day the
+    console's axis (:func:`business_days`) says it did."""
+    return cast(func.timezone(business_tz().key, column), Date)

@@ -9,6 +9,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
+from app.models.session_turn import TerminationReason
+
 
 class DailySpendPoint(BaseModel):
     """One business day of the spend series. Quiet days are present with
@@ -74,6 +76,14 @@ class CheckInStatsResponse(BaseModel):
     users: int
 
 
+class DailyCountPoint(BaseModel):
+    """One business day of a head count; a quiet day is zero, not
+    missing."""
+
+    day: date
+    count: int
+
+
 class UserStatsResponse(BaseModel):
     """New accounts for the window, and how many accounts there are.
 
@@ -87,6 +97,7 @@ class UserStatsResponse(BaseModel):
 
     days: int
     new_users: int
+    daily: list[DailyCountPoint]
     total_users: int
 
 
@@ -106,6 +117,22 @@ class SessionStatsResponse(BaseModel):
     users: int
 
 
+class DailyTokensPoint(BaseModel):
+    """One business day of the token series; a quiet day is zero, not
+    missing."""
+
+    day: date
+    input_tokens: int
+    output_tokens: int
+
+
+class ModelTokensEntry(BaseModel):
+    """Tokens one model ran over the window."""
+
+    model_id: str
+    tokens: int
+
+
 class TokenStatsResponse(BaseModel):
     """Tokens measured on turns that terminated in the window.
 
@@ -119,6 +146,97 @@ class TokenStatsResponse(BaseModel):
     days: int
     input_tokens: int
     output_tokens: int
+    daily: list[DailyTokensPoint]
+    by_model: list[ModelTokensEntry]
+
+
+class ActiveUserStatsResponse(BaseModel):
+    """Users who sent a message in the window, and per day.
+
+    Counted off ``session_turn`` — one turn is one message — so
+    :mod:`app.services.session.stats` answers it, not the user table.
+    """
+
+    days: int
+    active_users: int
+    daily: list[DailyCountPoint]
+
+
+class UserTokenEntry(BaseModel):
+    """One user's token consumption over the window — the row behind
+    both orderings of the token ranking."""
+
+    user_id: int
+    username: str
+    name: str
+    input_tokens: int
+    output_tokens: int
+    turns: int
+    last_active_at: datetime
+
+
+class DailyTurnsPoint(BaseModel):
+    """One business day of finished turns; a quiet day is zero, not
+    missing."""
+
+    day: date
+    completed: int
+    cancelled: int
+    failed: int
+
+
+class StopReasonEntry(BaseModel):
+    """Turns that failed or were cancelled for one reason. ``None`` on
+    turns that predate the column."""
+
+    reason: TerminationReason | None
+    turns: int
+
+
+class TurnStatsResponse(BaseModel):
+    """How the window's finished turns ended.
+
+    Cut on ``terminated_at``: an outcome is known when the turn ends.
+    The totals are the daily series summed, which covers the window.
+    """
+
+    days: int
+    completed: int
+    cancelled: int
+    failed: int
+    daily: list[DailyTurnsPoint]
+    by_reason: list[StopReasonEntry]
+
+
+class ModelLatencyEntry(BaseModel):
+    """Turn duration for one model."""
+
+    model_id: str
+    turns: int
+    p50_seconds: float | None
+    p95_seconds: float | None
+
+
+class TurnLatencyResponse(BaseModel):
+    """How long completed turns took, from send to finish, queueing
+    included. Percentiles are ``None`` when nothing completed."""
+
+    days: int
+    turns: int
+    p50_seconds: float | None
+    p95_seconds: float | None
+    by_model: list[ModelLatencyEntry]
+
+
+class RetentionStatsResponse(BaseModel):
+    """Users who signed up in the window at least two weeks ago, and how
+    many of them sent a message in their first week and in their second.
+    """
+
+    days: int
+    cohort_users: int
+    activated_users: int
+    retained_users: int
 
 
 class CheckInActivityEntry(BaseModel):

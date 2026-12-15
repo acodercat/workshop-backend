@@ -201,6 +201,13 @@ class InvalidInviteCodeError(AppError):
     error_type = "invalid_invite_code"
 
 
+class InviteCodeNotFoundError(AppError):
+    """No invite code with that id (admin-console lookup)."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "invite_code_not_found"
+
+
 class InviteExpiredError(AppError):
     """Invite code's ``expires_at`` has passed."""
 
@@ -595,7 +602,8 @@ class FileRetentionFailedError(AppError):
 
 class ExpertNotFoundError(AppError):
     """No published expert with that id — never loaded, staged or retired
-    alike, since a user can start a conversation under none of them."""
+    alike, since a user can start a conversation under none of them. The
+    console raises it only for an id with no row at all."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "expert_not_found"

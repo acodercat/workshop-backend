@@ -93,7 +93,7 @@ automated path does.
 |---|---|
 | `GET /users?q=&status=` | Paginated directory. One `q` ILIKE-matched against username / email (at ~100 users no index needed). Row: id, username, name, email, status, balance_credits, created_at. |
 | `GET /users/{id}` | Profile + credit balance + session count. |
-| `PATCH /users/{id}` | `{status}` — ACTIVE / DISABLED / SUSPENDED. Takes effect on the user's next request (status is checked per request; no token bump needed). |
+| `PATCH /users/{id}` | `{status, can_create_teams}`, each optional. `status` — ACTIVE / DISABLED / SUSPENDED, takes effect on the user's next request (status is checked per request; no token bump needed). `can_create_teams` — whether the account may start teams; revoking it stops new teams only. Replaces `scripts/manage_team_creation.py` for one account at a time. |
 
 Not included: editing email, password resets and user creation (the
 identity provider owns accounts; a user is created by their first
@@ -118,7 +118,7 @@ they can never collide with another producer's keys.
 
 | Route | What |
 |---|---|
-| `GET /sessions?days=` | The platform-wide list, `ORDER BY updated_at DESC, id DESC`. `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing. Same row plus `user_id` / `owner_username` / `owner_name`, always present — `session.user_id` is NOT NULL, so the owner is an inner join. The display name rides along so the row renders the same operator-facing identity the dashboard leaderboards do beside it. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
+| `GET /sessions?days=&q=` | The platform-wide list, `ORDER BY updated_at DESC, id DESC`. `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing. `q` matches the owner's username or name — never the title, which is the user's own words. Same row plus `user_id` / `owner_username` / `owner_name`, always present — `session.user_id` is NOT NULL, so the owner is an inner join. The display name rides along so the row renders the same operator-facing identity the dashboard leaderboards do beside it. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
 | `GET /users/{id}/sessions` | The same rows for one user, `ORDER BY updated_at DESC`. Paginated **including soft-deleted** (`deleted_at` visible — unlike the customer list, support needs to see what was deleted). Row: id, title, status, agent_type, `model_id`, `turn_count`, `total_tokens`, `spent_credits`, created_at, updated_at, deleted_at. |
 
 `session.tier` is deliberately **not** on either row. It is the capability
@@ -223,8 +223,9 @@ shown the deployment's own invitation — see `CLAUDE.md`, *Invite codes*).
 | Route | What |
 |---|---|
 | `GET /invite-codes?origin=&q=` | Codes, newest first; `REFERRAL` rows carry their owner. `used_count` / `max_uses` is the whole state. |
-| `POST /invite-codes` | Mint a `SYSTEM` code (`max_uses` 1–10000, or `null` for unlimited) |
-| `GET /invite-redemptions` | Who redeemed what, invitee and referrer both resolved through aliased joins |
+| `POST /invite-codes` | Mint `count` (1–100) `SYSTEM` codes in one transaction, sharing `max_uses` (1–10000, or `null` for unlimited), an optional future `expires_at` and `note`; answers the list |
+| `PATCH /invite-codes/{code_id}` | Set `enabled`; a disabled code admits no new registration, past redemptions stand |
+| `GET /invite-redemptions?invite_code_id=&referrer_user_id=` | Who redeemed what, invitee and referrer both resolved through aliased joins; narrowed to one code or one referrer |
 
 **Only `SYSTEM` codes are mintable here.** A `REFERRAL` code is a
 user's own, minted on first request (`GET /me/referral`) with no cap on
@@ -243,13 +244,18 @@ Credit-usage monitoring — the console's landing page.
 
 | Route | What |
 |---|---|
-| `GET /stats/credits?days=1\|7\|30\|90` | Tiles (spend, granted + the free share of it, clawed back, active users, settled turns, outstanding liability) + gap-filled daily series + spend by model. |
-| `GET /stats/user-activity?order=&days=&limit=` | Spend ranking — `order=spend` (default) biggest first, `order=recent` last-active first. A bare list, not paginated: a top-N is what it is; paging into the tail is the users list. |
+| `GET /stats/credits?days=1\|7\|30\|90` | No longer read by the console, which shows tokens instead. Tiles (spend, granted + the free share of it, clawed back, active users, settled turns, outstanding liability) + gap-filled daily series + spend by model. |
+| `GET /stats/user-activity?order=&days=&limit=` | No longer read by the console. Spend ranking — `order=spend` (default) biggest first, `order=recent` last-active first. A bare list, not paginated: a top-N is what it is; paging into the tail is the users list. |
 | `GET /stats/check-ins?days=` | Check-ins claimed and the distinct users who claimed them |
 | `GET /stats/check-in-activity?order=&days=&limit=` | Check-in ranking — `order=count` (default) by days claimed, `order=recent` by who came back most recently |
-| `GET /stats/users?days=` | Accounts created in the window, plus `total_users` — every account right now, not windowed |
+| `GET /stats/users?days=` | Accounts created in the window and per business day (`daily`), plus `total_users` — every account right now, not windowed |
+| `GET /stats/active-users?days=` | Users who sent a message (a turn, cut on its `created_at`) in the window and per business day |
 | `GET /stats/sessions?days=` | Conversations opened in the window (sessions with at least one turn, cut on `session.created_at`) and the distinct users who opened them. Platform-wide: a conversation whose owner is gone counts, and is not in `users` |
-| `GET /stats/tokens?days=` | Input / output tokens burned in the window |
+| `GET /stats/tokens?days=` | Input / output tokens burned in the window (cut on `terminated_at`), per business day, and per model |
+| `GET /stats/user-tokens?order=&days=&limit=` | Token ranking — `order=tokens` (default) heaviest first, `order=recent` by who finished a turn last. A bare list, like the other rankings |
+| `GET /stats/turns?days=` | How finished turns ended (cut on `terminated_at`): completed / cancelled / failed, per business day, and the failed and cancelled ones by `termination_reason` (`null` for rows that predate the column) |
+| `GET /stats/turn-latency?days=` | Median and p95 duration of completed turns, from `created_at` (queueing counts) to `terminated_at`, overall and per model |
+| `GET /stats/retention?days=` | Users who signed up in the window at least 14 days ago, and how many sent a message in their first week (activated) and their second (retained) |
 
 `days` is the closed set `1 | 7 | 30 | 90` (`app/api/admin/window.py`);
 anything else falls back to 30 here, and to no window on the session
@@ -392,6 +398,17 @@ calls. The script stays as the path that still works when the console
 is down or an operator has only SSH; bulk re-packaging remains
 `scripts/replace_platform_skill_bundles.py`, which is a different job
 (dry-run first, curated metadata preserved) over the same service.
+
+### Experts (`app/api/admin/expert.py`)
+
+| Route | What |
+|---|---|
+| `GET /experts` | Every expert in every status, ordered as users see them (`sort_order`, then `id`); not paginated |
+| `PATCH /experts/{id}` | `{status}` — STAGED / PUBLISHED / RETIRED. Retiring one also stops the conversations running under it |
+
+Content, `sort_order` included, stays with `scripts/upload_expert.py`, which
+rewrites it from the file on every upload; `status` is the one field an
+upload keeps, so it is the one the console owns.
 
 ### Connectors (`app/api/admin/connector.py`)
 

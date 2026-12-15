@@ -1,8 +1,9 @@
 """Invite codes and redemptions — the console's view of the front door.
 
-- ``GET  /invite-codes?origin=&q=``  — every code, operator and referral.
-- ``POST /invite-codes``             — issue a ``SYSTEM`` code.
-- ``GET  /invite-redemptions``       — who joined on whose code.
+- ``GET   /invite-codes?origin=&q=``  — every code, operator and referral.
+- ``POST  /invite-codes``             — issue a batch of ``SYSTEM`` codes.
+- ``PATCH /invite-codes/{code_id}``   — disable or re-enable a code.
+- ``GET   /invite-redemptions``       — who joined on whose code, by code or referrer.
 
 Registering through this app takes one of its invite codes (the account
 itself is created at Meeting, which is shown the deployment's own
@@ -24,16 +25,18 @@ from sqlalchemy.orm import aliased
 from app.api.admin.dependencies import StaffContext
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
+from app.errors import InviteCodeNotFoundError
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.user import User
 from app.schemas.admin.invite import (
     InviteCodeCreate,
     InviteCodeResponse,
+    InviteCodeUpdate,
     InviteRedemptionResponse,
 )
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
-from app.services import invite as invite_service
+from app.services import invite as invite_service, user as user_service
 
 router = APIRouter(tags=["invites"])
 
@@ -97,21 +100,46 @@ async def list_invite_codes(
 
 @router.post(
     "/invite-codes",
-    response_model=InviteCodeResponse,
+    response_model=list[InviteCodeResponse],
     status_code=status.HTTP_201_CREATED,
 )
-async def create_invite_code(ctx: StaffContext, body: InviteCodeCreate) -> InviteCodeResponse:
-    """Issue a ``SYSTEM`` invite code."""
-    code = await invite_service.create_invite_code(
-        ctx.db,
-        origin=InviteCodeOrigin.SYSTEM,
-        max_uses=body.max_uses,
-        note=body.note,
-    )
+async def create_invite_codes(
+    ctx: StaffContext, body: InviteCodeCreate
+) -> list[InviteCodeResponse]:
+    """Issue ``body.count`` ``SYSTEM`` invite codes in one transaction, so
+    a batch is either all there or not at all."""
+    codes = []
+    for _ in range(body.count):
+        codes.append(
+            await invite_service.create_invite_code(
+                ctx.db,
+                origin=InviteCodeOrigin.SYSTEM,
+                max_uses=body.max_uses,
+                expires_at=body.expires_at,
+                note=body.note,
+            )
+        )
     await ctx.db.commit()
+    # No refresh: the INSERT returns the server defaults (``created_at``,
+    # ``used_count``, ``enabled``) and the session does not expire on commit.
+    return [_to_code_response(code, None) for code in codes]
 
-    await ctx.db.refresh(code)
-    return _to_code_response(code, None)
+
+@router.patch("/invite-codes/{code_id}", response_model=InviteCodeResponse)
+async def update_invite_code(
+    ctx: StaffContext, code_id: int, body: InviteCodeUpdate
+) -> InviteCodeResponse:
+    """Disable or re-enable a code. A no-op returns the row without
+    writing, same as the other console PATCHes."""
+    code = await ctx.db.get(InviteCode, code_id)
+    if code is None:
+        raise InviteCodeNotFoundError(f"No invite code with id {code_id}.")
+    owner_username, _ = await user_service.owner_identity(ctx.db, code.owner_user_id)
+
+    if code.enabled != body.enabled:
+        code.enabled = body.enabled
+        await ctx.db.commit()
+    return _to_code_response(code, owner_username)
 
 
 @router.get(
@@ -120,6 +148,7 @@ async def create_invite_code(ctx: StaffContext, body: InviteCodeCreate) -> Invit
 )
 async def list_invite_redemptions(
     ctx: StaffContext,
+    invite_code_id: int | None = Query(None),
     referrer_user_id: int | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -128,6 +157,7 @@ async def list_invite_redemptions(
 
     Two joins onto ``user`` — invitee and referrer — so the row reads as
     the relationship it records rather than a pair of ids.
+    ``?invite_code_id=`` is everyone who joined on one code.
     ``?referrer_user_id=`` is one person's referral tree, one level
     deep, which is the only depth a referral reward is paid on.
     """
@@ -135,6 +165,8 @@ async def list_invite_redemptions(
     referrer = aliased(User)
 
     filters = []
+    if invite_code_id is not None:
+        filters.append(InviteRedemption.invite_code_id == invite_code_id)
     if referrer_user_id is not None:
         filters.append(InviteRedemption.referrer_user_id == referrer_user_id)
 

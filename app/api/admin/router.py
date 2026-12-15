@@ -17,6 +17,7 @@ from app.api.admin import (
     auth,
     category,
     connector,
+    expert,
     feedback,
     invite,
     me,
@@ -41,6 +42,7 @@ admin_router.include_router(feedback.router)
 admin_router.include_router(message_feedback.router)
 admin_router.include_router(invite.router)
 admin_router.include_router(skill.router)
+admin_router.include_router(expert.router)
 admin_router.include_router(connector.router)
 admin_router.include_router(category.router)
 admin_router.include_router(meeting_settings.router)

@@ -7,11 +7,12 @@ question about the account table, not about the ledger. Folding it into
 does not own.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.business_time import business_date, business_days
 from app.models.user import User
 
 
@@ -36,3 +37,18 @@ async def count_all(db: AsyncSession) -> int:
     :func:`count_registered_since` gives.
     """
     return int(await db.scalar(select(func.count()).select_from(User)) or 0)
+
+
+async def daily_registered(
+    db: AsyncSession, *, since: datetime, days: int
+) -> list[tuple[date, int]]:
+    """:func:`count_registered_since` per business day, as ``(day, count)``
+    pairs, oldest first, one per day of the window."""
+    day = business_date(User.created_at).label("day")
+    rows = (
+        await db.execute(
+            select(day, func.count().label("users")).where(User.created_at >= since).group_by(day)
+        )
+    ).all()
+    by_day = {row.day: int(row.users) for row in rows}
+    return [(d, by_day.get(d, 0)) for d in business_days(days)]
