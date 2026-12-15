@@ -77,6 +77,7 @@ from app.schemas.session import (
 )
 from app.services import credits, file_storage
 from app.services.expert import require_ready_expert
+from app.services.localized_text import DEFAULT_LOCALE, resolve
 from app.services.mail import email_drafts
 from app.services.redis import (
     SESSION_STREAM_PREFIX,
@@ -138,8 +139,13 @@ async def queue_user_message(
     mail_messages: list[MailMessageReference] | None = None,
     expert: ExpertReference | None = None,
     expert_skills: list[str] | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
+
+    ``locale`` is only for the skill names stored on the user message (what
+    the conversation shows instead of ``/name``). Non-UI callers leave the
+    default.
 
     Order is load-bearing:
 
@@ -256,7 +262,7 @@ async def queue_user_message(
         *(snapshot for snapshot in picked_skills if snapshot["name"] not in carried),
         *expert_snapshots,
     ]
-    skill_references = await _skill_references(db, picked_skills, skills or [])
+    skill_references = await _skill_references(db, picked_skills, skills or [], locale=locale)
 
     # Snapshot what the session's standing configuration resolves to right now
     # — not a per-turn pick any more: the switch says "from now on", and this
@@ -614,19 +620,33 @@ async def filter_invokable_skills(
 
 
 async def _skill_references(
-    db: AsyncSession, snapshots: list[dict[str, str | int]], picked: list[str]
+    db: AsyncSession,
+    snapshots: list[dict[str, str | int]],
+    picked: list[str],
+    *,
+    locale: str,
 ) -> list[SkillReference]:
     """The skills of ``snapshots`` the message itself picked (``picked``,
-    not the project's), named as the rows the snapshots pinned."""
+    not the project's), named for ``locale`` from the rows the snapshots
+    pinned."""
     ids = [int(snapshot["id"]) for snapshot in snapshots if snapshot["name"] in picked]
     if not ids:
         return []
     result = await db.execute(
-        select(Skill.id, Skill.name, Skill.display_name).where(Skill.id.in_(ids))
+        select(Skill.id, Skill.name, Skill.display_name, Skill.display_name_i18n).where(
+            Skill.id.in_(ids)
+        )
     )
     rows = {row.id: row for row in result.all()}
     return [
-        SkillReference(name=rows[skill_id].name, display_name=rows[skill_id].display_name)
+        SkillReference(
+            name=rows[skill_id].name,
+            display_name=resolve(
+                rows[skill_id].display_name,
+                rows[skill_id].display_name_i18n,
+                locale,
+            ),
+        )
         for skill_id in ids
         if skill_id in rows
     ]
