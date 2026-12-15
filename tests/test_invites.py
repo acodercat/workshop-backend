@@ -132,7 +132,7 @@ def signing_in(monkeypatch):
 
     def arrange(*, created: bool = True):
         user = SimpleNamespace(
-            id=7, username="axon_7", status=UserStatus.ACTIVE, last_login_at=None
+            id=7, username="hkgai_7", status=UserStatus.ACTIVE, last_login_at=None
         )
         monkeypatch.setattr(
             signin, "resolve_user", AsyncMock(return_value=(user, SimpleNamespace(), created))
@@ -293,7 +293,7 @@ def _signed_in() -> SimpleNamespace:
         access_token="t",
         user=SimpleNamespace(
             id=7,
-            username="axon_7",
+            username="hkgai_7",
             name="A",
             email="a@example.com",
             avatar_revision=0,

@@ -42,7 +42,7 @@ class ProfileUpdate(BaseModel):
     one. ``avatar_revision`` is non-negative; ``0`` is the default
     look. ``username`` is intentionally *not* part of the editable
     surface: it's the JWT ``sub`` and the auto-generated identifier
-    (``axon_${id}``). ``email`` and the password are absent for a
+    (``hkgai_${id}``). ``email`` and the password are absent for a
     different reason — the identity provider owns them, and they are
     changed there."""
 

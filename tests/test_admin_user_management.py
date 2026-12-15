@@ -58,7 +58,7 @@ def _staff() -> Staff:
 def _user(status: UserStatus = UserStatus.ACTIVE) -> User:
     user = User(
         id=42,
-        username="axon_42",
+        username="hkgai_42",
         name="Bob",
         email="bob@example.com",
         status=status,

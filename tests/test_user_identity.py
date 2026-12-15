@@ -41,9 +41,9 @@ class _FakeDb:
 
 
 async def test_an_owner_resolves_to_both_names() -> None:
-    db = _FakeDb(_Row("axon_42", "王小明"))
+    db = _FakeDb(_Row("hkgai_42", "王小明"))
 
-    assert await owner_identity(db, 42) == ("axon_42", "王小明")
+    assert await owner_identity(db, 42) == ("hkgai_42", "王小明")
     # One row, not one query per name — the pair is half of one identity.
     assert db.queries == 1
 
@@ -52,7 +52,7 @@ async def test_no_owner_is_answered_without_a_query() -> None:
     """A platform-published skill or an anonymous submission. The list
     queries' outer joins give the same pair of ``None``, which is what
     lets the single-row path and the page agree."""
-    db = _FakeDb(_Row("axon_42", "王小明"))
+    db = _FakeDb(_Row("hkgai_42", "王小明"))
 
     assert await owner_identity(db, None) == (None, None)
     assert db.queries == 0

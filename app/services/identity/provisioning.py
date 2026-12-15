@@ -39,7 +39,7 @@ async def provision_user(db: AsyncSession, *, name: str, email: str | None) -> U
     user_id = await _reserve_next_user_id(db)
     user = User(
         id=user_id,
-        username=f"axon_{user_id}",
+        username=f"hkgai_{user_id}",
         name=name[:_MAX_NAME_LENGTH],
         email=email,
         status=UserStatus.ACTIVE,
