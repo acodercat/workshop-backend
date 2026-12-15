@@ -27,10 +27,12 @@ believes it unsent.
 
 import asyncio
 import logging
+import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.utils import parseaddr
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -69,7 +71,7 @@ from app.models.mail_account import MailAccount
 from app.models.message import Message, MessageRole
 from app.models.session import Session
 from app.models.session_mail_account import SessionMailAccount
-from app.schemas.mail import EmailDraftDecision
+from app.schemas.mail import MAIL_ADDRESS_PATTERN, EmailDraftDecision
 from app.services import file_storage
 from app.services.mail import accounts
 from app.services.mail.deployment import mail_outbox
@@ -78,6 +80,10 @@ logger = logging.getLogger(__name__)
 
 # The worker's tool, and the provider names its ``provider`` argument takes.
 _EMAIL_DRAFT_TOOL = "email_draft"
+_MAIL_READ_TOOLS = frozenset({"email_read", "email_search"})
+_MAIL_ADDRESS_RE = re.compile(MAIL_ADDRESS_PATTERN)
+_OPEN_EMAIL_CONTENT = re.compile(r'<email_content message_id="([A-Za-z0-9_=-]{1,512})">\n')
+_CLOSE_EMAIL_CONTENT = "\n</email_content>"
 _PROVIDERS: Mapping[str, MailProvider] = {
     "gmail": MailProvider.GMAIL,
     "outlook": MailProvider.OUTLOOK,
@@ -154,6 +160,111 @@ def email_draft(blocks: Sequence[Mapping[str, Any]], tool_use_id: str) -> EmailD
     )
 
 
+def extract_email_content_senders(output: str) -> dict[str, str]:
+    """Extract ``{message_id: bare_sender_address}`` from an ``email_read`` or
+    ``email_search`` result.
+
+    Walks only top-level ``<email_content message_id="...">`` blocks and reads
+    only the header lines before the first blank line, stopping at the first
+    ``From: `` header so text inside an email body or snippet cannot forge a
+    sender address.
+    """
+    normalized = output.replace("\r\n", "\n")
+    senders: dict[str, str] = {}
+    pos = 0
+    length = len(normalized)
+    while pos < length:
+        while pos < length and normalized[pos] in " \t\n":
+            pos += 1
+        if pos >= length:
+            break
+        match = _OPEN_EMAIL_CONTENT.match(normalized, pos)
+        if match is None:
+            break
+        message_id = match.group(1)
+        body_start = match.end()
+        close_at = normalized.find(_CLOSE_EMAIL_CONTENT, body_start)
+        if close_at == -1:
+            break
+        sender = _sender_from_headers(normalized[body_start:close_at])
+        if sender is not None:
+            senders[message_id] = sender
+        pos = close_at + len(_CLOSE_EMAIL_CONTENT)
+    return senders
+
+
+def reply_senders_from_blocks(blocks: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Extract ``{message_id: sender_address}`` from every succeeded
+    ``email_read`` / ``email_search`` call in one message's blocks."""
+    mail_read_calls: set[str] = set()
+    senders: dict[str, str] = {}
+    for block in blocks:
+        block_type = block.get("type")
+        tool_use_id = block.get("tool_use_id")
+        if not isinstance(tool_use_id, str):
+            continue
+        if block_type == "tool_use" and block.get("tool") in _MAIL_READ_TOOLS:
+            mail_read_calls.add(tool_use_id)
+        elif (
+            block_type == "tool_result"
+            and not block.get("is_error")
+            and (tool_use_id in mail_read_calls or block.get("tool") in _MAIL_READ_TOOLS)
+        ):
+            output = block.get("output")
+            if isinstance(output, str) and output:
+                senders.update(extract_email_content_senders(output))
+    return senders
+
+
+def reply_senders_from_messages(
+    message_blocks: Iterable[Sequence[Mapping[str, Any]]],
+) -> dict[str, str]:
+    """Merge :func:`reply_senders_from_blocks` across assistant messages in order."""
+    senders: dict[str, str] = {}
+    for blocks in message_blocks:
+        senders.update(reply_senders_from_blocks(blocks))
+    return senders
+
+
+async def list_reply_senders(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    *,
+    before_message_id: int | None = None,
+) -> dict[str, str]:
+    """Original sender addresses seen by ``email_read`` / ``email_search``
+    across ``session_id``'s assistant messages (or those older than
+    ``before_message_id`` when paginating)."""
+    stmt = (
+        select(Message.blocks)
+        .where(
+            Message.session_id == session_id,
+            Message.role == MessageRole.ASSISTANT,
+            or_(
+                Message.blocks.contains([{"type": "tool_use", "tool": "email_read"}]),
+                Message.blocks.contains([{"type": "tool_use", "tool": "email_search"}]),
+            ),
+        )
+        .order_by(Message.created_at.asc(), Message.id.asc())
+    )
+    if before_message_id is not None:
+        stmt = stmt.where(Message.id < before_message_id)
+    rows = await db.execute(stmt)
+    return reply_senders_from_messages(rows.scalars())
+
+
+def _sender_from_headers(block: str) -> str | None:
+    """The bare sender address from the first ``From: `` header line of an
+    ``<email_content>`` block (before the first blank line), or None."""
+    for line in block.splitlines():
+        if not line.strip():
+            break
+        if line.startswith("From: "):
+            address = parseaddr(line[6:].strip())[1].strip()
+            return address if _MAIL_ADDRESS_RE.fullmatch(address) else None
+    return None
+
+
 async def list_outcomes(db: AsyncSession, session_id: uuid.UUID) -> list[EmailDraftOutcome]:
     """What the user did with the session's drafts, oldest first."""
     rows = await db.execute(
@@ -215,12 +326,17 @@ async def act_on_draft(
             nothing was sent, try again.
         EmailSendUnconfirmedError: it may have been sent; never again.
     """
-    draft = await _draft_in_session(db, session_id, tool_use_id)
+    draft, draft_blocks = await _draft_in_session(db, session_id, tool_use_id)
     mailbox = await _session_mailbox(db, user_id, session_id, draft.provider)
     _check_sendable(draft, decision)
     outbox = mail_outbox()
     if outbox is None:
         raise MailProviderUnavailableError("Mail cannot be sent here")
+    reply_sender: str | None = None
+    if draft.in_reply_to is not None:
+        reply_sender = reply_senders_from_blocks(draft_blocks).get(draft.in_reply_to)
+        if reply_sender is None:
+            reply_sender = (await list_reply_senders(db, session_id)).get(draft.in_reply_to)
     kept = [file for file in draft.attachments if file.file_key in decision.attachments]
     attachments: tuple[MailAttachment, ...] = ()
     if kept:
@@ -229,18 +345,19 @@ async def act_on_draft(
         await release_connection(db)
         attachments = await _read_attachments(kept)
 
+    recorded_to = list(decision.to) or ([reply_sender] if reply_sender else [])
     outcome = EmailDraftOutcome(
         session_id=session_id,
         tool_use_id=tool_use_id,
         provider=draft.provider,
         action=decision.action,
         status=EmailDraftOutcomeStatus.PENDING,
-        to=list(decision.to),
+        to=recorded_to,
         cc=list(decision.cc),
         subject=decision.subject,
         body=decision.body,
         attachments=[file.file_key for file in kept],
-        edited=_edited(draft, decision),
+        edited=_edited(draft, decision, reply_sender=reply_sender),
     )
     db.add(outcome)
     try:
@@ -261,9 +378,9 @@ async def act_on_draft(
     )
     try:
         if decision.action is EmailDraftAction.SEND:
-            await outbox.send(mailbox, mail)
+            resolved_to = await outbox.send(mailbox, mail)
         else:
-            await outbox.save_draft(mailbox, mail)
+            resolved_to = await outbox.save_draft(mailbox, mail)
     except MailServiceError as error:
         logger.warning(
             "Email draft %s in session %s, %s: %s",
@@ -285,6 +402,11 @@ async def act_on_draft(
         await db.commit()
         raise MailProviderUnavailableError(str(error)) from error
 
+    # The user named nobody, so the provider chose the recipients — Gmail
+    # looks up the sender it actually answers. That is who it went to,
+    # ahead of the address parsed out of an earlier read.
+    if not decision.to and resolved_to:
+        outcome.to = list(resolved_to)
     outcome.status = EmailDraftOutcomeStatus.DONE
     outcome.completed_at = datetime.now(UTC)
     await db.commit()
@@ -368,7 +490,7 @@ def _report(outcome: EmailDraftOutcome) -> str:
 
 async def _draft_in_session(
     db: AsyncSession, session_id: uuid.UUID, tool_use_id: str
-) -> EmailDraft:
+) -> tuple[EmailDraft, Sequence[Mapping[str, Any]]]:
     rows = await db.execute(
         select(Message.blocks).where(
             Message.session_id == session_id,
@@ -379,7 +501,7 @@ async def _draft_in_session(
     for blocks in rows.scalars():
         draft = email_draft(blocks, tool_use_id)
         if draft is not None:
-            return draft
+            return draft, blocks
     raise EmailDraftNotFoundError(f"No email draft {tool_use_id} in this session")
 
 
@@ -432,17 +554,34 @@ def _check_sendable(draft: EmailDraft, decision: EmailDraftDecision) -> None:
         raise EmailDraftInvalidError("An Outlook reply goes to the original sender")
 
 
-def _edited(draft: EmailDraft, decision: EmailDraftDecision) -> bool:
+def _gmail_reply_to(addresses: Sequence[str], reply_sender: str | None) -> Sequence[str]:
+    """A Gmail reply with nobody named goes to the original sender, once known.
+    Naming that sender and leaving ``to`` empty are the same message."""
+    if addresses:
+        return addresses
+    return (reply_sender,) if reply_sender else ()
+
+
+def _edited(
+    draft: EmailDraft, decision: EmailDraftDecision, *, reply_sender: str | None = None
+) -> bool:
     """Whether the user changed the draft. Recipients compare as a set,
     without regard to case — mail services ignore both, and so does the
     card's own check, so the agent is never told of an edit the card did
     not show. Nor is a field the provider decides on a reply — the subject,
     and an Outlook reply's To — which the card sends empty whatever the
-    draft said."""
+    draft said. On a Gmail reply whose original sender is known, leaving
+    ``to`` empty and naming that sender are equivalent."""
     reply = draft.in_reply_to is not None
     to_decided = reply and draft.provider is MailProvider.OUTLOOK
+    if reply and draft.provider is MailProvider.GMAIL:
+        before_to = _gmail_reply_to(draft.to, reply_sender)
+        after_to = _gmail_reply_to(decision.to, reply_sender)
+    else:
+        before_to = draft.to
+        after_to = decision.to
     return (
-        (not to_decided and _recipients(decision.to) != _recipients(draft.to))
+        (not to_decided and _recipients(after_to) != _recipients(before_to))
         or _recipients(decision.cc) != _recipients(draft.cc)
         or (not reply and decision.subject != draft.subject)
         or decision.body != draft.body

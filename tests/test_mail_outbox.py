@@ -124,7 +124,7 @@ async def test_gmail_sends_a_new_message_on_the_users_grant():
 async def test_a_gmail_reply_goes_to_the_thread_it_looked_up():
     outbox, tools = _outbox({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ORIGINAL})
 
-    await outbox.send(GMAIL, _mail(to=(), subject="", in_reply_to="m1"))
+    resolved = await outbox.send(GMAIL, _mail(to=(), subject="", in_reply_to="m1"))
 
     (fetch, fetch_args, _), (slug, arguments, _) = tools.calls
     assert (fetch, fetch_args["message_id"]) == ("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "m1")
@@ -132,26 +132,33 @@ async def test_a_gmail_reply_goes_to_the_thread_it_looked_up():
     assert arguments["thread_id"] == "t1"
     # No one named: the original sender, as a bare address.
     assert arguments["recipient_email"] == "ann@example.com"
+    assert resolved == ("ann@example.com",)
 
 
 async def test_a_gmail_reply_draft_keeps_the_threads_subject():
     outbox, tools = _outbox({"GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ORIGINAL})
 
-    await outbox.save_draft(GMAIL, _mail(subject="", in_reply_to="m1"))
+    resolved = await outbox.save_draft(GMAIL, _mail(subject="", in_reply_to="m1"))
 
     slug, arguments, _ = tools.calls[1]
     assert slug == "GMAIL_CREATE_EMAIL_DRAFT"
     assert arguments["thread_id"] == "t1"
     assert "subject" not in arguments
+    assert resolved == ("ann@example.com", "bo@example.com")
 
 
 async def test_outlook_new_and_reply():
     outbox, tools = _outbox()
 
-    await outbox.send(OUTLOOK, _mail())
-    await outbox.send(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
-    await outbox.save_draft(OUTLOOK, _mail())
-    await outbox.save_draft(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
+    sent_new = await outbox.send(OUTLOOK, _mail())
+    sent_reply = await outbox.send(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
+    saved_new = await outbox.save_draft(OUTLOOK, _mail())
+    saved_reply = await outbox.save_draft(OUTLOOK, _mail(to=(), subject="", in_reply_to="AAMk="))
+
+    assert sent_new == ("ann@example.com", "bo@example.com")
+    assert sent_reply is None
+    assert saved_new == ("ann@example.com", "bo@example.com")
+    assert saved_reply is None
 
     assert [slug for slug, _, _ in tools.calls] == [
         "OUTLOOK_SEND_EMAIL",

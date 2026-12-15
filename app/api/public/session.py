@@ -825,6 +825,15 @@ async def get_session(
         if own
         else await db.scalar(select(User.name).where(User.id == session.user_id))
     )
+    # Senders in the loaded page win over the same id read on an older one.
+    older_reply_senders = (
+        await email_drafts.list_reply_senders(db, session_id, before_message_id=messages[0].id)
+        if has_more and messages
+        else {}
+    )
+    email_draft_reply_senders = older_reply_senders | email_drafts.reply_senders_from_messages(
+        message.blocks for message in messages if message.role == MessageRole.ASSISTANT.value
+    )
     return SessionDetailResponse(
         id=session.id,
         user_id=session.user_id,
@@ -852,6 +861,7 @@ async def get_session(
             if own
             else []
         ),
+        email_draft_reply_senders=email_draft_reply_senders,
     )
 
 

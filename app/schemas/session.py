@@ -451,6 +451,10 @@ class SessionDetailResponse(BaseModel):
     # What the user did with the emails the agent drafted, by the call that
     # drafted each; a draft not here is still waiting for them.
     email_draft_outcomes: list[EmailDraftOutcomeResponse] = Field(default_factory=list)
+    # Original sender addresses for emails read or searched in this session,
+    # keyed by the provider's message id. Covers turns older than the loaded
+    # page so reply draft cards display who the reply goes to.
+    email_draft_reply_senders: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 
