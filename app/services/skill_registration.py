@@ -160,7 +160,7 @@ async def register_platform_skill_bundle(
     the skill is new. That key is the only remaining pointer to the
     previous version, which is why it is also logged here.
 
-    A platform skill has **no owner** (``user_id IS NULL``) and so no
+    A platform skill has **no owner** (no user, no team) and so no
     quota — it is the operator's catalogue, not an account's storage.
 
     **Same name means replace, not conflict.** A user re-uploading a
@@ -209,13 +209,17 @@ async def register_platform_skill_bundle(
 
     Raises the same typed kinds the user path does.
     """
-    if origin is SkillOrigin.CUSTOM:
-        raise ValueError("CUSTOM skills are owned by a user; use register_skill_bundle")
+    if origin not in (SkillOrigin.SYSTEM, SkillOrigin.OFFICIAL):
+        raise ValueError(f"{origin} skills have an owner; this registers platform ones")
 
     data, parsed, ext = await parse_payload(filename, data)
 
     # Looked up before the upload so a failure here costs no stored object.
-    skill = await db.scalar(select(Skill).where(Skill.user_id.is_(None), Skill.name == parsed.name))
+    skill = await db.scalar(
+        select(Skill).where(
+            Skill.user_id.is_(None), Skill.team_id.is_(None), Skill.name == parsed.name
+        )
+    )
     replaced_key = skill.bundle_key if skill is not None else None
     became_agent_only = (
         skill is not None

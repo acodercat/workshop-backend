@@ -71,7 +71,7 @@ def test_expiry_honours_the_admin_specific_ttl() -> None:
 def test_customer_token_is_not_a_staff_token() -> None:
     # A customer access token carries no ``scope`` at all.
     customer = create_access_token(
-        username="axon_1",
+        username="hkgai_1",
         session_id=uuid.uuid4(),
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )

@@ -10,7 +10,7 @@ endpoints over HTTP.
 asyncio_mode = "auto" (see pyproject.toml), so no ``@pytest.mark.asyncio``.
 """
 
-from datetime import datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi import FastAPI
@@ -21,7 +21,19 @@ from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_staff
 from app.common.business_time import window_start
 from app.exception_handlers import install_error_handlers
+from app.models.session_turn import TerminationReason
 from app.models.staff import Staff, StaffStatus
+from app.services.session.stats import (
+    DailyTokens,
+    DailyTurnOutcomes,
+    ModelLatency,
+    ModelTokens,
+    NewUserRetention,
+    StopReasonCount,
+    TokenRankOrder,
+    TurnLatency,
+    UserTokenUsage,
+)
 
 
 def _client() -> TestClient:
@@ -60,11 +72,16 @@ def user_counts(monkeypatch) -> list[str]:
         calls.append("registered")
         return 3
 
+    async def daily(db, *, since, days):
+        calls.append("daily")
+        return [(date(2026, 12, 13), 1), (date(2026, 12, 14), 2)]
+
     async def total(db):
         calls.append("total")
         return 156
 
     monkeypatch.setattr(admin_stats.user_service, "count_registered_since", registered)
+    monkeypatch.setattr(admin_stats.user_service, "daily_registered", daily)
     monkeypatch.setattr(admin_stats.user_service, "count_all", total)
     return calls
 
@@ -99,5 +116,131 @@ def test_an_unoffered_window_still_falls_back(session_calls) -> None:
 def test_the_user_stats_carry_the_total_beside_the_flow(user_counts) -> None:
     body = _client().get("/stats/users?days=7").json()
 
-    assert body == {"days": 7, "new_users": 3, "total_users": 156}
-    assert user_counts == ["registered", "total"]
+    assert body == {
+        "days": 7,
+        "new_users": 3,
+        "daily": [{"day": "2026-12-13", "count": 1}, {"day": "2026-12-14", "count": 2}],
+        "total_users": 156,
+    }
+    assert user_counts == ["registered", "daily", "total"]
+
+
+def test_active_users_carry_the_daily_series(monkeypatch) -> None:
+    async def total(db, *, since):
+        return 4
+
+    async def daily(db, *, since, days):
+        return [(date(2026, 12, 14), 4)]
+
+    monkeypatch.setattr(admin_stats.session_service, "count_active_since", total)
+    monkeypatch.setattr(admin_stats.session_service, "daily_active_users", daily)
+
+    body = _client().get("/stats/active-users?days=7").json()
+
+    assert body == {"days": 7, "active_users": 4, "daily": [{"day": "2026-12-14", "count": 4}]}
+
+
+def test_token_stats_carry_the_daily_series_and_model_split(monkeypatch) -> None:
+    async def totals(db, *, since):
+        return 100, 20
+
+    async def daily(db, *, since, days):
+        return [DailyTokens(date(2026, 12, 14), 100, 20)]
+
+    async def by_model(db, *, since):
+        return [ModelTokens("HKGAI-V3", 120)]
+
+    monkeypatch.setattr(admin_stats.session_service, "count_tokens_since", totals)
+    monkeypatch.setattr(admin_stats.session_service, "daily_tokens", daily)
+    monkeypatch.setattr(admin_stats.session_service, "tokens_by_model", by_model)
+
+    body = _client().get("/stats/tokens?days=30").json()
+
+    assert body == {
+        "days": 30,
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "daily": [{"day": "2026-12-14", "input_tokens": 100, "output_tokens": 20}],
+        "by_model": [{"model_id": "HKGAI-V3", "tokens": 120}],
+    }
+
+
+def test_the_token_ranking_passes_its_order_and_limit(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    async def ranking(db, *, since, limit, order):
+        seen.update(limit=limit, order=order)
+        return [
+            UserTokenUsage(
+                user_id=1,
+                username="alice",
+                name="Alice",
+                input_tokens=10,
+                output_tokens=5,
+                turns=2,
+                last_active_at=datetime(2026, 12, 14, 8, tzinfo=UTC),
+            )
+        ]
+
+    monkeypatch.setattr(admin_stats.session_service, "user_token_usage", ranking)
+
+    body = _client().get("/stats/user-tokens?days=30&order=recent&limit=10").json()
+
+    assert seen == {"limit": 10, "order": TokenRankOrder.RECENT}
+    assert body[0]["input_tokens"] == 10
+    assert body[0]["turns"] == 2
+    assert _client().get("/stats/user-tokens?days=30&order=spend").status_code == 422
+
+
+def test_turn_stats_sum_the_daily_series_and_list_reasons(monkeypatch) -> None:
+    async def daily(db, *, since, days):
+        return [
+            DailyTurnOutcomes(date(2026, 12, 13), 5, 1, 0),
+            DailyTurnOutcomes(date(2026, 12, 14), 3, 0, 2),
+        ]
+
+    async def reasons(db, *, since):
+        return [StopReasonCount(TerminationReason.TIMEOUT, 2), StopReasonCount(None, 1)]
+
+    monkeypatch.setattr(admin_stats.session_service, "daily_turn_outcomes", daily)
+    monkeypatch.setattr(admin_stats.session_service, "turn_stop_reasons", reasons)
+
+    body = _client().get("/stats/turns?days=7").json()
+
+    assert (body["completed"], body["cancelled"], body["failed"]) == (8, 1, 2)
+    assert body["daily"][1] == {"day": "2026-12-14", "completed": 3, "cancelled": 0, "failed": 2}
+    assert body["by_reason"] == [{"reason": "timeout", "turns": 2}, {"reason": None, "turns": 1}]
+
+
+def test_turn_latency_reports_overall_and_per_model(monkeypatch) -> None:
+    async def overall(db, *, since):
+        return TurnLatency(3, 12.5, 40.0)
+
+    async def by_model(db, *, since):
+        return [ModelLatency("HKGAI-V3", 3, 12.5, 40.0)]
+
+    monkeypatch.setattr(admin_stats.session_service, "turn_latency", overall)
+    monkeypatch.setattr(admin_stats.session_service, "turn_latency_by_model", by_model)
+
+    body = _client().get("/stats/turn-latency?days=30").json()
+
+    assert body == {
+        "days": 30,
+        "turns": 3,
+        "p50_seconds": 12.5,
+        "p95_seconds": 40.0,
+        "by_model": [
+            {"model_id": "HKGAI-V3", "turns": 3, "p50_seconds": 12.5, "p95_seconds": 40.0}
+        ],
+    }
+
+
+def test_retention_reports_the_cohort(monkeypatch) -> None:
+    async def retention(db, *, since):
+        return NewUserRetention(10, 6, 3)
+
+    monkeypatch.setattr(admin_stats.session_service, "new_user_retention", retention)
+
+    body = _client().get("/stats/retention?days=30").json()
+
+    assert body == {"days": 30, "cohort_users": 10, "activated_users": 6, "retained_users": 3}

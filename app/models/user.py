@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
+    Boolean,
     Enum as SAEnum,
     ForeignKey,
     Integer,
@@ -116,6 +117,12 @@ class User(Base):
         nullable=False,
         default=0,
         server_default=text("0"),
+    )
+    # Whether this user may start teams, set by an operator
+    # (``scripts/manage_team_creation.py``). Being added to a team needs
+    # nothing: it only gates creating one.
+    can_create_teams: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False

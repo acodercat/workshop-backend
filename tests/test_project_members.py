@@ -13,6 +13,7 @@ from app.errors import (
     ProjectInvitationInvalidError,
     ProjectInvitationNotFoundError,
     ProjectLastOwnerError,
+    ProjectMemberLimitError,
 )
 from app.models.project_activity import ProjectActivity, ProjectActivityAction
 from app.models.project_invitation import ProjectInvitation
@@ -65,7 +66,7 @@ def _invitation(**fields) -> ProjectInvitation:
         "token_hash": "h",
         "role": ProjectRole.EDITOR,
         "expires_at": _NOW + timedelta(hours=1),
-        "accepted_at": None,
+        "use_count": 0,
         "revoked_at": None,
         "created_at": _NOW,
     }
@@ -76,12 +77,13 @@ class TestInvitationStatus:
     @pytest.mark.parametrize(
         ("fields", "status"),
         [
-            ({}, InvitationStatus.PENDING),
-            ({"accepted_at": _NOW}, InvitationStatus.ACCEPTED),
+            ({}, InvitationStatus.ACTIVE),
+            # Used already: still open to the next person.
+            ({"use_count": 3}, InvitationStatus.ACTIVE),
             ({"revoked_at": _NOW}, InvitationStatus.REVOKED),
             ({"expires_at": _NOW}, InvitationStatus.EXPIRED),
-            # Used before it expired: what happened to it, not the clock.
-            ({"accepted_at": _NOW, "expires_at": _NOW}, InvitationStatus.ACCEPTED),
+            # Revoked before it expired: what happened to it, not the clock.
+            ({"revoked_at": _NOW, "expires_at": _NOW}, InvitationStatus.REVOKED),
         ],
     )
     def test_derived_from_the_row(self, fields: dict, status: InvitationStatus) -> None:
@@ -103,7 +105,7 @@ class TestCreateInvitation:
         assert invitation.expires_at - datetime.now(UTC) > timedelta(hours=71)
 
 
-def _pending(**fields) -> ProjectInvitation:
+def _active(**fields) -> ProjectInvitation:
     return _invitation(expires_at=datetime.now(UTC) + timedelta(hours=1), **fields)
 
 
@@ -113,52 +115,60 @@ class TestAccept:
         invitation: ProjectInvitation | None,
         *,
         member_since: ProjectRole | None = None,
+        members: int = 3,
     ):
-        """``member_since``: the caller is a member already, in this role —
-        the membership insert hits its key and inserts nothing."""
+        """``member_since``: the caller is a member already, in this role.
+        ``members``: how many the project holds."""
         project = project_row()
         row = None if invitation is None else (invitation, project)
         db = MagicMock(
-            execute=AsyncMock(
-                side_effect=[
-                    MagicMock(one_or_none=MagicMock(return_value=row)),
-                    MagicMock(scalar_one=MagicMock(return_value=member_since)),
-                ]
-            ),
-            scalar=AsyncMock(
-                return_value=None
-                if member_since is not None or invitation is None
-                else invitation.role
-            ),
+            execute=AsyncMock(return_value=MagicMock(one_or_none=MagicMock(return_value=row))),
+            scalar=AsyncMock(side_effect=[member_since, members]),
+            add=MagicMock(),
             flush=AsyncMock(),
         )
         return db, project
 
-    async def test_joins_as_the_invitations_role_and_uses_it_up(self) -> None:
-        invitation = _pending()
+    async def test_joins_as_the_invitations_role_and_is_counted(self) -> None:
+        invitation = _active(use_count=2)
         db, project = self._db(invitation)
 
         project_id, role, joined = await members.accept(db, token="t", user_id=9)
 
         assert (project_id, role, joined) == (project.id, ProjectRole.EDITOR, True)
-        insert_sql = compiled_sql(db.scalar.await_args.args[0])
-        assert "INSERT INTO project_member" in insert_sql
-        # Two links opened by one person at once: the second inserts
-        # nothing rather than failing on the key.
-        assert "ON CONFLICT (project_id, user_id) DO NOTHING" in insert_sql
-        assert invitation.accepted_by == 9
-        assert invitation.accepted_at is not None
+        # Joins wait on the project row, so the size check holds, and on the
+        # invitation, so its count and a revoke are read fresh.
+        assert "FOR UPDATE OF project, project_invitation" in compiled_sql(
+            db.execute.await_args.args[0]
+        )
+        member = db.add.call_args.args[0]
+        assert (member.project_id, member.user_id, member.role) == (
+            project.id,
+            9,
+            ProjectRole.EDITOR,
+        )
+        # Counted, and still open to the next person.
+        assert invitation.use_count == 3
+        assert invitation.revoked_at is None
+
+    async def test_a_full_project_is_refused(self) -> None:
+        invitation = _active()
+        db, _ = self._db(invitation, members=members.MAX_MEMBERS_PER_PROJECT)
+
+        with pytest.raises(ProjectMemberLimitError):
+            await members.accept(db, token="t", user_id=9)
+        db.add.assert_not_called()
+        assert invitation.use_count == 0
 
     @pytest.mark.parametrize(
         "fields",
         [
-            {"accepted_at": _NOW},
             {"revoked_at": _NOW},
             {"expires_at": datetime(2020, 1, 1, tzinfo=UTC)},
         ],
     )
     @pytest.mark.parametrize("member_since", [None, ProjectRole.VIEWER])
-    async def test_a_spent_link_is_refused_to_anyone(
+    async def test_a_closed_link_is_refused_to_anyone(
         self, fields: dict, member_since: ProjectRole | None
     ) -> None:
         # A member too: what the link is does not depend on who opens it.
@@ -172,16 +182,57 @@ class TestAccept:
         with pytest.raises(ProjectInvitationInvalidError):
             await members.accept(db, token="t", user_id=9)
 
-    async def test_a_member_keeps_their_role_and_leaves_the_link_unused(self) -> None:
-        invitation = _pending()
-        db, project = self._db(invitation, member_since=ProjectRole.OWNER)
+    async def test_a_member_keeps_their_role_and_is_not_counted(self) -> None:
+        # Even in a full project: they take no new place.
+        invitation = _active()
+        db, project = self._db(
+            invitation,
+            member_since=ProjectRole.OWNER,
+            members=members.MAX_MEMBERS_PER_PROJECT,
+        )
 
         assert await members.accept(db, token="t", user_id=9) == (
             project.id,
             ProjectRole.OWNER,
             False,
         )
-        assert invitation.accepted_at is None
+        db.add.assert_not_called()
+        assert invitation.use_count == 0
+
+
+class TestPreview:
+    @staticmethod
+    def _db(invitation: ProjectInvitation | None, *, member: bool):
+        project = project_row()
+        row = None if invitation is None else (invitation, project)
+        inviter = SimpleNamespace(name="Ann")
+        membership = ProjectMember() if member else None
+        db = MagicMock(
+            execute=AsyncMock(return_value=MagicMock(one_or_none=MagicMock(return_value=row))),
+            get=AsyncMock(side_effect=[inviter, membership]),
+        )
+        return db, project
+
+    @pytest.mark.parametrize("member", [False, True])
+    async def test_shows_what_the_link_offers(self, member: bool) -> None:
+        invitation = _active(created_by=7, role=ProjectRole.VIEWER)
+        db, project = self._db(invitation, member=member)
+
+        preview = await members.preview_invitation(db, token="t", user_id=9)
+
+        assert (preview.project_id, preview.project_name) == (project.id, project.name)
+        assert (preview.role, preview.inviter_name, preview.member) == (
+            ProjectRole.VIEWER,
+            "Ann",
+            member,
+        )
+        # Looking changes nothing.
+        assert invitation.use_count == 0
+
+    async def test_a_closed_link_is_refused(self) -> None:
+        db, _ = self._db(_invitation(revoked_at=_NOW), member=False)
+        with pytest.raises(ProjectInvitationInvalidError):
+            await members.preview_invitation(db, token="t", user_id=9)
 
 
 class TestOwnerLinks:
@@ -207,7 +258,8 @@ class TestOwnerLinks:
         sql = self._revoked(db)
         assert "UPDATE project_invitation SET revoked_at=now()" in sql
         assert "project_invitation.created_by = 7" in sql
-        assert "project_invitation.accepted_at IS NULL" in sql
+        # Used or not: a used link is still open to the next person.
+        assert "project_invitation.revoked_at IS NULL" in sql
 
     async def test_leaving_or_removed(self) -> None:
         member = ProjectMember(project_id=uuid.uuid4(), user_id=7, role=ProjectRole.OWNER)

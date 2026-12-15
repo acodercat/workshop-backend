@@ -140,15 +140,20 @@ class LibraryFileRef(BaseModel):
 
 class ProjectFileSource(FileSource):
     """Body of ``POST /api/projects/{id}/files``: :class:`FileSource`'s two
-    sources, or a library file. Exactly one."""
+    sources, or a library file. Exactly one. A name conflict requires
+    either numbering the incoming file or replacing the exact live row."""
 
     library_file: LibraryFileRef | None = None
+    keep_both: bool = False
+    replace_file_id: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> "ProjectFileSource":
         given = [self.upload, self.session_file, self.library_file]
         if sum(source is not None for source in given) != 1:
             raise ValueError("Give exactly one of upload, session_file or library_file")
+        if self.keep_both and self.replace_file_id is not None:
+            raise ValueError("Choose either keep_both or replace_file_id")
         return self
 
 
@@ -167,8 +172,10 @@ class ProjectMemberUpdate(BaseModel):
 
 
 class InvitationStatus(StrEnum):
-    PENDING = "PENDING"
-    ACCEPTED = "ACCEPTED"
+    """Derived from the row, never stored: a link is usable until it
+    expires or is revoked."""
+
+    ACTIVE = "ACTIVE"
     REVOKED = "REVOKED"
     EXPIRED = "EXPIRED"
 
@@ -186,7 +193,8 @@ class ProjectInvitationResponse(BaseModel):
     status: InvitationStatus
     created_at: datetime
     expires_at: datetime
-    accepted_by_name: str | None
+    # How many joined through it.
+    use_count: int
 
 
 class ProjectInvitationCreated(BaseModel):
@@ -197,15 +205,30 @@ class ProjectInvitationCreated(BaseModel):
     token: str
 
 
-class ProjectInvitationAccept(BaseModel):
+class ProjectInvitationToken(BaseModel):
+    """Body of ``POST /api/project-invitations/preview`` and ``…/accept``.
+    In a body rather than the address, which access logs keep."""
+
     token: str = Field(..., min_length=1, max_length=200)
+
+
+class ProjectInvitationPreview(BaseModel):
+    """What an invitation link offers, shown before joining."""
+
+    project_id: UUID
+    project_name: str
+    role: ProjectRole
+    # ``None`` once the inviter's account is gone.
+    inviter_name: str | None
+    # Already in the project: joining changes nothing.
+    member: bool
 
 
 class ProjectInvitationAccepted(BaseModel):
     project_id: UUID
     role: ProjectRole
-    # False for someone already a member: nothing changed, the link is
-    # left unused.
+    # False for someone already a member: nothing changed, and they are not
+    # counted as joining through the link.
     joined: bool
 
 

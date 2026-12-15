@@ -206,7 +206,7 @@ def test_the_picker_reads_each_field_in_the_users_language(locale, name, descrip
     )
 
     response = public_skill._to_response(
-        skill, enabled=True, locale=localized_text.normalize_locale(locale)
+        skill, enabled=True, team_name=None, locale=localized_text.normalize_locale(locale)
     )
 
     assert (response.display_name, response.description) == (name, description)

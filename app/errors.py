@@ -201,6 +201,13 @@ class InvalidInviteCodeError(AppError):
     error_type = "invalid_invite_code"
 
 
+class InviteCodeNotFoundError(AppError):
+    """No invite code with that id (admin-console lookup)."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "invite_code_not_found"
+
+
 class InviteExpiredError(AppError):
     """Invite code's ``expires_at`` has passed."""
 
@@ -595,7 +602,8 @@ class FileRetentionFailedError(AppError):
 
 class ExpertNotFoundError(AppError):
     """No published expert with that id — never loaded, staged or retired
-    alike, since a user can start a conversation under none of them."""
+    alike, since a user can start a conversation under none of them. The
+    console raises it only for an id with no row at all."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "expert_not_found"
@@ -676,13 +684,23 @@ class ProjectInvitationNotFoundError(AppError):
 
 
 class ProjectInvitationInvalidError(AppError):
-    """The invitation link cannot be used: unknown, expired, already used
-    or revoked. One answer for all four — the link is a credential, and
-    which of them it is tells its holder nothing they can act on but asking
-    the owner for a new one."""
+    """The invitation link cannot be used: unknown, expired or revoked.
+    One answer for all three — the link is a credential, and which of them
+    it is tells its holder nothing they can act on but asking the owner for
+    a new one."""
 
     status_code = status.HTTP_410_GONE
     error_type = "project_invitation_invalid"
+
+
+class ProjectMemberLimitError(AppError):
+    """The project already has the most members it may."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "project_member_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} members per project.", details={"limit": limit})
 
 
 class ProjectWorkItemNotFoundError(AppError):
@@ -748,6 +766,172 @@ class ProjectFileLimitError(AppError):
             f"At most {limit} files per project; delete some to make room.",
             details={"limit": limit},
         )
+
+
+class ProjectFileNameConflictError(AppError):
+    """The live version of this name was not chosen for replacement."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_file_name_conflict"
+
+    def __init__(self, filename: str, current_file_id: int, suggested_filename: str) -> None:
+        super().__init__(
+            "The project has a file by this name.",
+            details={
+                "filename": filename,
+                "current_file_id": current_file_id,
+                "suggested_filename": suggested_filename,
+            },
+        )
+
+
+class ProjectFileReplaceChangedError(AppError):
+    """The version chosen for replacement disappeared before the save."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "project_file_replace_changed"
+
+
+# ── Teams ───────────────────────────────────────────────────────────────────
+
+
+class TeamNotFoundError(AppError):
+    """No live team with that id that the caller is a member of. One answer
+    for a deleted team, someone else's and one that never existed, so ids
+    are not leaked."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_not_found"
+
+
+class TeamPermissionError(AppError):
+    """The caller is a member of the team, but their role does not allow
+    this. Cleared by an owner giving them a higher role."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_permission"
+
+
+class TeamCreationNotAllowedError(AppError):
+    """The caller's account may not start teams. Cleared by an operator
+    turning it on; being added to a team needs nothing."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_creation_not_allowed"
+
+
+class TeamMemberExistsError(AppError):
+    """An owner added someone already in the team; their role is left as
+    it is."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_member_exists"
+
+
+class TeamMemberNotFoundError(AppError):
+    """No member with that user id in the team — the team itself has
+    already been resolved as one the caller is a member of."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_member_not_found"
+
+
+class TeamAccountNotFoundError(AppError):
+    """No active account has the address an owner looked up. Cleared by its
+    owner signing up."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_account_not_found"
+
+
+class TeamInvitationNotFoundError(AppError):
+    """An owner named an invitation the team does not have."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_invitation_not_found"
+
+
+class TeamInvitationInvalidError(AppError):
+    """The invitation link cannot be used: unknown, expired, revoked, or for
+    a team since deleted. One answer for all of them, as for a project's —
+    its holder can only ask whoever sent it for a new one."""
+
+    status_code = status.HTTP_410_GONE
+    error_type = "team_invitation_invalid"
+
+
+class TeamLastOwnerError(AppError):
+    """The change would leave the team with no owner. Cleared by making
+    someone else an owner first."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_last_owner"
+
+
+class TeamLimitError(AppError):
+    """The caller already owns the most teams an account may. Cleared by
+    deleting one."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} teams per account; delete some to make room.",
+            details={"limit": limit},
+        )
+
+
+class TeamSkillSubmissionNotFoundError(AppError):
+    """No submission with that id in the team that the caller may see —
+    every one, for an admin; their own, for anyone else."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_skill_submission_not_found"
+
+
+class TeamSkillPendingError(AppError):
+    """A submission of a skill of that name already waits for review in
+    the team. Cleared by its review, or by its author withdrawing it."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_pending"
+
+
+class TeamSkillSubmissionSettledError(AppError):
+    """The submission was reviewed already, so it can no longer be
+    approved, rejected or withdrawn."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_submission_settled"
+
+
+class TeamSkillNotFoundError(AppError):
+    """No live skill with that id in the team."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "team_skill_not_found"
+
+
+class TeamMemberLimitError(AppError):
+    """The team already has the most members it may."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_member_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} members per team.", details={"limit": limit})
+
+
+class TeamSkillSubmissionLimitError(AppError):
+    """The team already has the most submissions waiting for review that it
+    may. Cleared by its admins reviewing some."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_skill_submission_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} submissions wait per team.", details={"limit": limit})
 
 
 # ── Library ─────────────────────────────────────────────────────────────────
@@ -1090,9 +1274,9 @@ class SkillQuotaExceededError(AppError):
 
 
 class SkillNotFoundError(AppError):
-    """No skill with that id (admin-console lookup — unlike the
-    customer surface, the console sees every origin, so this fires only
-    for ids that never existed)."""
+    """No skill with that id that the caller may use here: on the console,
+    which sees every origin, one that never existed; when submitting to a
+    team, one that is not the caller's own live skill."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "skill_not_found"
@@ -1762,6 +1946,14 @@ class TemplateImportUnreadableError(AppError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     error_type = "template_import_unreadable"
+
+
+class TemplateImportNoTextError(AppError):
+    """The document has no text to read a template from: a scanned PDF, or
+    an empty file."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "template_import_no_text"
 
 
 class RecordingMediaUnsupportedError(AppError):

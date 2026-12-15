@@ -31,6 +31,7 @@ class UserResponse(BaseModel):
     email: str | None
     status: UserStatus
     balance_credits: int
+    can_create_teams: bool
     created_at: datetime
 
 
@@ -42,9 +43,11 @@ class UserDetailResponse(UserResponse):
 
 
 class UserUpdate(BaseModel):
-    """Change a user's account status — the only field the console may write."""
+    """What the console may change on an account. Omitted fields are left
+    as they are."""
 
-    status: UserStatus
+    status: UserStatus | None = None
+    can_create_teams: bool | None = None
 
 
 class CreditAdjustmentCreate(BaseModel):

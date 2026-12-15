@@ -51,7 +51,7 @@ def spend_calls(monkeypatch) -> list[dict]:
         return [
             UserActivity(
                 user_id=1,
-                username="axon_1",
+                username="hkgai_1",
                 name="Ann",
                 spend_micro=15_000_000,
                 settled_turns=3,
@@ -73,7 +73,7 @@ def check_in_calls(monkeypatch) -> list[dict]:
         return [
             CheckInActivity(
                 user_id=1,
-                username="axon_1",
+                username="hkgai_1",
                 name="Ann",
                 check_ins=4,
                 streak_day=2,

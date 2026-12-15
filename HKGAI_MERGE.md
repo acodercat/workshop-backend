@@ -239,6 +239,35 @@ the `websockets` dependency, and migrations `c059f96acc1e`, `ec7e789ba8dc` and `
 - `app/services/file_storage.py#generate_download_url` takes an optional `expires_in`, for the
   week-long file links sent to chats.
 
+## Teams (`office`)
+
+Teams — people sharing a library and skills — exist only on this branch: `app/models/team.py`,
+`app/models/team_member.py`, `app/services/team/`, `app/api/public/team.py`, `app/schemas/team.py`,
+`app/api/public/team_files.py`, `app/api/public/team_skills.py`, `app/models/team_skill_submission.py`,
+`scripts/manage_team_creation.py`, `tests/test_team.py`, `tests/test_team_database.py`,
+`tests/test_team_library_database.py`, `tests/test_team_skills_database.py`, and migrations
+`f3a7c1e9d2b5`, `a8d4e6f2c913`, `b3e9d1f7a2c4`, `c7a2e5f9b3d1`, `d4b8f2a6c7e1` and `e2c6a9f4b8d3`. Shared files touched:
+
+- `user.can_create_teams` (model, migration `e2c6a9f4b8d3`) and `app/schemas/user.py#UserResponse.can_create_teams`,
+  which the frontend reads to offer creating a team. A merge that takes metaseq's side of either drops
+  it — keep both;
+- the registrations in `app/api/public/router.py`, `app/models/__init__.py`, `app/errors.py`;
+- the team library, in the library's own files: `library_file.team_id` and its indexes
+  (`app/models/library_file.py`), `GET /library/team-files` and `LibraryFileResponse.team_id`
+  (`app/api/public/library.py`, `app/schemas/library.py`), the team scope of `library/files.py`
+  (`of_teams`, `get_of_team`, `remove_of_team`, and `add`'s `member`), and the team arm of
+  `assert_files_owned_by` in `app/services/session/files.py`. That last one is the security seam —
+  a merge that rewrites the function must keep it, or members cannot attach team files;
+- team skills, in the skill's own files: `SkillOrigin.TEAM`, `skill.team_id`, the check constraint
+  renamed `ck_skill_origin_owner_consistent` (also named in `app/schemas/admin/skill.py` and
+  `app/models/invite_code.py`) and `uq_skill_platform_name` narrowed to `team_id IS NULL`
+  (`app/models/skill.py`); `app/services/skill_visibility.py`, read by `app/api/public/skill.py`
+  and `filter_invokable_skills` in `app/services/session/enqueue.py` — a metaseq version of either
+  that filters on `user_id` / `origin` again hides team skills; `SkillResponse.team_id` /
+  `team_name`; `file_storage.copy`; `skill_download_url(name, bundle_key)`; and the "no user, no
+  team" lookups in `skill_registration.py`, `scripts/replace_platform_skill_bundles.py` and the
+  admin skill list. The worker's `skill_repository.py` repeats the visibility clause in SQL.
+
 ## Excluding local sign-in (`office`)
 
 Customers sign in through Meeting (`app/services/identity/`); metaseq still

@@ -126,3 +126,12 @@ def test_an_unoffered_window_reaches_the_query_as_no_filter() -> None:
     """The resolver's fallback, seen from the other end: ``?days=365``
     must widen to everything rather than quietly narrowing to 30 days."""
     assert _where("?days=365") == ""
+
+
+def test_search_matches_the_owner_never_the_title() -> None:
+    # The owner column is what an operator reads, so it is what they
+    # search; a title is the user's own words and stays unread.
+    where = _where("?q=ali")
+    assert '"user".username ILIKE' in where
+    assert '"user".name ILIKE' in where
+    assert "title" not in where

@@ -64,6 +64,7 @@ def _to_user_response(user: User) -> UserResponse:
         email=user.email,
         status=user.status,
         balance_credits=credits_from_micro(user.credit_balance),
+        can_create_teams=user.can_create_teams,
         created_at=user.created_at,
     )
 
@@ -127,20 +128,25 @@ async def read_user(ctx: StaffContext, user_id: int) -> UserDetailResponse:
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
 async def update_user(ctx: StaffContext, user_id: int, body: UserUpdate) -> UserResponse:
-    """Change a user's account status (ACTIVE / DISABLED / SUSPENDED).
+    """Change a user's account status, or whether they may start teams.
 
-    Takes effect on the user's next request: status is checked per
-    request in the token decoder. The write is inline, the same way the customer surface
-    PATCHes ``session.title``: a single invariant-free column has no
-    service funnel to call.
+    ``status`` takes effect on the user's next request: it is checked per
+    request in the token decoder. Revoking ``can_create_teams`` stops new
+    teams only; the teams the user already started stay. Both writes are
+    inline, the same way the customer surface PATCHes ``session.title``:
+    invariant-free columns have no service funnel to call.
 
-    A no-op (status already there) returns the user without writing.
+    A no-op (every sent field already holds its value) returns the user
+    without writing.
     """
     user = await _get_or_404(ctx, user_id)
-    if user.status == body.status:
+    fields = body.model_dump(exclude_none=True)
+    changed = {field for field, value in fields.items() if getattr(user, field) != value}
+    if not changed:
         return _to_user_response(user)
 
-    user.status = body.status
+    for field in changed:
+        setattr(user, field, fields[field])
     await ctx.db.commit()
 
     return _to_user_response(user)

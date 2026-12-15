@@ -30,8 +30,9 @@ from app.api.uploads import multipart, read_capped, upload_request_body, uploade
 from app.auth import authenticate_and_get_user
 from app.models.queued_message import QueuedMessage
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
-from app.models.skill import Skill, SkillOrigin, SkillStatus
+from app.models.skill import Skill, SkillStatus
 from app.models.skill_category import SkillCategory
+from app.models.team import Team
 from app.models.user import User
 from app.models.user_skill_preference import UserSkillPreference
 from app.rate_limit import limiter
@@ -43,13 +44,16 @@ from app.services.localized_text import DEFAULT_LOCALE, normalize_locale
 from app.services.skill_download import skill_download_url
 from app.services.skill_enablement import preference_join
 from app.services.skill_registration import register_skill_bundle
+from app.services.skill_visibility import visible_to
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["skills"])
 
 
-def _to_response(skill: Skill, *, enabled: bool, locale: str = DEFAULT_LOCALE) -> SkillResponse:
+def _to_response(
+    skill: Skill, *, enabled: bool, team_name: str | None, locale: str = DEFAULT_LOCALE
+) -> SkillResponse:
     """One skill as a user sees it — list, upload and PATCH replies alike.
 
     ``enabled`` is required rather than read off the row: it lives in
@@ -61,6 +65,10 @@ def _to_response(skill: Skill, *, enabled: bool, locale: str = DEFAULT_LOCALE) -
     ``display_name`` and ``description`` are resolved for *locale* — a
     field's locale map first, then its column (``localized_text.resolve``).
     The maps themselves never leave the backend.
+
+    ``team_name`` is the name of the team a ``TEAM`` skill belongs to, and
+    ``None`` for every other origin — required for the same reason as
+    ``enabled``: it is another table's.
     """
     return SkillResponse(
         id=skill.id,
@@ -72,9 +80,17 @@ def _to_response(skill: Skill, *, enabled: bool, locale: str = DEFAULT_LOCALE) -
         enabled=enabled,
         category_id=skill.category_id,
         icon=skill.icon,
+        team_id=skill.team_id,
+        team_name=team_name,
         created_at=skill.created_at,
         updated_at=skill.updated_at,
     )
+
+
+async def _team_name(db: AsyncSession, skill: Skill) -> str | None:
+    if skill.team_id is None:
+        return None
+    return await db.scalar(select(Team.name).where(Team.id == skill.team_id))
 
 
 @router.post(
@@ -109,7 +125,7 @@ async def register_skill(
     # A fresh upload has no preference row, so it is not in its owner's
     # composer picker until they turn it on. Reachable meanwhile by a
     # request that names it directly — a pick is its own authorization.
-    return _to_response(skill, enabled=False)
+    return _to_response(skill, enabled=False, team_name=None)
 
 
 @router.get("/skills")
@@ -119,7 +135,8 @@ async def list_skills(
     locale: str = Query(default=DEFAULT_LOCALE),
 ) -> list[SkillResponse]:
     """Return skills visible to the authenticated user: their own
-    CUSTOM uploads + all OFFICIAL skills. Newest first.
+    CUSTOM uploads, the TEAM skills of the teams they are in, and all
+    OFFICIAL skills. Newest first.
 
     SYSTEM skills are agent-only and never returned here.
 
@@ -133,7 +150,8 @@ async def list_skills(
     who had turned it on.
 
     ``enabled`` is this user's own answer — their ``user_skill_preference``
-    row, or ``false`` where they have never said. It is what the toggle on
+    row, or where they have never said the default
+    (``skill_enablement.resolve``: on for a team's skill, off otherwise). It is what the toggle on
     the skills page shows, and what decides whether the skill is offered
     in the composer's picker. It does **not** load the skill: what reaches
     the model is the agent-only ``SYSTEM`` set plus whatever the user
@@ -146,18 +164,21 @@ async def list_skills(
     """
     resolved_locale = normalize_locale(locale)
     stmt = (
-        select(Skill, UserSkillPreference.enabled.label("preference_enabled"))
+        select(Skill, UserSkillPreference.enabled.label("preference_enabled"), Team.name)
         .outerjoin(UserSkillPreference, preference_join(current_user.id))
-        .where(
-            Skill.status == SkillStatus.PUBLISHED,
-            (Skill.user_id == current_user.id) | (Skill.origin == SkillOrigin.OFFICIAL),
-        )
+        .outerjoin(Team, Team.id == Skill.team_id)
+        .where(Skill.status == SkillStatus.PUBLISHED, visible_to(current_user.id))
         .order_by(Skill.sort_order, Skill.created_at.desc(), Skill.id.desc())
     )
     result = await db.execute(stmt)
     return [
-        _to_response(skill, enabled=bool(preference_enabled), locale=resolved_locale)
-        for skill, preference_enabled in result.all()
+        _to_response(
+            skill,
+            enabled=skill_enablement.resolve(preference_enabled, skill),
+            team_name=team_name,
+            locale=resolved_locale,
+        )
+        for skill, preference_enabled, team_name in result.all()
     ]
 
 
@@ -218,13 +239,15 @@ async def update_skill(
 
     - ``enabled`` is this caller's own answer and always lands in their
       ``user_skill_preference`` row, whatever the skill's origin. An
-      ``OFFICIAL`` row is shared, and a ``CUSTOM`` one has an audience of
-      one; neither is a reason for the toggle to live anywhere else. It
+      ``OFFICIAL`` or ``TEAM`` row is shared, and a ``CUSTOM`` one has an
+      audience of one; neither is a reason for the toggle to live anywhere
+      else. It
       decides whether the composer offers the skill, not whether the model
       loads it, so there is no quota on it — nothing per-turn is spent.
     - ``display_name`` / ``description`` are the listing's own metadata.
-      Only its owner may edit them, so on an ``OFFICIAL`` skill they are
-      403 — the console owns that row.
+      Only its owner may edit them, so on an ``OFFICIAL`` or ``TEAM``
+      skill they are 403 — the console owns the one, and the other changes
+      by an approved submission (``app/services/team/skills.py``).
 
     A skill the caller cannot see, or one that is not live, is 404 via
     :func:`_get_visible_skill`. The bundle itself is immutable here —
@@ -236,7 +259,7 @@ async def update_skill(
     if edits_metadata and skill.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot edit metadata of an OFFICIAL skill",
+            detail="Cannot edit metadata of a skill you do not own",
         )
     if edits_metadata:
         # One UPDATE rather than ORM mutation: avoids the
@@ -260,7 +283,8 @@ async def update_skill(
     await db.refresh(skill)
     return _to_response(
         skill,
-        enabled=await skill_enablement.is_enabled(db, current_user.id, skill.id),
+        enabled=await skill_enablement.is_enabled(db, current_user.id, skill),
+        team_name=await _team_name(db, skill),
     )
 
 
@@ -323,11 +347,11 @@ async def get_skill_download_url(
     client-side (JSZip for .zip, plain text for .md) to render the
     file tree + content preview.
 
-    Accessible for OFFICIAL skills (visible to everyone) AND the user's
-    own CUSTOM skills — mirrors the visibility of ``GET /skills``.
+    Accessible for every skill ``GET /skills`` lists: OFFICIAL ones, the
+    user's own CUSTOM ones and their teams' TEAM ones.
     """
     skill = await _get_visible_skill(db, skill_id, current_user.id)
-    return skill_download_url(skill)
+    return skill_download_url(skill.name, skill.bundle_key)
 
 
 async def _get_owned_skill(
@@ -373,7 +397,8 @@ async def _get_visible_skill(
     skill_id: int,
     user_id: int,
 ) -> Skill:
-    """Fetch a live skill visible to ``user_id`` (own CUSTOM or any OFFICIAL).
+    """Fetch a live skill visible to ``user_id``
+    (:func:`~app.services.skill_visibility.visible_to`).
 
     Used by PATCH and GET /skills/{id}/download-url — both operate on the
     wider "visible" set than the owner-only ``_get_owned_skill``. SYSTEM
@@ -384,7 +409,7 @@ async def _get_visible_skill(
     stmt = select(Skill).where(
         Skill.id == skill_id,
         Skill.status == SkillStatus.PUBLISHED,
-        or_(Skill.user_id == user_id, Skill.origin == SkillOrigin.OFFICIAL),
+        visible_to(user_id),
     )
     result = await db.execute(stmt)
     skill = result.scalar_one_or_none()

@@ -4,9 +4,14 @@
 - ``GET /stats/user-activity``     — the spend ranking, ``order`` picks which.
 - ``GET /stats/check-in-activity`` — the check-in ranking, likewise.
 - ``GET /stats/check-ins``        — daily-check-in engagement.
-- ``GET /stats/users``            — new accounts in the window, and the total.
+- ``GET /stats/users``            — new accounts in the window, per day, and the total.
+- ``GET /stats/active-users``     — users who sent a message, in the window and per day.
 - ``GET /stats/sessions``         — conversations opened in the window.
-- ``GET /stats/tokens``           — tokens burned in the window.
+- ``GET /stats/tokens``           — tokens burned in the window, per day and per model.
+- ``GET /stats/user-tokens``      — the token ranking, ``order`` picks which.
+- ``GET /stats/turns``            — how finished turns ended, per day and per reason.
+- ``GET /stats/turn-latency``     — how long completed turns took, overall and per model.
+- ``GET /stats/retention``        — new users' first-week activation and second-week return.
 
 Under ``/stats``, not ``/metrics``: the ASGI factory already serves
 Prometheus at ``/metrics`` on both apps.
@@ -38,15 +43,26 @@ from app.api.admin.dependencies import StaffContext
 from app.api.admin.window import WindowDays
 from app.common.business_time import window_start
 from app.schemas.admin.stats import (
+    ActiveUserStatsResponse,
     CheckInActivityEntry,
     CheckInStatsResponse,
     CreditsStatsResponse,
+    DailyCountPoint,
     DailySpendPoint,
+    DailyTokensPoint,
+    DailyTurnsPoint,
+    ModelLatencyEntry,
     ModelSpendEntry,
+    ModelTokensEntry,
+    RetentionStatsResponse,
     SessionStatsResponse,
+    StopReasonEntry,
     TokenStatsResponse,
+    TurnLatencyResponse,
+    TurnStatsResponse,
     UserActivityEntry,
     UserStatsResponse,
+    UserTokenEntry,
 )
 from app.services import check_in, session as session_service, user as user_service
 from app.services.credits import analytics
@@ -166,9 +182,33 @@ async def read_user_stats(ctx: StaffContext, days: WindowDays) -> UserStatsRespo
     come off the ``user`` table, which :mod:`app.services.user.stats`
     owns, and the ledger's response has no business carrying them.
     """
-    new_users = await user_service.count_registered_since(ctx.db, since=window_start(days))
+    since = window_start(days)
+    new_users = await user_service.count_registered_since(ctx.db, since=since)
+    daily = await user_service.daily_registered(ctx.db, since=since, days=days)
     total_users = await user_service.count_all(ctx.db)
-    return UserStatsResponse(days=days, new_users=new_users, total_users=total_users)
+    return UserStatsResponse(
+        days=days,
+        new_users=new_users,
+        daily=[DailyCountPoint(day=day, count=count) for day, count in daily],
+        total_users=total_users,
+    )
+
+
+@router.get("/stats/active-users", response_model=ActiveUserStatsResponse)
+async def read_active_user_stats(ctx: StaffContext, days: WindowDays) -> ActiveUserStatsResponse:
+    """Return how many users sent a message in the window, and per day.
+
+    Its own endpoint rather than a field on ``/stats/users``: a message is
+    a turn, which :mod:`app.services.session.stats` owns.
+    """
+    since = window_start(days)
+    active_users = await session_service.count_active_since(ctx.db, since=since)
+    daily = await session_service.daily_active_users(ctx.db, since=since, days=days)
+    return ActiveUserStatsResponse(
+        days=days,
+        active_users=active_users,
+        daily=[DailyCountPoint(day=day, count=count) for day, count in daily],
+    )
 
 
 @router.get("/stats/sessions", response_model=SessionStatsResponse)
@@ -192,7 +232,115 @@ async def read_token_stats(ctx: StaffContext, days: WindowDays) -> TokenStatsRes
     the counts come off ``session_turn``, which
     :mod:`app.services.session.stats` owns.
     """
-    input_tokens, output_tokens = await session_service.count_tokens_since(
-        ctx.db, since=window_start(days)
+    since = window_start(days)
+    input_tokens, output_tokens = await session_service.count_tokens_since(ctx.db, since=since)
+    daily = await session_service.daily_tokens(ctx.db, since=since, days=days)
+    by_model = await session_service.tokens_by_model(ctx.db, since=since)
+    return TokenStatsResponse(
+        days=days,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        daily=[
+            DailyTokensPoint(
+                day=point.day,
+                input_tokens=point.input_tokens,
+                output_tokens=point.output_tokens,
+            )
+            for point in daily
+        ],
+        by_model=[
+            ModelTokensEntry(model_id=entry.model_id, tokens=entry.tokens) for entry in by_model
+        ],
     )
-    return TokenStatsResponse(days=days, input_tokens=input_tokens, output_tokens=output_tokens)
+
+
+@router.get("/stats/user-tokens", response_model=list[UserTokenEntry])
+async def read_user_tokens(
+    ctx: StaffContext,
+    days: WindowDays,
+    order: session_service.TokenRankOrder = session_service.TokenRankOrder.TOKENS,
+    limit: int = Query(20, ge=1, le=100),
+) -> list[UserTokenEntry]:
+    """Return the window's token ranking, ``TOKENS`` heaviest first or
+    ``RECENT`` by who finished a turn last. A bare list for the reason
+    the other rankings give: a top-N, not a page."""
+    rows = await session_service.user_token_usage(
+        ctx.db, since=window_start(days), limit=limit, order=order
+    )
+    return [
+        UserTokenEntry(
+            user_id=row.user_id,
+            username=row.username,
+            name=row.name,
+            input_tokens=row.input_tokens,
+            output_tokens=row.output_tokens,
+            turns=row.turns,
+            last_active_at=row.last_active_at,
+        )
+        for row in rows
+    ]
+
+
+@router.get("/stats/turns", response_model=TurnStatsResponse)
+async def read_turn_stats(ctx: StaffContext, days: WindowDays) -> TurnStatsResponse:
+    """Return how the window's finished turns ended, per day and, for
+    the ones that did not complete, per reason."""
+    since = window_start(days)
+    daily = await session_service.daily_turn_outcomes(ctx.db, since=since, days=days)
+    reasons = await session_service.turn_stop_reasons(ctx.db, since=since)
+    return TurnStatsResponse(
+        days=days,
+        completed=sum(point.completed for point in daily),
+        cancelled=sum(point.cancelled for point in daily),
+        failed=sum(point.failed for point in daily),
+        daily=[
+            DailyTurnsPoint(
+                day=point.day,
+                completed=point.completed,
+                cancelled=point.cancelled,
+                failed=point.failed,
+            )
+            for point in daily
+        ],
+        by_reason=[StopReasonEntry(reason=entry.reason, turns=entry.turns) for entry in reasons],
+    )
+
+
+@router.get("/stats/turn-latency", response_model=TurnLatencyResponse)
+async def read_turn_latency(ctx: StaffContext, days: WindowDays) -> TurnLatencyResponse:
+    """Return the window's completed-turn duration percentiles, overall
+    and per model."""
+    since = window_start(days)
+    overall = await session_service.turn_latency(ctx.db, since=since)
+    by_model = await session_service.turn_latency_by_model(ctx.db, since=since)
+    return TurnLatencyResponse(
+        days=days,
+        turns=overall.turns,
+        p50_seconds=overall.p50_seconds,
+        p95_seconds=overall.p95_seconds,
+        by_model=[
+            ModelLatencyEntry(
+                model_id=entry.model_id,
+                turns=entry.turns,
+                p50_seconds=entry.p50_seconds,
+                p95_seconds=entry.p95_seconds,
+            )
+            for entry in by_model
+        ],
+    )
+
+
+@router.get("/stats/retention", response_model=RetentionStatsResponse)
+async def read_retention_stats(ctx: StaffContext, days: WindowDays) -> RetentionStatsResponse:
+    """Return the window's new-user cohort and how many of it came back.
+
+    Off ``/stats/users`` for the reason ``/stats/active-users`` is: it is
+    counted in messages, which the session domain owns.
+    """
+    retention = await session_service.new_user_retention(ctx.db, since=window_start(days))
+    return RetentionStatsResponse(
+        days=days,
+        cohort_users=retention.cohort_users,
+        activated_users=retention.activated_users,
+        retained_users=retention.retained_users,
+    )

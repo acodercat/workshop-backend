@@ -132,7 +132,7 @@ def signing_in(monkeypatch):
 
     def arrange(*, created: bool = True):
         user = SimpleNamespace(
-            id=7, username="axon_7", status=UserStatus.ACTIVE, last_login_at=None
+            id=7, username="hkgai_7", status=UserStatus.ACTIVE, last_login_at=None
         )
         monkeypatch.setattr(
             signin, "resolve_user", AsyncMock(return_value=(user, SimpleNamespace(), created))
@@ -264,12 +264,19 @@ def registration(monkeypatch):
     provider = MagicMock(
         send_verification_code=AsyncMock(), register=AsyncMock(), authenticate=AsyncMock()
     )
+    provider.name = _GRANT.identity.provider
+    provider.issuer = _GRANT.identity.issuer
+    db = AsyncMock()
+    registered = AsyncMock(return_value=False)
+    monkeypatch.setattr(public_auth, "is_registered_email", registered)
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(public_auth.router)
-    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_identity_provider] = lambda: provider
-    return SimpleNamespace(client=TestClient(app), provider=provider, module=public_auth)
+    return SimpleNamespace(
+        client=TestClient(app), provider=provider, module=public_auth, db=db, registered=registered
+    )
 
 
 _REGISTRATION = {
@@ -286,10 +293,11 @@ def _signed_in() -> SimpleNamespace:
         access_token="t",
         user=SimpleNamespace(
             id=7,
-            username="axon_7",
+            username="hkgai_7",
             name="A",
             email="a@example.com",
             avatar_revision=0,
+            can_create_teams=False,
             last_login_at=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
@@ -324,7 +332,57 @@ def test_a_bad_invite_sends_no_registration_email(monkeypatch, registration) -> 
     )
 
     assert response.json()["error"]["type"] == "invite_exhausted"
+    registration.registered.assert_not_awaited()
     registration.provider.send_verification_code.assert_not_awaited()
+
+
+def test_a_registered_address_gets_no_registration_code(monkeypatch, registration) -> None:
+    monkeypatch.setattr(registration.module, "check_redeemable", AsyncMock())
+    registration.registered.return_value = True
+
+    response = registration.client.post(
+        "/auth/verification-codes",
+        json={"email": " A@Example.com ", "purpose": "register", "invite_code": "ABCD2345"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["type"] == "email_taken"
+    registration.registered.assert_awaited_once_with(
+        registration.db,
+        email="a@example.com",
+        provider=registration.provider.name,
+        issuer=registration.provider.issuer,
+    )
+    registration.db.rollback.assert_awaited_once()
+    registration.provider.send_verification_code.assert_not_awaited()
+
+
+def test_a_new_address_can_receive_a_registration_code(monkeypatch, registration) -> None:
+    monkeypatch.setattr(registration.module, "check_redeemable", AsyncMock())
+
+    response = registration.client.post(
+        "/auth/verification-codes",
+        json={"email": "a@example.com", "purpose": "register", "invite_code": "ABCD2345"},
+    )
+
+    assert response.status_code == 204
+    registration.registered.assert_awaited_once()
+    registration.db.rollback.assert_awaited_once()
+    registration.provider.send_verification_code.assert_awaited_once_with(
+        email="a@example.com", purpose="register"
+    )
+
+
+def test_recovery_skips_the_registration_email_check(registration) -> None:
+    response = registration.client.post(
+        "/auth/verification-codes", json={"email": "a@example.com", "purpose": "recover"}
+    )
+
+    assert response.status_code == 204
+    registration.registered.assert_not_awaited()
+    registration.provider.send_verification_code.assert_awaited_once_with(
+        email="a@example.com", purpose="recover"
+    )
 
 
 def test_a_registration_hands_its_invite_to_the_sign_in(monkeypatch, registration) -> None:
@@ -355,6 +413,7 @@ def test_a_registration_retried_after_its_sign_in_failed_still_redeems_the_invit
     response = registration.client.post("/users", json=_REGISTRATION)
 
     assert response.status_code == 201
+    registration.registered.assert_not_awaited()
     assert sign_in.await_args.kwargs["invite_code"] == "ABCD2345"
 
 

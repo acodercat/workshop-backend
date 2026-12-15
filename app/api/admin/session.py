@@ -19,13 +19,14 @@ other.
 """
 
 from fastapi import APIRouter, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.api.admin.dependencies import StaffContext
 from app.api.admin.session_rows import session_responses
 from app.api.admin.window import OptionalWindowDays
 from app.common.business_time import window_start
 from app.common.pagination import paginate
+from app.common.search import ilike_contains
 from app.models.session import Session
 from app.models.user import User
 from app.schemas.admin.session import SessionWithOwnerResponse
@@ -38,6 +39,9 @@ router = APIRouter(tags=["sessions"])
 async def list_sessions(
     ctx: StaffContext,
     days: OptionalWindowDays,
+    q: str | None = Query(
+        None, min_length=1, max_length=64, description="Matches the owner's username or name"
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> PaginatedResponse[SessionWithOwnerResponse]:
@@ -54,16 +58,26 @@ async def list_sessions(
     the filter becomes a range on the index the sort already reads.
     (The conversation *statistics* cut on ``created_at`` instead: they
     count conversations started, not touched.)
+
+    ``q`` finds a person's sessions by the two names the owner column
+    shows. Never the title: what a user called a conversation is theirs,
+    and this list exists to answer questions without reading it.
     """
     filters = []
     if days is not None:
         filters.append(Session.updated_at >= window_start(days))
+    if q is not None:
+        filters.append(or_(ilike_contains(User.username, q), ilike_contains(User.name, q)))
 
-    # Counted under the same filters as the page: a total that answered
-    # a wider question than the rows beneath it would put a page count on
-    # a list that cannot fill it. No join — nothing filtered here lives
-    # on the owner.
-    total = await ctx.db.scalar(select(func.count()).select_from(Session).where(*filters))
+    # Counted under the same filters, and over the same join, as the
+    # page: a total that answered a wider question than the rows beneath
+    # it would put a page count on a list that cannot fill it.
+    total = await ctx.db.scalar(
+        select(func.count())
+        .select_from(Session)
+        .join(User, User.id == Session.user_id)
+        .where(*filters)
+    )
     # The owner is joined rather than resolved per row: the list is read
     # as "whose session is this", and a page of rows must not become a
     # page of lookups. Both name columns come off the one join — the console

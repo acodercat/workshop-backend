@@ -103,8 +103,9 @@ async def list_skills(
     """Return one page of skills, platform origins first then newest.
 
     Platform-first ordering because that is the working set: the
-    catalogue an operator curates, with user uploads below it. The
-    owner is LEFT-joined — platform rows have none by construction.
+    catalogue an operator curates, with user and team skills below it.
+    The owner is LEFT-joined — platform and team rows have none by
+    construction.
     """
     filters = []
     if origin is not None:
@@ -120,12 +121,12 @@ async def list_skills(
                 .outerjoin(User, User.id == Skill.user_id)
                 .where(*filters)
                 .order_by(
-                    # Platform rows (no owner) first, then newest. ``id``
+                    # Platform rows first, then newest. ``id``
                     # breaks the ties: platform skills are published by
                     # one script and share a timestamp by the hundred,
                     # and OFFSET paging over a tie is free to show a row
                     # on two pages or none.
-                    Skill.user_id.is_(None).desc(),
+                    Skill.origin.in_((SkillOrigin.SYSTEM, SkillOrigin.OFFICIAL)).desc(),
                     Skill.created_at.desc(),
                     Skill.id.desc(),
                 ),
@@ -285,4 +286,4 @@ async def read_skill_download_url(ctx: StaffContext, skill_id: int) -> DownloadU
             f"Skill {skill_id} is not a platform bundle and cannot be downloaded here."
         )
 
-    return skill_download_url(skill)
+    return skill_download_url(skill.name, skill.bundle_key)

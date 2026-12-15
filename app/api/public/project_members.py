@@ -2,7 +2,8 @@
 
 Owners manage both; any member reads the member list, and any member may
 leave. Joining is by invitation link only: ``POST
-/project-invitations/accept`` with the token in it. The rules live in
+/project-invitations/preview`` shows what it offers, ``…/accept`` joins,
+each with the token in the body. The rules live in
 :mod:`app.services.project.members`.
 
 Changes to who is in a project lock the project row first, as every write
@@ -25,11 +26,12 @@ from app.models.project_member import ProjectRole
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.project import (
-    ProjectInvitationAccept,
     ProjectInvitationAccepted,
     ProjectInvitationCreate,
     ProjectInvitationCreated,
+    ProjectInvitationPreview,
     ProjectInvitationResponse,
+    ProjectInvitationToken,
     ProjectMemberResponse,
     ProjectMemberUpdate,
 )
@@ -154,8 +156,8 @@ async def create_project_invitation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectInvitationCreated:
-    """Mint a single-use invitation link for an editor or a viewer. Owners
-    only. The token is in this answer and nowhere else."""
+    """Mint an invitation link for an editor or a viewer. Owners only. The
+    token is in this answer and nowhere else."""
     project, _ = await project_access.require_project(
         db,
         user_id=current_user.id,
@@ -168,7 +170,7 @@ async def create_project_invitation(
     )
     await db.commit()
     return ProjectInvitationCreated(
-        invitation=project_members.invitation_response(invitation, None, datetime.now(UTC)),
+        invitation=project_members.invitation_response(invitation, datetime.now(UTC)),
         token=token,
     )
 
@@ -194,23 +196,37 @@ async def revoke_project_invitation(
     invitation = await project_members.get_invitation(db, project.id, invitation_id)
     if invitation is None:
         raise ProjectInvitationNotFoundError("Invitation not found.")
-    if invitation.accepted_at is None and invitation.revoked_at is None:
+    if invitation.revoked_at is None:
         invitation.revoked_at = func.now()
     await db.commit()
+
+
+@router.post("/project-invitations/preview")
+@limiter.limit("30/minute")
+async def preview_project_invitation(
+    request: Request,
+    body: ProjectInvitationToken,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> ProjectInvitationPreview:
+    """What an invitation link offers — the project, the role, who sent it —
+    for the caller to decide before joining. 410
+    ``project_invitation_invalid`` for one that cannot be used."""
+    return await project_members.preview_invitation(db, token=body.token, user_id=current_user.id)
 
 
 @router.post("/project-invitations/accept")
 @limiter.limit("10/minute")
 async def accept_project_invitation(
     request: Request,
-    body: ProjectInvitationAccept,
+    body: ProjectInvitationToken,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectInvitationAccepted:
     """Join the project an invitation link is for. 410
     ``project_invitation_invalid`` for one that cannot be used, whoever
-    opens it. A member already keeps their role, and the link stays
-    unused."""
+    opens it; 403 ``project_member_limit`` for a full project. A member
+    already keeps their role and is not counted."""
     project_id, role, joined = await project_members.accept(
         db, token=body.token, user_id=current_user.id
     )

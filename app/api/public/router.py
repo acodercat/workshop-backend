@@ -38,6 +38,9 @@ from app.api.public import (
     sidebar_layout,
     skill,
     speech,
+    team,
+    team_files,
+    team_skills,
     user,
 )
 
@@ -65,4 +68,7 @@ public_router.include_router(share.router)
 public_router.include_router(sidebar_layout.router)
 public_router.include_router(skill.router)
 public_router.include_router(speech.router)
+public_router.include_router(team.router)
+public_router.include_router(team_files.router)
+public_router.include_router(team_skills.router)
 public_router.include_router(user.router)

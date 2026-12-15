@@ -15,10 +15,14 @@ from pydantic import (
 # (:mod:`app.services.meeting.template_import`).
 MAX_SECTIONS = 20
 MAX_TABLE_FIELDS = 30
-MAX_GUIDANCE_LENGTH = 1000
 
-# The longest a template's title or section name may be.
+# How long a template's texts may be, in characters.
 NAME_MAX_CHARS = 120
+GUIDANCE_MAX_CHARS = 1000
+DESCRIPTION_MAX_CHARS = 500
+TONE_MAX_CHARS = 80
+INSTRUCTIONS_MAX_CHARS = 2000
+TABLE_FIELD_MAX_CHARS = 80
 _Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_CHARS)
 ]
@@ -30,20 +34,20 @@ class TemplateOptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    tone: Annotated[str, StringConstraints(max_length=80)] | None = None
+    tone: Annotated[str, StringConstraints(max_length=TONE_MAX_CHARS)] | None = None
     missing: Annotated[str, StringConstraints(max_length=40)] | None = None
-    instructions: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    instructions: Annotated[str, StringConstraints(max_length=INSTRUCTIONS_MAX_CHARS)] | None = None
     output_format: Annotated[str, StringConstraints(max_length=40)] | None = None
     table_fields: (
         Annotated[
-            list[Annotated[str, StringConstraints(max_length=80)]],
+            list[Annotated[str, StringConstraints(max_length=TABLE_FIELD_MAX_CHARS)]],
             Field(max_length=MAX_TABLE_FIELDS),
         ]
         | None
     ) = None
     section_guidance: (
         Annotated[
-            list[Annotated[str, StringConstraints(max_length=MAX_GUIDANCE_LENGTH)]],
+            list[Annotated[str, StringConstraints(max_length=GUIDANCE_MAX_CHARS)]],
             Field(max_length=MAX_SECTIONS),
         ]
         | None
@@ -52,7 +56,7 @@ class TemplateOptions(BaseModel):
 
 class TemplateDraft(BaseModel):
     title: _Name
-    description: Annotated[str, StringConstraints(max_length=500)] = ""
+    description: Annotated[str, StringConstraints(max_length=DESCRIPTION_MAX_CHARS)] = ""
     sections: Annotated[list[_Name], Field(min_length=1, max_length=MAX_SECTIONS)]
     options: TemplateOptions = TemplateOptions()
 
@@ -91,11 +95,11 @@ TemplateImportNote = Literal["sections_truncated"]
 
 class TemplatePreview(BaseModel):
     """A template read out of an uploaded document, for the user to review
-    before saving. Only the document's structure is taken, never its
-    example content, which would otherwise be written into minutes.
+    before saving. The document's structure is what is read, not the
+    meeting it records, which would otherwise be written into minutes.
     ``notes`` says what of the structure had to be left out:
-    ``sections_truncated`` — more headings than a template holds sections,
-    of which the first are kept."""
+    ``sections_truncated`` — more sections than a template holds, of which
+    the first are kept."""
 
     draft: TemplateDraft
     notes: list[TemplateImportNote]

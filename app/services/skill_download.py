@@ -10,7 +10,9 @@ The surfaces differ in **who may ask**, not in what is signed:
 
 - ``api/admin/skill.py`` — platform bundles only; a ``CUSTOM`` upload is
   a user's own file and answers 403.
-- ``api/public/skill.py`` — OFFICIAL plus the caller's own CUSTOM.
+- ``api/public/skill.py`` — every skill the caller sees.
+- ``api/public/team_skills.py`` — a submission's copy, to its reviewers
+  and its author.
 
 Its own module rather than a helper beside one of them: the console has
 never imported from ``api/public`` and neither has imported from the
@@ -19,16 +21,16 @@ other, and this is not the seam to open that on.
 
 import os
 
-from app.models.skill import Skill
 from app.schemas.file import DownloadUrlResponse
 from app.services import file_storage
 from app.services.file_storage import SKILL_POLICY
 
 
-def skill_download_url(skill: Skill) -> DownloadUrlResponse:
-    """A short-lived presigned GET for ``skill``'s bundle.
+def skill_download_url(name: str, bundle_key: str) -> DownloadUrlResponse:
+    """A short-lived presigned GET for the bundle at ``bundle_key`` of the
+    skill called ``name``.
 
-    ``skill.name`` is the kebab-case identifier — file-system friendly
+    ``name`` is the skill's kebab-case identifier — file-system friendly
     and stable. The original upload's filename (and the UUID-suffixed
     storage key) are meaningless to the user; reuse only its extension, and
     fall back to ``.zip`` for a key that carries none.
@@ -37,10 +39,8 @@ def skill_download_url(skill: Skill) -> DownloadUrlResponse:
     URL lives is a property of the storage layer's signing, and a second
     number here would be a second thing to keep in step.
     """
-    extension = os.path.splitext(skill.bundle_key)[1] or ".zip"
+    extension = os.path.splitext(bundle_key)[1] or ".zip"
     url, expires_in = file_storage.generate_download_url(
-        SKILL_POLICY,
-        skill.bundle_key,
-        f"{skill.name}{extension}",
+        SKILL_POLICY, bundle_key, f"{name}{extension}"
     )
-    return DownloadUrlResponse(download_url=url, file_key=skill.bundle_key, expires_in=expires_in)
+    return DownloadUrlResponse(download_url=url, file_key=bundle_key, expires_in=expires_in)

@@ -30,7 +30,7 @@ _GRANT = ProviderGrant(
 
 
 def _user(status=UserStatus.ACTIVE):
-    return SimpleNamespace(id=7, username="axon_7", status=status, last_login_at=None)
+    return SimpleNamespace(id=7, username="hkgai_7", status=status, last_login_at=None)
 
 
 async def test_a_refused_sign_in_touches_nothing_local() -> None:

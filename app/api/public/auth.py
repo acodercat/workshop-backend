@@ -39,6 +39,7 @@ from app.schemas.auth import (
     RegisterRequest,
     VerificationCodeRequest,
 )
+from app.services.identity.federation import is_registered_email
 from app.services.identity.provider import MeetingIdentityProvider
 from app.services.identity.signin import sign_in, sign_out
 from app.services.invite import check_redeemable
@@ -130,12 +131,20 @@ async def create_verification_code(
     """Have the provider send a verification code to ``email``.
 
     The provider sends it and the provider checks it; nothing about the
-    code is stored here. A registration code is only sent for an invite
-    code that could be redeemed now.
+    code is stored here. Registration requires a redeemable invite and an
+    address not already known locally for this provider.
     """
     # Present exactly on a registration code (the schema's rule).
     if body.invite_code is not None:
-        await _check_invite(db, body.invite_code)
+        try:
+            await check_redeemable(db, code=body.invite_code)
+            if await is_registered_email(
+                db, email=body.email, provider=provider.name, issuer=provider.issuer
+            ):
+                raise EmailTakenError("This email is already registered.")
+        finally:
+            # Release both reads before asking Meeting to send the code.
+            await db.rollback()
     await provider.send_verification_code(email=body.email, purpose=body.purpose)
 
 

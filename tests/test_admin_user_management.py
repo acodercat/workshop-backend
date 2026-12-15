@@ -58,11 +58,12 @@ def _staff() -> Staff:
 def _user(status: UserStatus = UserStatus.ACTIVE) -> User:
     user = User(
         id=42,
-        username="axon_42",
+        username="hkgai_42",
         name="Bob",
         email="bob@example.com",
         status=status,
         credit_balance=50_000_000,  # 5 credits
+        can_create_teams=False,
     )
     user.created_at = datetime(2026, 1, 1, tzinfo=UTC)
     user.last_login_at = None
@@ -99,6 +100,18 @@ def test_a_noop_status_change_writes_nothing() -> None:
     assert response.status_code == 200
     assert db.added == []
     assert db.commits == 0
+
+
+def test_allowing_team_creation_applies_and_commits() -> None:
+    db = _FakeDb(_user())
+
+    response = _client(db).patch("/users/42", json={"can_create_teams": True})
+
+    assert response.status_code == 200
+    assert response.json()["can_create_teams"] is True
+    # A field left out stays as it was.
+    assert response.json()["status"] == "ACTIVE"
+    assert db.commits == 1
 
 
 def test_unknown_user_is_404() -> None:

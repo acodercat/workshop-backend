@@ -321,7 +321,7 @@ def _token(**claims) -> str:
     """A user token with ``claims`` changed — ``None`` leaves one out —
     signed as the app signs, so a malformed one gets past the signature."""
     payload = {
-        "sub": "axon_1",
+        "sub": "hkgai_1",
         "sid": str(uuid.uuid4()),
         "exp": datetime.now(UTC) + timedelta(hours=1),
         **claims,
@@ -350,7 +350,7 @@ def _session_row(*, revoked: bool = False, expired: bool = False, status=UserSta
         checked_at=now,
         verified_at=now,
     )
-    user = SimpleNamespace(id=1, username="axon_1", status=status)
+    user = SimpleNamespace(id=1, username="hkgai_1", status=status)
     return (session, user, _SUBJECT)
 
 
@@ -402,7 +402,7 @@ async def test_a_token_for_another_username_is_refused(monkeypatch) -> None:
     monkeypatch.setattr(sessions, "ensure_confirmed", AsyncMock())
 
     with pytest.raises(UserAuthenticationError):
-        await auth._authenticate(_db(_session_row()), _token(sub="axon_2"), MagicMock())
+        await auth._authenticate(_db(_session_row()), _token(sub="hkgai_2"), MagicMock())
 
 
 async def test_a_session_the_provider_ended_is_a_401(monkeypatch) -> None:

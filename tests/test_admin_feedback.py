@@ -49,7 +49,7 @@ class _FakeDb:
         return self.feedback
 
     async def execute(self, _stmt):
-        return _OwnerResult(_OwnerRow("axon_42", "王小明"))
+        return _OwnerResult(_OwnerRow("hkgai_42", "王小明"))
 
     def add(self, obj) -> None:
         self.added.append(obj)
@@ -98,7 +98,7 @@ def test_triage_applies_and_commits() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "RESOLVED"
-    assert body["owner_username"] == "axon_42"
+    assert body["owner_username"] == "hkgai_42"
     assert db.commits == 1
 
 

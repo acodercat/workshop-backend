@@ -114,7 +114,7 @@ class InviteCode(Base):
         # with no owner (or a SYSTEM code with one) is nonsense the
         # redemption logic would mis-attribute. Reject at the DB so
         # neither code nor manual SQL can introduce it. Mirrors
-        # ``ck_skill_origin_user_id_consistent``.
+        # ``ck_skill_origin_owner_consistent``.
         CheckConstraint(
             "(origin = 'SYSTEM' AND owner_user_id IS NULL) "
             "OR (origin = 'REFERRAL' AND owner_user_id IS NOT NULL)",

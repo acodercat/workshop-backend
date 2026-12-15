@@ -24,12 +24,13 @@ from app.services.user.events import (
 )
 from app.services.user.hub import UserEventHub
 from app.services.user.identity import owner_identity
-from app.services.user.stats import count_all, count_registered_since
+from app.services.user.stats import count_all, count_registered_since, daily_registered
 
 __all__ = [
     "UserEventHub",
     "count_all",
     "count_registered_since",
+    "daily_registered",
     "owner_identity",
     "publish_session_status",
     "publish_session_update",

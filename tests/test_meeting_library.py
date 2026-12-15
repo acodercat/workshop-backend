@@ -5,26 +5,29 @@ import io
 import json
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pypdfium2 as pdfium
 import pytest
 from pydantic import ValidationError
 
 from app.errors import (
+    MeetingModelUnavailableError,
+    TemplateImportNoTextError,
     TemplateImportTooLargeError,
     TemplateImportUnreadableError,
     TemplateImportUnsupportedError,
 )
-from app.schemas.meeting_library import MAX_SECTIONS, TemplateDraft
-from app.services.meeting.template_import import (
-    _MAX_PDF_PAGES,
-    _headings_from_lines,
-    _lines_from_spans,
-    _numbered_title,
-    _PdfLine,
-    _PdfSpan,
-    import_template,
+from app.schemas.meeting_library import (
+    GUIDANCE_MAX_CHARS,
+    MAX_SECTIONS,
+    NAME_MAX_CHARS,
+    TemplateDraft,
+    TemplatePreview,
 )
+from app.services.meeting import template_import
+from app.services.meeting.template_import import _MAX_PDF_PAGES, _pdf_text, import_template
 from app.services.meeting.templates import (
     builtin_draft,
     builtin_templates,
@@ -47,11 +50,12 @@ def _docx(body: str, *, extra: dict[str, bytes] | None = None) -> bytes:
     return buffer.getvalue()
 
 
-def _paragraph(text: str, *, style: str = "", outline: int | None = None) -> str:
+def _paragraph(text: str, *, style: str = "", outline: int | None = None, marks: str = "") -> str:
+    """A one-run paragraph. ``marks`` are its run properties, as XML."""
     props = f'<w:pStyle w:val="{style}"/>' if style else ""
     if outline is not None:
         props += f'<w:outlineLvl w:val="{outline}"/>'
-    return f"<w:p><w:pPr>{props}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+    return f"<w:p><w:pPr>{props}</w:pPr><w:r><w:rPr>{marks}</w:rPr><w:t>{text}</w:t></w:r></w:p>"
 
 
 def _styles(*styles: tuple[str, str]) -> bytes:
@@ -63,154 +67,30 @@ def _styles(*styles: tuple[str, str]) -> bytes:
     return f'<?xml version="1.0"?><w:styles xmlns:w="{_W}">{body}</w:styles>'.encode()
 
 
-def test_word_headings_become_sections_and_example_text_does_not() -> None:
-    body = (
-        _paragraph("董事會會議", style="Title")
-        + _paragraph("出席者", style="Heading1")
-        + _paragraph("陳大文、李小明")  # example content, not structure
-        + _paragraph("討論事項", outline=0)
-        + _paragraph("跟進", style="MyHeading")
-    )
-    styles = _styles(("MyHeading", "Heading2"))
-
-    preview = import_template("board.docx", _docx(body, extra={"word/styles.xml": styles}))
-
-    assert preview.draft.title == "board"
-    assert preview.draft.sections == ["出席者", "討論事項", "跟進"]
-    assert preview.draft.options.section_guidance is None
-    assert preview.notes == []
-    assert "陳大文" not in json.dumps(preview.model_dump(), ensure_ascii=False)
-
-
-def test_a_heading_in_a_table_is_a_heading_and_the_rest_of_the_table_is_not() -> None:
-    cells = f"<w:tc>{_paragraph('議程', style='Heading1')}</w:tc><w:tc>{_paragraph('a')}</w:tc>"
-    body = f"<w:tbl><w:tr>{cells}</w:tr></w:tbl>"
-
-    preview = import_template("tasks.docx", _docx(body))
-
-    assert preview.draft.sections == ["議程"]
-
-
-def test_a_document_without_headings_is_refused_not_guessed() -> None:
-    with pytest.raises(TemplateImportUnreadableError):
-        import_template("plain.docx", _docx(_paragraph("決議：")))
-
-
-def test_headings_past_a_templates_limit_are_left_out_and_said_so() -> None:
-    text = "".join(f"# {index}\n" for index in range(MAX_SECTIONS + 5))
-
-    preview = import_template("many.md", text.encode())
-
-    assert len(preview.draft.sections) == MAX_SECTIONS
-    assert preview.notes == ["sections_truncated"]
-
-
-def test_a_dtd_is_refused_rather_than_expanded() -> None:
-    hostile = (
-        '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY a "aaaaaaaaaa">]>'
-        f'<w:document xmlns:w="{_W}"><w:body><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:body></w:document>'
-    )
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("word/document.xml", hostile)
-
-    with pytest.raises(TemplateImportUnreadableError):
-        import_template("x.docx", buffer.getvalue())
-
-
-def test_a_zip_declaring_too_much_is_refused_before_unpacking() -> None:
-    entries = {f"word/f{index}.xml": b"" for index in range(301)}
-
-    with pytest.raises(TemplateImportTooLargeError):
-        import_template("x.docx", _docx(_paragraph("a"), extra=entries))
-
-
-def test_text_headings_are_markdown_headings_outside_fences() -> None:
-    text = "# 議程\n```\n## 不是標題\n```\n決議：\n## 決議 ##\n"
-
-    preview = import_template("notes.txt", text.encode())
-
-    assert preview.draft.sections == ["議程", "決議"]
-
-
-def test_an_exported_markdown_template_round_trips() -> None:
-    metadata = json.dumps({"title": "週會", "options": {"tone": "正式"}}, ensure_ascii=False)
-    text = f"# 週會\n\n用途說明\n\n## 進度\n\n逐項列出\n\n## 風險\n\n```aioffice-meeting-template-v1\n{metadata}\n```\n"
-
-    preview = import_template("weekly.md", text.encode())
-
-    assert preview.draft.title == "週會"
-    assert preview.draft.description == "用途說明"
-    assert preview.draft.sections == ["進度", "風險"]
-    assert preview.draft.options.tone == "正式"
-    assert preview.draft.options.section_guidance == ["逐項列出", ""]
-
-
-def _pdf_literal(text: str) -> str:
-    if all(32 <= ord(char) < 127 and char not in "()\\" for char in text):
-        return f"({text})"
-    encoded = b"\xfe\xff" + text.encode("utf-16-be")
-    return "<" + encoded.hex().upper() + ">"
-
-
-def _pdf(
-    lines: list[tuple[str, float]] | None = None,
-    *,
-    bookmarks: list[str] | None = None,
-) -> bytes:
-    """A one-page PDF. Each line is its own text object, so its font size
-    is the size it was given. Bookmark titles may be Chinese; the page
-    text is WinAnsi, because the font is Helvetica."""
-    drawing: list[str] = []
-    y = 720.0
-    for text, size in lines or [("Body.", 11)]:
-        drawing.append(f"BT /F1 {size:.2f} Tf 72 {y:.2f} Td {_pdf_literal(text)} Tj ET")
-        y -= 28
+def _pdf(lines: list[str]) -> bytes:
+    """A one-page PDF with one text object per line."""
+    drawing = [
+        f"BT /F1 11 Tf 72 {720 - 28 * index} Td ({line}) Tj ET" for index, line in enumerate(lines)
+    ]
     content = ("\n".join(drawing) + "\n").encode("ascii")
-    bodies: dict[int, bytes] = {
-        4: f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream",
-        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    }
-    catalog = "<< /Type /Catalog /Pages 2 0 R"
-    if bookmarks:
-        catalog += " /Outlines 6 0 R"
-        first = 7
-        last = 6 + len(bookmarks)
-        bodies[6] = (
-            f"<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {len(bookmarks)} >>"
-        ).encode()
-        for index, title in enumerate(bookmarks):
-            number = first + index
-            parts = [
-                f"/Title {_pdf_literal(title)}",
-                "/Parent 6 0 R",
-                "/Dest [3 0 R /XYZ 0 720 0]",
-            ]
-            if index:
-                parts.append(f"/Prev {number - 1} 0 R")
-            if index + 1 < len(bookmarks):
-                parts.append(f"/Next {number + 1} 0 R")
-            bodies[number] = f"<< {' '.join(parts)} >>".encode()
-    bodies[1] = f"{catalog} >>".encode()
-    bodies[2] = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
-    bodies[3] = (
+    bodies = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
-    )
-    chunks: list[bytes] = []
-    for number in range(1, max(bodies) + 1):
-        chunks.append(f"{number} 0 obj\n".encode() + bodies[number] + b"\nendobj\n")
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
     out = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for chunk in chunks:
+    offsets: list[int] = []
+    for number, body in enumerate(bodies, start=1):
         offsets.append(len(out))
-        out += chunk
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
     xref = len(out)
-    out += f"xref\n0 {len(chunks) + 1}\n".encode()
-    out += b"0000000000 65535 f \n"
-    for offset in offsets[1:]:
+    out += f"xref\n0 {len(bodies) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
         out += f"{offset:010d} 00000 n \n".encode()
-    out += f"trailer << /Size {len(chunks) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    out += f"trailer << /Size {len(bodies) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
 
 
@@ -226,167 +106,264 @@ def _blank_pdf(pages: int) -> bytes:
         document.close()
 
 
-def test_pdf_bookmarks_are_the_sections_and_the_page_text_is_not() -> None:
-    preview = import_template(
-        "board.pdf",
-        _pdf(
-            [("01 Ignore this numbered line", 18), ("Chan Tai Man attended.", 11)],
-            bookmarks=["出席者", "Decisions"],
-        ),
+def _model_answers(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any] | str) -> AsyncMock:
+    """Have the model give ``answer``; the mock records what it was asked."""
+    text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+    complete = AsyncMock(return_value=text)
+    monkeypatch.setattr(template_import, "complete", complete)
+    return complete
+
+
+def _document_read(complete: AsyncMock) -> str:
+    """The document text the model was given."""
+    assert complete.await_args is not None
+    return str(complete.await_args.kwargs["material"]["document"])
+
+
+async def _import(filename: str, data: bytes) -> TemplatePreview:
+    return await import_template(filename, data, model="the-model")
+
+
+_ONE_SECTION = {"sections": [{"name": "議程"}]}
+
+
+async def test_a_word_document_reaches_the_model_with_its_headings_emphasis_and_tables(
+    monkeypatch,
+) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+    body = (
+        _paragraph("會議紀錄", style="Custom")
+        + _paragraph("出席者", outline=1)
+        + _paragraph("召集人", marks="<w:b/>")
+        + _paragraph("秘書", marks='<w:u w:val="single"/>')
+        + _paragraph("陳大文先生", marks='<w:b w:val="0"/>')
+        + "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>日期：</w:t></w:r><w:r><w:t>待定</w:t></w:r></w:p>"
+        + "<w:p><w:del><w:r><w:t>已刪除</w:t></w:r></w:del></w:p>"
+        + "<w:tbl><w:tr>"
+        + f"<w:tc>{_paragraph('議程（1）', marks='<w:b/>')}{_paragraph('討論內容')}</w:tc>"
+        + f"<w:tc>{_paragraph('跟進')}</w:tc>"
+        + "</w:tr></w:tbl>"
+    )
+    styles = _styles(("Custom", "Heading1"))
+
+    await _import("minutes.docx", _docx(body, extra={"word/styles.xml": styles}))
+
+    assert _document_read(complete).splitlines() == [
+        "# 會議紀錄",
+        "## 出席者",
+        "**召集人**",
+        "**秘書**",
+        "陳大文先生",
+        "日期：待定",
+        "<table>",
+        "<row>",
+        "<cell>",
+        "**議程（1）**",
+        "討論內容",
+        "</cell>",
+        "<cell>",
+        "跟進",
+        "</cell>",
+        "</row>",
+        "</table>",
+    ]
+
+
+async def test_the_models_answer_becomes_the_draft(monkeypatch) -> None:
+    complete = _model_answers(
+        monkeypatch,
+        {
+            "title": "委員會會議紀錄",
+            "description": "委員會例會",
+            "sections": [
+                {"name": "出席者", "guidance": "按召集人、委員、秘書分列"},
+                {"name": "議程 項目", "guidance": ""},
+            ],
+            "table_fields": ["會議紀錄", "跟進"],
+            "tone": "正式",
+            "instructions": "兩欄呈現",
+        },
     )
 
-    assert preview.draft.title == "board"
-    assert preview.draft.sections == ["出席者", "Decisions"]
+    preview = await _import("erb.txt", "出席者\n".encode())
+
     assert preview.notes == []
-    dumped = json.dumps(preview.model_dump(), ensure_ascii=False)
-    assert "Chan Tai Man" not in dumped
-    assert "Ignore" not in dumped
+    assert preview.draft == TemplateDraft.model_validate(
+        {
+            "title": "委員會會議紀錄",
+            "description": "委員會例會",
+            "sections": ["出席者", "議程 項目"],
+            "options": {
+                "section_guidance": ["按召集人、委員、秘書分列", ""],
+                "table_fields": ["會議紀錄", "跟進"],
+                "tone": "正式",
+                "instructions": "兩欄呈現",
+            },
+        }
+    )
+    # The document travels as material, never as part of the instruction.
+    assert complete.await_args.args == ("the-model",)
+    assert complete.await_args.kwargs["material"] == {"filename": "erb.txt", "document": "出席者\n"}
+    assert "出席者\n" not in complete.await_args.kwargs["instructions"]
 
 
-def test_a_pdf_without_bookmarks_uses_numbered_lines_not_the_body() -> None:
-    preview = import_template(
-        "weekly.pdf",
-        _pdf(
-            [
-                ("Overview", 18),
-                ("01 Agenda", 11),
-                ("People spoke at length about the venue and the date.", 11),
-                ("1. Decisions", 11),
-                ("1. We decided to postpone the budget review until next week.", 11),
+async def test_what_the_model_leaves_out_is_left_unset_and_the_file_names_the_template(
+    monkeypatch,
+) -> None:
+    _model_answers(monkeypatch, _ONE_SECTION)
+
+    preview = await _import("週會紀要.txt", b"x")
+
+    assert preview.draft == TemplateDraft(title="週會紀要", sections=["議程"])
+
+
+async def test_an_answer_wrapped_in_a_code_fence_is_read(monkeypatch) -> None:
+    _model_answers(monkeypatch, f"```json\n{json.dumps(_ONE_SECTION, ensure_ascii=False)}\n```")
+
+    assert (await _import("a.txt", b"x")).draft.sections == ["議程"]
+
+
+async def test_sections_past_a_templates_limit_are_left_out_and_said_so(monkeypatch) -> None:
+    sections = [{"name": f"第 {n} 項", "guidance": f"說明 {n}"} for n in range(MAX_SECTIONS + 2)]
+    _model_answers(monkeypatch, {"sections": sections})
+
+    preview = await _import("long.txt", b"x")
+
+    assert preview.draft.sections == [f"第 {n} 項" for n in range(MAX_SECTIONS)]
+    assert preview.draft.options.section_guidance == [f"說明 {n}" for n in range(MAX_SECTIONS)]
+    assert preview.notes == ["sections_truncated"]
+
+
+async def test_a_section_named_twice_is_one_section_with_its_first_guidance(monkeypatch) -> None:
+    _model_answers(
+        monkeypatch,
+        {
+            "sections": [
+                {"name": "議程", "guidance": "第一次"},
+                {"name": " ", "guidance": "沒有名稱"},
+                {"name": "議程", "guidance": "第二次"},
             ]
-        ),
+        },
     )
 
-    assert preview.draft.sections == ["Agenda", "Decisions"]
-    assert "Overview" not in preview.draft.sections
-    assert "venue" not in json.dumps(preview.model_dump())
+    draft = (await _import("a.txt", b"x")).draft
+
+    assert draft.sections == ["議程"]
+    assert draft.options.section_guidance == ["第一次"]
 
 
-def test_a_pdf_without_numbers_uses_lines_larger_than_the_body() -> None:
-    preview = import_template(
-        "notes.pdf",
-        _pdf(
-            [
-                ("Attendees", 18),
-                ("Chan Tai Man spoke about the venue.", 11),
-                ("Decisions", 16),
-                ("The board agreed to wait.", 11),
-            ]
-        ),
+async def test_an_answer_that_runs_long_is_cut_to_a_templates_limits(monkeypatch) -> None:
+    _model_answers(
+        monkeypatch,
+        {"title": "題" * 500, "sections": [{"name": "節" * 500, "guidance": "寫" * 5000}]},
     )
 
-    assert preview.draft.sections == ["Attendees", "Decisions"]
-    assert "venue" not in json.dumps(preview.model_dump())
+    draft = (await _import("a.txt", b"x")).draft
+
+    assert draft.title == "題" * NAME_MAX_CHARS
+    assert draft.sections == ["節" * NAME_MAX_CHARS]
+    assert draft.options.section_guidance == ["寫" * GUIDANCE_MAX_CHARS]
 
 
-def test_a_pdf_with_no_headings_is_refused() -> None:
+async def test_a_document_the_model_finds_no_sections_in_is_refused(monkeypatch) -> None:
+    _model_answers(monkeypatch, {"sections": []})
+
     with pytest.raises(TemplateImportUnreadableError):
-        import_template("scan.pdf", _blank_pdf(1))
-    with pytest.raises(TemplateImportUnreadableError):
-        import_template("prose.pdf", _pdf([("Everyone agreed, and the meeting ended.", 11)]))
+        await _import("letter.txt", b"Dear all")
 
 
-def test_a_pdf_with_too_many_pages_is_refused() -> None:
-    with pytest.raises(TemplateImportUnreadableError):
-        import_template("book.pdf", _blank_pdf(_MAX_PDF_PAGES + 1))
+@pytest.mark.parametrize("answer", ["抱歉，我無法處理。", '{"sections": "議程"}', "{"])
+async def test_an_answer_that_is_not_a_template_is_the_models_failure(monkeypatch, answer) -> None:
+    _model_answers(monkeypatch, answer)
+
+    with pytest.raises(MeetingModelUnavailableError):
+        await _import("a.txt", b"x")
 
 
-def test_pdfs_imported_at_once_each_get_their_own_sections() -> None:
-    # Imports run on a thread pool, and PDFium crashes when two threads
-    # enter it at once.
-    outlined = _pdf(bookmarks=["出席者", "Decisions"])
-    numbered = _pdf([("01 Agenda", 11), ("1. Decisions", 11)])
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        previews = list(
-            pool.map(
-                import_template,
-                ["outlined.pdf", "numbered.pdf"] * 16,
-                [outlined, numbered] * 16,
-            )
-        )
-
-    assert {tuple(preview.draft.sections) for preview in previews} == {
-        ("出席者", "Decisions"),
-        ("Agenda", "Decisions"),
-    }
-
-
-@pytest.mark.parametrize(
-    ("line", "title"),
-    [
-        ("01 会议概览", "会议概览"),
-        ("1. Background", "Background"),
-        ("1.2.3 Detail", "Detail"),
-        ("一、决议", "决议"),
-        ("（一）背景", "背景"),
-        ("(1) Actions", "Actions"),
-        ("第一章 范围", "范围"),
-        ("2024 年预算", None),
-        ("1. We decided to postpone the budget review until next week.", None),
-        ("出席者", None),
-    ],
-)
-def test_which_numbered_lines_are_section_names(line: str, title: str | None) -> None:
-    assert _numbered_title(line) == title
-
-
-def test_chinese_numbered_lines_are_sections_and_a_numbered_sentence_is_not() -> None:
-    lines = [
-        _PdfLine("01 会议概览", 11, 0),
-        _PdfLine("先看重点，再谈讨论。", 11, 0),
-        _PdfLine("一、决议", 11, 0),
-        _PdfLine("1. 我们决定下周再讨论预算，并请财务补上数字。", 11, 0),
-    ]
-
-    assert _headings_from_lines(lines) == ["会议概览", "决议"]
-
-
-def test_chinese_lines_larger_than_the_body_are_sections() -> None:
-    lines = [
-        _PdfLine("出席者", 18, 0),
-        _PdfLine("陈大文到场，讨论了议程的安排。", 11, 0),
-        _PdfLine("讨论事项", 16, 0),
-    ]
-
-    assert _headings_from_lines(lines) == ["出席者", "讨论事项"]
-
-
-def test_a_line_repeated_across_pages_is_not_a_section() -> None:
-    lines = [_PdfLine("机密", 14, page) for page in range(3)]
-    lines += [
-        _PdfLine("第一页在谈场地。", 11, 0),
-        _PdfLine("第二页在谈预算。", 11, 1),
-        _PdfLine("第三页在谈人选。", 11, 2),
-        _PdfLine("议程", 18, 0),
-    ]
-
-    assert _headings_from_lines(lines) == ["议程"]
-
-
-def test_a_line_on_both_pages_of_two_is_not_a_section() -> None:
-    lines = [_PdfLine("季度例会", 14, page) for page in range(2)]
-    lines += [_PdfLine("议程", 18, 0), _PdfLine("会上谈了场地与预算。", 11, 1)]
-
-    assert _headings_from_lines(lines) == ["议程"]
-
-
-def test_words_on_one_baseline_join_and_a_second_column_stays_separate() -> None:
-    lines = _lines_from_spans(
-        [
-            _PdfSpan("Notes", 12, 400, 450, 700, 0),
-            _PdfSpan("Agenda", 12, 98, 150, 700, 0),
-            _PdfSpan("01", 12, 72, 90, 700, 0),
-        ]
+async def test_a_dtd_is_refused_rather_than_expanded(monkeypatch) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+    hostile = (
+        '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY a "aaaaaaaaaa">]>'
+        f'<w:document xmlns:w="{_W}"><w:body><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:body></w:document>'
     )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", hostile)
 
-    assert [line.text for line in lines] == ["01 Agenda", "Notes"]
+    with pytest.raises(TemplateImportUnreadableError):
+        await _import("x.docx", buffer.getvalue())
+    complete.assert_not_awaited()
 
 
-def test_a_truncated_export_is_refused_not_guessed() -> None:
+async def test_a_zip_declaring_too_much_is_refused_before_unpacking() -> None:
+    entries = {f"word/f{index}.xml": b"" for index in range(301)}
+
+    with pytest.raises(TemplateImportTooLargeError):
+        await _import("x.docx", _docx(_paragraph("a"), extra=entries))
+
+
+async def test_an_exported_markdown_template_round_trips_without_the_model(monkeypatch) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+    metadata = json.dumps({"title": "週會", "options": {"tone": "正式"}}, ensure_ascii=False)
+    text = f"# 週會\n\n用途說明\n\n## 進度\n\n逐項列出\n\n## 風險\n\n```aioffice-meeting-template-v1\n{metadata}\n```\n"
+
+    preview = await _import("weekly.md", text.encode())
+
+    assert preview.draft.title == "週會"
+    assert preview.draft.description == "用途說明"
+    assert preview.draft.sections == ["進度", "風險"]
+    assert preview.draft.options.tone == "正式"
+    assert preview.draft.options.section_guidance == ["逐項列出", ""]
+    complete.assert_not_awaited()
+
+
+async def test_a_truncated_export_is_refused_not_guessed() -> None:
     text = '# t\n\n## a\n\n```aioffice-meeting-template-v1\n{"title": "t"'
 
     with pytest.raises(TemplateImportUnreadableError):
-        import_template("t.md", text.encode())
+        await _import("t.md", text.encode())
+
+
+async def test_markdown_this_app_did_not_export_is_read_by_the_model(monkeypatch) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+
+    await _import("notes.md", "# 議程\n".encode())
+
+    assert _document_read(complete) == "# 議程\n"
+
+
+async def test_a_pdfs_text_reaches_the_model_line_by_line(monkeypatch) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+
+    await _import("board.pdf", _pdf(["Attendees", "1. The chair opened the meeting."]))
+
+    assert _document_read(complete).splitlines() == [
+        "Attendees",
+        "1. The chair opened the meeting.",
+    ]
+
+
+async def test_a_pdf_with_no_text_layer_is_refused_as_having_nothing_to_read(monkeypatch) -> None:
+    complete = _model_answers(monkeypatch, _ONE_SECTION)
+
+    with pytest.raises(TemplateImportNoTextError):
+        await _import("scan.pdf", _blank_pdf(1))
+    complete.assert_not_awaited()
+
+
+async def test_a_pdf_with_too_many_pages_is_refused() -> None:
+    with pytest.raises(TemplateImportUnreadableError):
+        await _import("book.pdf", _blank_pdf(_MAX_PDF_PAGES + 1))
+
+
+def test_pdfs_read_at_once_each_keep_their_own_text() -> None:
+    # Documents are read on a thread pool, and PDFium crashes when two
+    # threads enter it at once.
+    first, second = _pdf(["Agenda"]), _pdf(["Decisions"])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        texts = list(pool.map(_pdf_text, [first, second] * 20))
+
+    assert texts == ["Agenda", "Decisions"] * 20
 
 
 @pytest.mark.parametrize(
@@ -395,11 +372,12 @@ def test_a_truncated_export_is_refused_not_guessed() -> None:
         ("slides.pdf", b"x", TemplateImportUnreadableError),
         ("notes.pptx", b"x", TemplateImportUnsupportedError),
         ("latin.txt", "café".encode("latin-1"), TemplateImportUnreadableError),
+        ("empty.txt", b" \n", TemplateImportNoTextError),
     ],
 )
-def test_unacceptable_uploads(name, data, error) -> None:
+async def test_unacceptable_uploads(name, data, error) -> None:
     with pytest.raises(error):
-        import_template(name, data)
+        await _import(name, data)
 
 
 def test_every_builtin_template_is_a_valid_draft() -> None:

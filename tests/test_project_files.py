@@ -10,7 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.errors import ProjectFileLimitError
+from app.errors import (
+    ProjectFileLimitError,
+    ProjectFileNameConflictError,
+    ProjectFileReplaceChangedError,
+)
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
 from app.schemas.project import ProjectFileSource
@@ -38,6 +42,10 @@ class _Db:
         self.statements.append(compiled_sql(statement))
         return self.answers.pop(0)
 
+    async def scalars(self, statement):
+        self.statements.append(compiled_sql(statement))
+        return self.answers.pop(0)
+
     async def execute(self, statement):
         self.statements.append(compiled_sql(statement))
 
@@ -52,8 +60,10 @@ def _project() -> Project:
     return Project(id=PROJECT_ID, user_id=7)
 
 
-def _upload(filename: str = "report.pdf") -> ProjectFileSource:
-    return ProjectFileSource(upload={"file_key": "documents/u/report.pdf", "filename": filename})
+def _upload(filename: str = "report.pdf", **resolution) -> ProjectFileSource:
+    return ProjectFileSource(
+        upload={"file_key": "documents/u/report.pdf", "filename": filename}, **resolution
+    )
 
 
 class TestLatest:
@@ -176,12 +186,50 @@ class TestAdd:
         assert steps.order == ["owned"]
         assert db.added == []
 
-    async def test_a_new_object_under_the_name_is_its_next_version(self, steps) -> None:
+    @pytest.mark.parametrize("resolution", [{}, {"replace_file_id": 4}])
+    async def test_conflict_requires_the_current_row(self, steps, resolution) -> None:
+        steps.current = ProjectFile(id=5, file_key="documents/u/old.pdf", version=1)
+        db = _Db(["report.pdf", "report (1).pdf"])
+        with pytest.raises(ProjectFileNameConflictError) as err:
+            await project_files.add(db, _project(), _upload(**resolution), user_id=ADDER)
+        assert err.value.details == {
+            "filename": "report.pdf",
+            "current_file_id": 5,
+            "suggested_filename": "report (2).pdf",
+        }
+        assert "project_file.deleted_at IS NULL" in db.statements[0]
+        assert steps.order == ["owned"]
+        assert db.added == []
+
+    async def test_replacing_a_file_that_disappeared_does_not_create_one(self, steps) -> None:
+        db = _Db()
+        with pytest.raises(ProjectFileReplaceChangedError):
+            await project_files.add(db, _project(), _upload(replace_file_id=5), user_id=ADDER)
+        assert db.added == []
+
+    async def test_confirmed_replacement_creates_the_next_version(self, steps) -> None:
         steps.current = ProjectFile(id=5, file_key="documents/u/old.pdf", version=1)
         db = _Db()
-        file, added = await project_files.add(db, _project(), _upload(), user_id=ADDER)
+        file, added = await project_files.add(
+            db, _project(), _upload(replace_file_id=5), user_id=ADDER
+        )
         assert added
         assert db.added == [file]
+        assert (file.filename, file.version) == ("report.pdf", 2)
+
+    @pytest.mark.parametrize(
+        ("name", "numbered"),
+        [("report.pdf", "report (1).pdf"), ("report", "report (1)")],
+    )
+    async def test_keep_both_saves_under_a_new_name(self, steps, name, numbered) -> None:
+        steps.current = ProjectFile(id=5, file_key="documents/u/old.pdf", version=1)
+        db = _Db([name])
+        file, added = await project_files.add(
+            db, _project(), _upload(name, keep_both=True), user_id=ADDER
+        )
+        assert added
+        assert db.added == [file]
+        assert file.filename == numbered
 
     async def test_a_full_project_refuses_before_sizing(self, steps) -> None:
         steps.at_cap = True
@@ -230,6 +278,23 @@ class TestAdd:
         assert (file.origin_library_file_id, file.origin_session_id) == (31, None)
         assert file.filename == "brief.md"
 
+    async def test_numbering_a_library_file_keeps_its_source_unchanged(self, steps, monkeypatch):
+        source = SimpleNamespace(
+            id=31, file_key="documents/u/brief.md", filename="brief.md", mime_type=None
+        )
+
+        async def readable(*args):
+            return source
+
+        monkeypatch.setattr(library_files, "get_readable", readable)
+        steps.current = ProjectFile(id=5, file_key="documents/u/old.md", version=1)
+        body = ProjectFileSource(library_file={"id": 31}, keep_both=True)
+        file, _ = await project_files.add(_Db(["brief.md"]), _project(), body, user_id=ADDER)
+
+        assert file.filename == "brief (1).md"
+        assert (file.origin_library_file_id, file.file_key) == (source.id, source.file_key)
+        assert source.filename == "brief.md"
+
 
 class TestSource:
     @pytest.mark.parametrize(
@@ -245,3 +310,7 @@ class TestSource:
     def test_exactly_one_source(self, body: dict) -> None:
         with pytest.raises(ValueError):
             ProjectFileSource(**body)
+
+    def test_only_one_conflict_resolution(self) -> None:
+        with pytest.raises(ValueError, match="Choose either keep_both or replace_file_id"):
+            _upload(keep_both=True, replace_file_id=5)

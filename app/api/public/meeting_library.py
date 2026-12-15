@@ -4,8 +4,6 @@ Under their own prefixes rather than ``/meetings/...``: those paths are
 meeting ids, and ``/meetings/templates`` would be read as one.
 """
 
-import asyncio
-
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +24,7 @@ from app.schemas.meeting_library import (
     TermImportResult,
     TermList,
 )
-from app.services.meeting import templates, terms
+from app.services.meeting import settings, templates, terms
 from app.services.meeting.template_import import MAX_UPLOAD_BYTES, import_template, too_large
 
 router = APIRouter()
@@ -66,14 +64,18 @@ async def set_default_template(
 async def preview_template_import(
     request: Request,
     filename: str = Query(min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
 ) -> TemplatePreview:
     """Read a template out of an uploaded document (the raw bytes are the
     body). Nothing is saved: the user reviews the preview and creates the
     template from it."""
     data = await read_capped_body(request, MAX_UPLOAD_BYTES, too_large=too_large())
-    # Unzipping and parsing a document is CPU work; keep it off the loop.
-    return await asyncio.to_thread(import_template, filename, data)
+    model = (await settings.read(db)).model
+    # End the read: the model takes seconds, and must not hold a database
+    # connection while it does.
+    await db.rollback()
+    return await import_template(filename, data, model=model)
 
 
 @router.put("/meeting-library/templates/{template_id}")

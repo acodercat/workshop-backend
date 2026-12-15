@@ -1,14 +1,15 @@
 """Links that add someone to a project.
 
-An owner mints one for a role; whoever opens it first, signed in, joins
-the project as that role. Single use and valid for
-:data:`INVITATION_LIFETIME`, because the link is a bearer credential sent
-over whatever channel the owner chose — a chat, an email.
+An owner mints one for a role; everyone who opens it, signed in, and
+confirms joins the project as that role. Like a team's it is not single
+use: one link is sent to a group. So it is a bearer credential anyone it
+is forwarded to holds, and is bounded by :data:`INVITATION_LIFETIME` and
+by its owner revoking it.
 
 Only the token's SHA-256 is stored: the row alone cannot be replayed, so a
 database read does not hand out access. The status the client sees is
-derived — accepted, revoked, expired, else pending — so nothing has to
-flip it when time passes.
+derived — revoked, expired, else active — so nothing has to flip it when
+time passes.
 """
 
 import uuid
@@ -38,10 +39,8 @@ class ProjectInvitation(Base):
         Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
-    accepted_by: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
-    )
-    accepted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # How many joined through it; someone already in does not count.
+    use_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
