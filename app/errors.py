@@ -1948,6 +1948,14 @@ class TemplateImportUnreadableError(AppError):
     error_type = "template_import_unreadable"
 
 
+class TemplateImportNoTextError(AppError):
+    """The document has no text to read a template from: a scanned PDF, or
+    an empty file."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "template_import_no_text"
+
+
 class RecordingMediaUnsupportedError(AppError):
     """Only audio and video files can be uploaded as meeting recordings."""
 
