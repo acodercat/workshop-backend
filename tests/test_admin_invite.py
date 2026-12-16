@@ -18,6 +18,7 @@ from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_staff
 from app.exception_handlers import install_error_handlers
 from app.models.invite_code import InviteCode, InviteCodeOrigin
+from app.models.invite_redemption import InviteRedemption
 from app.models.staff import Staff, StaffStatus
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -244,3 +245,31 @@ def test_redemptions_can_be_narrowed_to_one_code() -> None:
     assert response.status_code == 200
     [page_query] = db.statements
     assert "invite_redemption.invite_code_id = :invite_code_id_1" in str(page_query)
+
+
+def test_a_redemption_carries_names_and_emails() -> None:
+    db = _FakeDb()
+    redemption = InviteRedemption(
+        id=1, invite_code_id=5, invitee_user_id=9, referrer_user_id=None, created_at=_NOW
+    )
+    code = _system_code(enabled=True)
+
+    async def one(_stmt) -> int:
+        return 1
+
+    class _OneRow:
+        def all(self) -> list:
+            return [(redemption, code, "陈一", "chen@example.com", None, None)]
+
+    async def execute(_stmt) -> _OneRow:
+        return _OneRow()
+
+    db.scalar = one  # type: ignore[method-assign]
+    db.execute = execute  # type: ignore[method-assign]
+
+    response = _client(db).get("/invite-redemptions")
+
+    assert response.status_code == 200
+    [item] = response.json()["items"]
+    assert (item["invitee_name"], item["invitee_email"]) == ("陈一", "chen@example.com")
+    assert (item["referrer_name"], item["referrer_email"]) == (None, None)

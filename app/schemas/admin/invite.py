@@ -75,15 +75,20 @@ class InviteCodeUpdate(BaseModel):
 class InviteRedemptionResponse(BaseModel):
     """One redemption — who joined on whose code.
 
-    ``referrer_*`` is ``None`` for ``SYSTEM`` codes: nobody referred
-    them, which is exactly why those redemptions pay no referral reward.
+    Each side is named the way the user directory names an account: the
+    display name, with the email under it (``None`` when the account has
+    none). ``referrer_*`` is ``None`` for ``SYSTEM`` codes: nobody
+    referred them, which is exactly why those redemptions pay no
+    referral reward.
     """
 
     id: int
     code: str
     origin: InviteCodeOrigin
     invitee_user_id: int
-    invitee_username: str
+    invitee_name: str
+    invitee_email: str | None
     referrer_user_id: int | None
-    referrer_username: str | None
+    referrer_name: str | None
+    referrer_email: str | None
     created_at: datetime
