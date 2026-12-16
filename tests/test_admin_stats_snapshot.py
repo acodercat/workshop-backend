@@ -170,7 +170,7 @@ async def test_no_previous_count_before_history_reaches_back() -> None:
     since, until = window_start(60), window_start(30)
     younger = _Scalars(until)
 
-    assert await count_registered_between(younger, since=since, until=until) is None  # type: ignore[arg-type]
+    assert await count_registered_between(younger, since=since, until=until) is None
     assert younger.answers == []
 
 
@@ -178,7 +178,7 @@ async def test_the_previous_count_once_history_covers_the_window() -> None:
     since, until = window_start(60), window_start(30)
     covered = _Scalars(since, 4)
 
-    assert await count_registered_between(covered, since=since, until=until) == 4  # type: ignore[arg-type]
+    assert await count_registered_between(covered, since=since, until=until) == 4
 
 
 def test_active_users_carry_the_daily_series(monkeypatch) -> None:
