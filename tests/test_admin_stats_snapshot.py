@@ -34,6 +34,7 @@ from app.services.session.stats import (
     TurnLatency,
     UserTokenUsage,
 )
+from app.services.user.stats import InviteCodeRegistrations
 
 
 def _client() -> TestClient:
@@ -80,9 +81,17 @@ def user_counts(monkeypatch) -> list[str]:
         calls.append("total")
         return 156
 
+    async def by_code(db, *, since):
+        calls.append("by_code")
+        return [
+            InviteCodeRegistrations("7KFUB8", "Ada", 2),
+            InviteCodeRegistrations(None, None, 1),
+        ]
+
     monkeypatch.setattr(admin_stats.user_service, "count_registered_since", registered)
     monkeypatch.setattr(admin_stats.user_service, "daily_registered", daily)
     monkeypatch.setattr(admin_stats.user_service, "count_all", total)
+    monkeypatch.setattr(admin_stats.user_service, "registered_by_invite_code", by_code)
     return calls
 
 
@@ -121,8 +130,12 @@ def test_the_user_stats_carry_the_total_beside_the_flow(user_counts) -> None:
         "new_users": 3,
         "daily": [{"day": "2026-12-13", "count": 1}, {"day": "2026-12-14", "count": 2}],
         "total_users": 156,
+        "by_invite_code": [
+            {"code": "7KFUB8", "referrer": "Ada", "users": 2},
+            {"code": None, "referrer": None, "users": 1},
+        ],
     }
-    assert user_counts == ["registered", "daily", "total"]
+    assert user_counts == ["registered", "daily", "total", "by_code"]
 
 
 def test_active_users_carry_the_daily_series(monkeypatch) -> None:

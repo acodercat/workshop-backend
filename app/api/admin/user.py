@@ -1,6 +1,7 @@
 """The console's user directory — profile and credits.
 
-- ``GET   /users``                              — search / list.
+- ``GET   /users``                              — search / filter / sort, with
+  each user's invite code and total tokens.
 - ``GET   /users/{id}``                         — profile + balance.
 - ``PATCH /users/{id}``                         — account status.
 - ``GET   /users/{id}/credits/transactions``    — the user's ledger, as they see it.
@@ -19,17 +20,21 @@ from app.api.admin.dependencies import StaffContext
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
 from app.errors import AdjustmentAlreadyAppliedError, UserNotFoundError
+from app.models.invite_code import InviteCode
+from app.models.invite_redemption import InviteRedemption
 from app.models.user import User, UserStatus
 from app.schemas.admin.user import (
     CreditAdjustmentCreate,
     CreditAdjustmentResponse,
-    UserDetailResponse,
+    SortOrder,
+    UserListEntry,
     UserResponse,
+    UserSortField,
     UserUpdate,
 )
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
 from app.schemas.credits import CreditsTransactionEntry
-from app.services import credits
+from app.services import credits, session as session_service
 from app.services.admin import AdminContext
 from app.services.credits.rates import credits_from_micro, micro_from_credits
 
@@ -62,23 +67,31 @@ def _to_user_response(user: User) -> UserResponse:
         balance_credits=credits_from_micro(user.credit_balance),
         can_create_teams=user.can_create_teams,
         created_at=user.created_at,
+        last_login_at=user.last_login_at,
     )
 
 
-@router.get("/users", response_model=PaginatedResponse[UserResponse])
+@router.get("/users", response_model=PaginatedResponse[UserListEntry])
 async def list_users(
     ctx: StaffContext,
     q: str | None = Query(None, min_length=1, max_length=64, description="Matches name or email"),
     status_: UserStatus | None = Query(None, alias="status"),
+    sort: UserSortField = Query(UserSortField.CREATED_AT),
+    order: SortOrder = Query(SortOrder.DESC),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-) -> PaginatedResponse[UserResponse]:
-    """Return one page of the user directory, newest first.
+) -> PaginatedResponse[UserListEntry]:
+    """Return one page of the user directory, newest first unless sorted
+    otherwise.
 
     One ``q`` searched across the two things an operator knows a person
     by: their name and their email. Not the username — it is generated
     (``hkgai_{id}``), and the console no longer shows it. Plain ILIKE — at
     the current user count a trigram index would be jewellery.
+
+    Users who never signed in sort after the rest in either direction.
+    The invite code comes from a join — a user redeems at most one — and
+    the token totals from one grouped query for the page.
     """
     filters = []
     if q is not None:
@@ -91,30 +104,45 @@ async def list_users(
     if status_ is not None:
         filters.append(User.status == status_)
 
+    column = User.created_at if sort is UserSortField.CREATED_AT else User.last_login_at
+    sort_key = (column.asc() if order is SortOrder.ASC else column.desc()).nulls_last()
+
     total = await ctx.db.scalar(select(func.count()).select_from(User).where(*filters))
     rows = (
-        await ctx.db.scalars(
+        await ctx.db.execute(
             paginate(
-                select(User).where(*filters).order_by(User.created_at.desc(), User.id.desc()),
+                select(User, InviteCode.code)
+                .outerjoin(InviteRedemption, InviteRedemption.invitee_user_id == User.id)
+                .outerjoin(InviteCode, InviteCode.id == InviteRedemption.invite_code_id)
+                .where(*filters)
+                # The id breaks ties in either direction: only its
+                # uniqueness matters to the page boundary.
+                .order_by(sort_key, User.id.desc()),
                 page,
                 page_size,
             )
         )
     ).all()
+    tokens_by_user = await session_service.total_tokens_by_user(
+        ctx.db, [user.id for user, _ in rows]
+    )
     return PaginatedResponse(
-        items=[_to_user_response(row) for row in rows],
+        items=[
+            UserListEntry(
+                **_to_user_response(user).model_dump(),
+                invite_code=invite_code,
+                total_tokens=tokens_by_user.get(user.id, 0),
+            )
+            for user, invite_code in rows
+        ],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
 
-@router.get("/users/{user_id}", response_model=UserDetailResponse)
-async def read_user(ctx: StaffContext, user_id: int) -> UserDetailResponse:
+@router.get("/users/{user_id}", response_model=UserResponse)
+async def read_user(ctx: StaffContext, user_id: int) -> UserResponse:
     """Return one user's profile and balance."""
-    user = await _get_or_404(ctx, user_id)
-    return UserDetailResponse(
-        **_to_user_response(user).model_dump(),
-        last_login_at=user.last_login_at,
-    )
+    return _to_user_response(await _get_or_404(ctx, user_id))
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)

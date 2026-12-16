@@ -11,6 +11,7 @@ sees, because that is the view a customer disputes.
 """
 
 from datetime import datetime
+from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -18,11 +19,10 @@ from app.models.user import UserStatus
 
 
 class UserResponse(BaseModel):
-    """One row of the user directory.
+    """One account as the console sees it.
 
     ``balance_credits`` rides along because ``user.credit_balance`` is a
-    column on the row — showing it costs no extra query, and "who is
-    this / what's their balance" is the single most common support pair.
+    column on the row — showing it costs no extra query.
     """
 
     id: int
@@ -33,12 +33,27 @@ class UserResponse(BaseModel):
     balance_credits: int
     can_create_teams: bool
     created_at: datetime
-
-
-class UserDetailResponse(UserResponse):
-    """The directory row plus what a support conversation needs next."""
-
     last_login_at: datetime | None
+
+
+class UserListEntry(UserResponse):
+    """One row of the user directory: the account plus how it arrived
+    and how much it has used."""
+
+    invite_code: str | None = Field(description="The code the user registered with")
+    total_tokens: int = Field(description="Input plus output tokens over every turn")
+
+
+class UserSortField(StrEnum):
+    """The directory columns an operator can sort by."""
+
+    CREATED_AT = "created_at"
+    LAST_LOGIN_AT = "last_login_at"
+
+
+class SortOrder(StrEnum):
+    ASC = "asc"
+    DESC = "desc"
 
 
 class UserUpdate(BaseModel):
