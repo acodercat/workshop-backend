@@ -57,6 +57,12 @@ class TeamResponse(BaseModel):
     created_at: datetime
 
 
+class TeamListItem(TeamResponse):
+    """The first current owner in member-list order, for team pickers."""
+
+    owner_name: str | None
+
+
 class TeamMemberResponse(BaseModel):
     user_id: int
     name: str

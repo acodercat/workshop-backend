@@ -3,7 +3,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.common.email import NormalizedEmail
-from app.schemas.user import UserResponse
+from app.schemas.user import ProfileName, UserResponse
 
 #
 # Accounts live at the identity provider (see ``app/services/identity``),
@@ -68,7 +68,7 @@ class RegisterRequest(_IdentifierBody):
 
     password: str = Field(..., min_length=1, max_length=_MAX_PASSWORD_LENGTH)
     code: str = Field(..., pattern=r"^\d{6}$")
-    name: str = Field(..., min_length=1, max_length=255)
+    name: ProfileName
     invite_code: _InviteCodeText
 
 

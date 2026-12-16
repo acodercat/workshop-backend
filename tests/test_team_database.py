@@ -148,6 +148,30 @@ async def test_the_listing_counts_members_and_leaves_deleted_teams_out(make_user
     assert [(team.id, team.member_count) for team in teams] == [(kept.id, 2)]
 
 
+async def test_listing_distinguishes_same_named_teams_by_current_owner(make_user) -> None:
+    first = await make_user(_address("first-owner"))
+    second = await make_user(_address("second-owner"))
+    viewer = await make_user(_address("viewer"))
+    one = await _create(first, emails=[viewer.email, second.email])
+    two = await _create(second, emails=[viewer.email])
+
+    async with AsyncSessionLocal() as db:
+        await endpoint.update_team_member.__wrapped__(
+            request=None,
+            team_id=one.id,
+            user_id=second.id,
+            body=TeamMemberUpdate(role=TeamRole.OWNER),
+            db=db,
+            current_user=first,
+        )
+        teams = await endpoint.list_teams(db=db, current_user=viewer)
+
+    assert [(team.id, team.owner_name, team.member_count) for team in teams] == [
+        (one.id, first.name, 3),
+        (two.id, second.name, 2),
+    ]
+
+
 async def test_members_see_only_their_own_address(make_user) -> None:
     owner = await make_user(_address("owner4"))
     cy = await make_user(_address("cy"))

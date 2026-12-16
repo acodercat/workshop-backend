@@ -36,6 +36,7 @@ from app.schemas.team import (
     TeamInvitationPreview,
     TeamInvitationResponse,
     TeamInvitationToken,
+    TeamListItem,
     TeamMemberAdd,
     TeamMemberResponse,
     TeamMemberUpdate,
@@ -91,17 +92,35 @@ async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
 async def list_teams(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> list[TeamResponse]:
+) -> list[TeamListItem]:
     """The teams the caller is in, oldest first, each with their role."""
     counted = aliased(TeamMember)
     member_count = select(func.count()).where(counted.team_id == Team.id).scalar_subquery()
+    # The creator may no longer be an owner. Match list_members' ordering
+    # without multiplying the team's rows when several owners remain.
+    owner = aliased(TeamMember)
+    owner_name = (
+        select(User.name)
+        .join(owner, owner.user_id == User.id)
+        .where(owner.team_id == Team.id, owner.role == TeamRole.OWNER)
+        .order_by(owner.created_at, owner.user_id)
+        .limit(1)
+        .scalar_subquery()
+    )
     rows = await db.execute(
-        select(Team, TeamMember.role, member_count)
+        select(
+            Team.id,
+            Team.name,
+            Team.created_at,
+            TeamMember.role,
+            member_count.label("member_count"),
+            owner_name.label("owner_name"),
+        )
         .join(TeamMember, TeamMember.team_id == Team.id)
         .where(TeamMember.user_id == current_user.id, Team.deleted_at.is_(None))
         .order_by(Team.created_at, Team.id)
     )
-    return [_response(team, role, count) for team, role, count in rows.tuples()]
+    return [TeamListItem.model_validate(row) for row in rows.mappings()]
 
 
 @router.post("/teams", status_code=status.HTTP_201_CREATED)

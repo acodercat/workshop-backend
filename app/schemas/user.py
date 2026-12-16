@@ -1,6 +1,10 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+# Only constrain writes: existing accounts can still have longer names.
+ProfileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
 class UserResponse(BaseModel):
@@ -46,11 +50,19 @@ class ProfileUpdate(BaseModel):
     different reason — the identity provider owns them, and they are
     changed there."""
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: ProfileName | None = None
     avatar_revision: int | None = Field(default=None, ge=0)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Name cannot be null.")
+        return value
 
 
 __all__ = [
+    "ProfileName",
     "UserResponse",
     "ReferralResponse",
     "ProfileUpdate",
