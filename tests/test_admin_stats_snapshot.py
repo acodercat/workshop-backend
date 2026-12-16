@@ -34,7 +34,11 @@ from app.services.session.stats import (
     TurnLatency,
     UserTokenUsage,
 )
-from app.services.user.stats import InviteCodeRegistrations
+from app.services.user.stats import (
+    DailyRegistrations,
+    InviteCodeRegistrations,
+    count_registered_between,
+)
 
 
 def _client() -> TestClient:
@@ -66,16 +70,23 @@ def session_calls(monkeypatch) -> list[datetime]:
 
 
 @pytest.fixture
-def user_counts(monkeypatch) -> list[str]:
-    calls: list[str] = []
+def user_counts(monkeypatch) -> list[object]:
+    calls: list[object] = []
 
     async def registered(db, *, since):
         calls.append("registered")
         return 3
 
+    async def previous(db, *, since, until):
+        calls.append(("previous", since, until))
+        return 2
+
     async def daily(db, *, since, days):
         calls.append("daily")
-        return [(date(2026, 12, 13), 1), (date(2026, 12, 14), 2)]
+        return [
+            DailyRegistrations(date(2026, 12, 13), 1, 0),
+            DailyRegistrations(date(2026, 12, 14), 2, 2),
+        ]
 
     async def total(db):
         calls.append("total")
@@ -84,11 +95,12 @@ def user_counts(monkeypatch) -> list[str]:
     async def by_code(db, *, since):
         calls.append("by_code")
         return [
-            InviteCodeRegistrations("7KFUB8", "Ada", 2),
-            InviteCodeRegistrations(None, None, 1),
+            InviteCodeRegistrations("7KFUB8", 2),
+            InviteCodeRegistrations(None, 1),
         ]
 
     monkeypatch.setattr(admin_stats.user_service, "count_registered_since", registered)
+    monkeypatch.setattr(admin_stats.user_service, "count_registered_between", previous)
     monkeypatch.setattr(admin_stats.user_service, "daily_registered", daily)
     monkeypatch.setattr(admin_stats.user_service, "count_all", total)
     monkeypatch.setattr(admin_stats.user_service, "registered_by_invite_code", by_code)
@@ -128,14 +140,45 @@ def test_the_user_stats_carry_the_total_beside_the_flow(user_counts) -> None:
     assert body == {
         "days": 7,
         "new_users": 3,
-        "daily": [{"day": "2026-12-13", "count": 1}, {"day": "2026-12-14", "count": 2}],
+        "previous_new_users": 2,
+        "daily": [
+            {"day": "2026-12-13", "count": 1, "invited": 0},
+            {"day": "2026-12-14", "count": 2, "invited": 2},
+        ],
         "total_users": 156,
         "by_invite_code": [
-            {"code": "7KFUB8", "referrer": "Ada", "users": 2},
-            {"code": None, "referrer": None, "users": 1},
+            {"code": "7KFUB8", "users": 2},
+            {"code": None, "users": 1},
         ],
     }
-    assert user_counts == ["registered", "daily", "total", "by_code"]
+    # The window before is as long as this one and ends where it starts.
+    previous = ("previous", window_start(14), window_start(7))
+    assert user_counts == ["registered", previous, "daily", "total", "by_code"]
+
+
+class _Scalars:
+    """A session whose ``scalar`` answers from a list, in order."""
+
+    def __init__(self, *answers: object) -> None:
+        self.answers = list(answers)
+
+    async def scalar(self, statement: object) -> object:
+        return self.answers.pop(0)
+
+
+async def test_no_previous_count_before_history_reaches_back() -> None:
+    since, until = window_start(60), window_start(30)
+    younger = _Scalars(until)
+
+    assert await count_registered_between(younger, since=since, until=until) is None  # type: ignore[arg-type]
+    assert younger.answers == []
+
+
+async def test_the_previous_count_once_history_covers_the_window() -> None:
+    since, until = window_start(60), window_start(30)
+    covered = _Scalars(since, 4)
+
+    assert await count_registered_between(covered, since=since, until=until) == 4  # type: ignore[arg-type]
 
 
 def test_active_users_carry_the_daily_series(monkeypatch) -> None:
