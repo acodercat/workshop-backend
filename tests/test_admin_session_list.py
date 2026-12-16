@@ -40,6 +40,10 @@ def _session(session_id: uuid.UUID) -> Session:
     return session
 
 
+def _row(session_id: uuid.UUID, reason: TerminationReason | None) -> tuple:
+    return (_session(session_id), reason, "陈一", "chen@example.com")
+
+
 class _TurnRow(NamedTuple):
     """Shaped like the ``Row`` the grouped query returns: the service
     reads it by label, so a bare tuple would not exercise the same
@@ -60,8 +64,8 @@ class _Rows:
 
 class _FakeDb:
     """Serves the endpoint's fixed call order: the count, the page of
-    ``(session, last_termination_reason)``, then the grouped turn
-    aggregate."""
+    ``(session, last_termination_reason, owner name, owner email)``, then
+    the grouped turn aggregate."""
 
     def __init__(self, page: list, turn_rows: list) -> None:
         self._total = len(page)
@@ -93,7 +97,7 @@ def _items(db: _FakeDb) -> list:
 def test_usage_lands_on_each_row() -> None:
     """Turns and tokens come from the grouped ``session_turn`` query."""
     db = _FakeDb(
-        [(_session(_BUSY), TerminationReason.COMPLETED), (_session(_FRESH), None)],
+        [_row(_BUSY, TerminationReason.COMPLETED), _row(_FRESH, None)],
         [_TurnRow(_BUSY, 3, 120_000)],
     )
 
@@ -108,22 +112,31 @@ def test_usage_lands_on_each_row() -> None:
 def test_a_failed_row_says_which_failure() -> None:
     """The latest turn's reason rides on the row, so 已失败 is never the
     whole answer."""
-    db = _FakeDb([(_session(_BUSY), TerminationReason.MODEL_ERROR)], [])
+    db = _FakeDb([_row(_BUSY, TerminationReason.MODEL_ERROR)], [])
 
     (row,) = _items(db)
 
     assert row["last_termination_reason"] == "model_error"
 
 
-def test_the_row_names_no_owner_and_carries_no_conversation() -> None:
-    """The list is read for how the platform is used, not for what one
-    person does, and it is the only session surface on this side — so it
-    must not grow an owner, a title or a content field by way of a reused
-    schema. The title is the model's summary of the user's first message."""
-    (row,) = _items(_FakeDb([(_session(_BUSY), None)], []))
+def test_the_row_names_its_owner_but_carries_no_conversation() -> None:
+    """The owner is named as the user directory names an account, name over
+    email. What the conversation was about stays out, and it is the only
+    session surface on this side — so it must not grow a title or a content
+    field by way of a reused schema. The title is the model's summary of the
+    user's first message."""
+    (row,) = _items(_FakeDb([_row(_BUSY, None)], []))
 
+    assert (row["user_id"], row["user_name"], row["user_email"]) == (
+        42,
+        "陈一",
+        "chen@example.com",
+    )
     assert set(row) == {
         "id",
+        "user_id",
+        "user_name",
+        "user_email",
         "status",
         "last_termination_reason",
         "turn_count",

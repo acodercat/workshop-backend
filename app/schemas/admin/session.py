@@ -1,9 +1,9 @@
 """The row of the console's session list (:mod:`app.api.admin.session`).
 
-**No content, no owner, no title, and that is the point.** The console
-can say how much a session ran and how it ended; it cannot open it, and
-the row says neither whose it is nor what it is called — a title is the
-model's summary of the user's first message, the conversation in
+**Whose, but no content and no title, and that is the point.** The
+console can say whose a session is, how much it ran and how it ended; it
+cannot open it, and the row does not say what it is called — a title is
+the model's summary of the user's first message, the conversation in
 miniature. ``turn_count`` / ``total_tokens`` answer "how
 much did this session run" without anyone reading a word the user wrote.
 
@@ -29,6 +29,10 @@ class SessionResponse(BaseModel):
     """
 
     id: UUID
+    # The owner, named as the user directory names an account.
+    user_id: int
+    user_name: str
+    user_email: str | None
     status: SessionStatus
     # Why the latest turn ended — the one that set ``status`` — so an
     # 已失败 row says which failure; ``None`` while it runs or before any.

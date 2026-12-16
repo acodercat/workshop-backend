@@ -3,12 +3,11 @@
 - ``GET /sessions`` — every session, newest activity first, soft-deleted
   included.
 
-**No owner, no title, no detail.** A row says how much a session ran
-and how it ended — ``turn_count`` / ``total_tokens``, and
-``last_termination_reason`` for which failure a failed one hit. It does not
-say whose it is or what it was about: the list is read for how the
-platform is being used, not for what one person is doing, so the row is
-keyed by id and there is no search, no per-user list and no
+**Whose, but not what.** A row says whose session it is — the owner's
+name and email, as the user directory names an account — how much it ran
+and how it ended: ``turn_count`` / ``total_tokens``, and
+``last_termination_reason`` for which failure a failed one hit. It does
+not say what it was about: no title, no search, no per-user list and no
 ``GET /sessions/{id}`` — a conversation is the most private thing the
 platform holds, and no question this surface exists to answer needs one.
 """
@@ -21,6 +20,7 @@ from app.api.admin.window import OptionalWindowDays
 from app.common.business_time import window_start
 from app.common.pagination import paginate
 from app.models.session import Session, SessionStatus
+from app.models.user import User
 from app.schemas.admin.session import SessionResponse
 from app.schemas.collection_response import PaginatedResponse, PaginationMeta
 from app.services import session as session_service
@@ -66,7 +66,8 @@ async def list_sessions(
     rows = (
         await ctx.db.execute(
             paginate(
-                select(Session, session_service.last_termination_reason())
+                select(Session, session_service.last_termination_reason(), User.name, User.email)
+                .join(User, User.id == Session.user_id)
                 .where(*filters)
                 .order_by(Session.updated_at.desc(), Session.id.desc()),
                 page,
@@ -79,14 +80,17 @@ async def list_sessions(
     # session that has run nothing is absent from it, so it is read
     # through a default.
     usage_by_session = await session_service.per_session_usage(
-        ctx.db, [session.id for session, _ in rows]
+        ctx.db, [session.id for session, *_ in rows]
     )
     items = []
-    for session, last_termination_reason in rows:
+    for session, last_termination_reason, user_name, user_email in rows:
         usage = usage_by_session.get(session.id, session_service.NO_TURN_USAGE)
         items.append(
             SessionResponse(
                 id=session.id,
+                user_id=session.user_id,
+                user_name=user_name,
+                user_email=user_email,
                 status=session.status,
                 last_termination_reason=last_termination_reason,
                 turn_count=usage.turn_count,
