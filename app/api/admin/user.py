@@ -2,7 +2,8 @@
 
 - ``GET   /users``                              — search / filter / sort, with
   each user's invite code and total tokens.
-- ``GET   /users/{id}``                         — profile + balance.
+- ``GET   /users/{id}``                         — profile + balance, with
+  the user's session and turn counts.
 - ``PATCH /users/{id}``                         — account status.
 - ``GET   /users/{id}/credits/transactions``    — the user's ledger, as they see it.
 - ``POST  /users/{id}/credits/adjustments``     — manual signed correction.
@@ -27,6 +28,7 @@ from app.schemas.admin.user import (
     CreditAdjustmentCreate,
     CreditAdjustmentResponse,
     SortOrder,
+    UserDetailResponse,
     UserListEntry,
     UserResponse,
     UserSortField,
@@ -139,10 +141,17 @@ async def list_users(
     )
 
 
-@router.get("/users/{user_id}", response_model=UserResponse)
-async def read_user(ctx: StaffContext, user_id: int) -> UserResponse:
-    """Return one user's profile and balance."""
-    return _to_user_response(await _get_or_404(ctx, user_id))
+@router.get("/users/{user_id}", response_model=UserDetailResponse)
+async def read_user(ctx: StaffContext, user_id: int) -> UserDetailResponse:
+    """Return one user's profile and balance, and how many sessions and
+    turns they have had."""
+    user = await _get_or_404(ctx, user_id)
+    counts = await session_service.conversation_counts(ctx.db, user.id)
+    return UserDetailResponse(
+        **_to_user_response(user).model_dump(),
+        session_count=counts.sessions,
+        turn_count=counts.turns,
+    )
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)

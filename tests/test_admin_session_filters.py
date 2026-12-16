@@ -132,3 +132,7 @@ def test_an_unoffered_window_reaches_the_query_as_no_filter() -> None:
 
 def test_the_status_becomes_a_bound_on_session_status() -> None:
     assert "session.status = " in _where("?status=FAILED")
+
+
+def test_a_user_id_keeps_that_users_sessions() -> None:
+    assert _where("?user_id=42") == "WHERE session.user_id = %(user_id_1)s"

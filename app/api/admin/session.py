@@ -1,13 +1,13 @@
 """The console's platform-wide session list.
 
 - ``GET /sessions`` — every session, newest activity first, soft-deleted
-  included.
+  included; ``?user_id=`` keeps one user's, for their page.
 
 **Whose, but not what.** A row says whose session it is — the owner's
 name and email, as the user directory names an account — how much it ran
 and how it ended: ``turn_count`` / ``total_tokens``, and
 ``last_termination_reason`` for which failure a failed one hit. It does
-not say what it was about: no title, no search, no per-user list and no
+not say what it was about: no title, no search and no
 ``GET /sessions/{id}`` — a conversation is the most private thing the
 platform holds, and no question this surface exists to answer needs one.
 """
@@ -33,6 +33,7 @@ async def list_sessions(
     ctx: StaffContext,
     days: OptionalWindowDays,
     status: SessionStatus | None = Query(None, description="Only sessions in this status"),
+    user_id: int | None = Query(None, description="Only this user's sessions"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> PaginatedResponse[SessionResponse]:
@@ -49,13 +50,16 @@ async def list_sessions(
     the filter becomes a range on the index the sort already reads.
     (The conversation *statistics* cut on ``created_at`` instead: they
     count conversations started, not touched.) ``status`` keeps the
-    sessions in one status.
+    sessions in one status; ``user_id`` keeps one user's, which is the
+    list on that user's page.
     """
     filters = []
     if days is not None:
         filters.append(Session.updated_at >= window_start(days))
     if status is not None:
         filters.append(Session.status == status)
+    if user_id is not None:
+        filters.append(Session.user_id == user_id)
 
     total = await ctx.db.scalar(select(func.count()).select_from(Session).where(*filters))
     # ``id`` breaks ties on ``updated_at`` so a row cannot appear on two

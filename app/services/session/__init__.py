@@ -29,8 +29,10 @@ from app.services.session.enqueue import queue_user_message
 from app.services.session.recovery import cancel_unclaimed_turn, record_cancel_request
 from app.services.session.stats import (
     NO_TURN_USAGE,
+    ConversationCounts,
     TokenRankOrder,
     TurnUsage,
+    conversation_counts,
     count_active_since,
     count_opened_since,
     count_tokens_since,
@@ -52,6 +54,7 @@ from app.services.session.title import generate_title
 
 __all__ = [
     "NO_TURN_USAGE",
+    "ConversationCounts",
     "TokenRankOrder",
     "TurnUsage",
     "build_session",
@@ -68,6 +71,7 @@ __all__ = [
     "new_user_retention",
     "per_session_usage",
     "tokens_by_model",
+    "conversation_counts",
     "total_tokens_by_user",
     "turn_latency",
     "turn_latency_by_model",
