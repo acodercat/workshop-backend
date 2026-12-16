@@ -200,14 +200,17 @@ class MailOutbox(Protocol):
 
     Every method may raise one of the :class:`MailServiceError` subclasses.
     Nothing here is retried: a send that may have gone out must not go out
-    twice.
+    twice. Both methods return the recipient addresses the message was
+    addressed to when the outbox knows them (for example, a Gmail reply whose
+    recipient was resolved from the original message), or ``None`` when the
+    provider decides on its own without reporting them (an Outlook reply).
     """
 
-    async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+    async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> tuple[str, ...] | None:
         """Send ``mail`` from ``mailbox``."""
         ...
 
-    async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+    async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> tuple[str, ...] | None:
         """Save ``mail`` to ``mailbox``'s drafts, for the user to send from
         the mailbox itself."""
         ...

@@ -100,6 +100,8 @@ from app.schemas.session import (
     SessionUpdate,
     TitleGenerateRequest,
     TitleGenerateResponse,
+    TurnPageResponse,
+    TurnSummary,
 )
 from app.schemas.session_share import ShareCreate, ShareResponse
 from app.schemas.site import SessionSiteResponse
@@ -333,6 +335,7 @@ async def _load_messages(
     user_id: int,
     *,
     turn_limit: int | None = None,
+    start_id: int | None = None,
     before: int | None = None,
 ) -> tuple[list[MessageResponse], bool]:
     """Load a session's messages, projected into the response shape.
@@ -345,11 +348,9 @@ async def _load_messages(
     not a WHERE clause — otherwise messages without a feedback row
     would be dropped from the result.
 
-    ``turn_limit`` is opt-in and absent means the whole history, which is
-    what every client got before paging existed and what the ones that have
-    not asked for it still get.
+    History pages count back ``turn_limit`` turns; a focused window already
+    knows its inclusive ``start_id``. With neither bound, read from the start.
     """
-    start_id: int | None = None
     if turn_limit is not None:
         start_id = await _turn_start_id(db, session_id, turn_limit, before)
         # Fewer turns left than asked for: the page runs to the start of the
@@ -792,6 +793,105 @@ async def get_session_history(
     return MessagePageResponse(messages=messages, has_more_messages=has_more)
 
 
+@router.get("/sessions/{session_id}/turns")
+async def list_session_turns(
+    session_id: uuid.UUID,
+    before: Annotated[int, Query(gt=0)],
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 60,
+    q: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TurnPageResponse:
+    """Index user prompts strictly before the oldest live message, newest first."""
+    await _readable_or_404(db, session_id, current_user.id)
+    # A USER row has one text block. MessageCreate renders structured answers
+    # into this same content, so the search includes them but not file metadata.
+    prompt = func.coalesce(Message.blocks[0]["content"].as_string(), "")
+    ranked = (
+        select(
+            Message.id,
+            func.row_number().over(order_by=Message.id).label("position"),
+            (ilike_contains(prompt, q) if q else sa.true()).label("matches"),
+        )
+        .where(
+            Message.session_id == session_id,
+            Message.role == MessageRole.USER,
+            Message.id < before,
+        )
+        .subquery()
+    )
+    # Filter *after* numbering. Share only ids and ordinals between the count
+    # and the page; fetch titles for the bounded page alone. The outer join
+    # preserves the total even when offset is past the last match.
+    hits = select(ranked.c.id, ranked.c.position).where(ranked.c.matches).cte("hits")
+    count = select(func.count().label("total")).select_from(hits).subquery()
+    page = select(hits).order_by(hits.c.id.desc()).offset(offset).limit(limit).subquery()
+    stmt = (
+        select(
+            count.c.total,
+            page.c.id,
+            page.c.position,
+            func.substr(prompt, 1, 160).label("title"),
+            Message.created_at,
+        )
+        .select_from(count)
+        .outerjoin(page, sa.true())
+        .outerjoin(Message, Message.id == page.c.id)
+        .order_by(page.c.id.desc())
+    )
+    rows = (await db.execute(stmt)).all()
+    return TurnPageResponse(
+        total=rows[0].total,
+        items=[
+            TurnSummary(
+                id=row.id, position=row.position, title=row.title, created_at=row.created_at
+            )
+            for row in rows
+            if row.id is not None
+        ],
+    )
+
+
+@router.get("/sessions/{session_id}/turns/{message_id}")
+async def get_session_turn(
+    session_id: uuid.UUID,
+    message_id: int,
+    before: Annotated[int, Query(gt=0)],
+    radius: Annotated[int, Query(ge=0, le=5)] = 2,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> MessagePageResponse:
+    """The selected user turn and up to ``radius`` turns on either side.
+
+    ``before`` excludes the live tail. As in history, ``has_more_messages``
+    refers only to messages older than the returned window.
+    """
+    await _readable_or_404(db, session_id, current_user.id)
+    turns = select(Message.id).where(
+        Message.session_id == session_id,
+        Message.role == MessageRole.USER,
+        Message.id < before,
+    )
+    earlier = (
+        await db.scalars(
+            turns.where(Message.id <= message_id).order_by(Message.id.desc()).limit(radius + 1)
+        )
+    ).all()
+    if not earlier or earlier[0] != message_id:
+        raise MessageNotFoundError("Message not found.")
+
+    # Stop at the first USER outside the window, not at the last one in it:
+    # all replies to that last prompt still belong to the page.
+    stop = await db.scalar(
+        turns.where(Message.id > message_id).order_by(Message.id).offset(radius).limit(1)
+    )
+    messages, has_more = await _load_messages(
+        db, session_id, current_user.id, start_id=earlier[-1], before=stop or before
+    )
+    return MessagePageResponse(messages=messages, has_more_messages=has_more)
+
+
 @router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: uuid.UUID,
@@ -825,6 +925,15 @@ async def get_session(
         if own
         else await db.scalar(select(User.name).where(User.id == session.user_id))
     )
+    # Senders in the loaded page win over the same id read on an older one.
+    older_reply_senders = (
+        await email_drafts.list_reply_senders(db, session_id, before_message_id=messages[0].id)
+        if has_more and messages
+        else {}
+    )
+    email_draft_reply_senders = older_reply_senders | email_drafts.reply_senders_from_messages(
+        message.blocks for message in messages if message.role == MessageRole.ASSISTANT.value
+    )
     return SessionDetailResponse(
         id=session.id,
         user_id=session.user_id,
@@ -852,6 +961,7 @@ async def get_session(
             if own
             else []
         ),
+        email_draft_reply_senders=email_draft_reply_senders,
     )
 
 
@@ -1198,9 +1308,14 @@ async def create_queued_message(
     body: QueuedMessageCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ):
     """Queue a message behind the session's running turn, or behind the
     queued messages about to go out once it has completed.
+
+    ``locale`` is the sender's, kept for when it goes out: the skills it
+    picks are named on the message in that language, as ``create_message``
+    names a message sent by hand.
 
     See ``app/workers/message_queue_dispatcher.py`` for what carries a queue
     on and what holds it. The state is read under the row lock the worker's
@@ -1227,6 +1342,7 @@ async def create_queued_message(
         files=[file_ref.model_dump() for file_ref in body.files],
         skills=body.skills,
         timezone=body.timezone,
+        locale=normalize_locale(locale),
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)

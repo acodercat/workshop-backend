@@ -140,7 +140,7 @@ async def list_project_invitations(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> list[ProjectInvitationResponse]:
-    """The project's latest invitations, newest first. Owners only."""
+    """The project's latest invitations, active ones first. Owners only."""
     project, _ = await project_access.require_project(
         db, user_id=current_user.id, project_id=project_id, role=ProjectRole.OWNER
     )
@@ -156,8 +156,9 @@ async def create_project_invitation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> ProjectInvitationCreated:
-    """Mint an invitation link for an editor or a viewer. Owners only. The
-    token is in this answer and nowhere else."""
+    """Mint an invitation link for an editor or a viewer. Owners only; 403
+    ``project_invitation_limit`` at the active-link cap. The token is in
+    this answer and nowhere else."""
     project, _ = await project_access.require_project(
         db,
         user_id=current_user.id,

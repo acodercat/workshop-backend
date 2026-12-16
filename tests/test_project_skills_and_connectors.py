@@ -254,7 +254,7 @@ class TestTurnSkills:
         "locale,display_name",
         [
             ("en-US", "Deck"),
-            # Schedule / IM / queue dispatch omit locale → default language.
+            # Schedule / IM omit locale → default language.
             (None, "简报"),
         ],
     )

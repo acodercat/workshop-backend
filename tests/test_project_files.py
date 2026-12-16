@@ -13,7 +13,6 @@ import pytest
 from app.errors import (
     ProjectFileLimitError,
     ProjectFileNameConflictError,
-    ProjectFileReplaceChangedError,
 )
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
@@ -201,11 +200,13 @@ class TestAdd:
         assert steps.order == ["owned"]
         assert db.added == []
 
-    async def test_replacing_a_file_that_disappeared_does_not_create_one(self, steps) -> None:
+    @pytest.mark.parametrize("resolution", [{"replace_file_id": 5}, {"keep_both": True}])
+    async def test_a_name_freed_meanwhile_takes_the_file_as_named(self, steps, resolution) -> None:
         db = _Db()
-        with pytest.raises(ProjectFileReplaceChangedError):
-            await project_files.add(db, _project(), _upload(replace_file_id=5), user_id=ADDER)
-        assert db.added == []
+        file, added = await project_files.add(db, _project(), _upload(**resolution), user_id=ADDER)
+        assert added
+        assert file.filename == "report.pdf"
+        assert db.added == [file]
 
     async def test_confirmed_replacement_creates_the_next_version(self, steps) -> None:
         steps.current = ProjectFile(id=5, file_key="documents/u/old.pdf", version=1)

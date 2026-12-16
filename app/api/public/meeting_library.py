@@ -34,8 +34,9 @@ router = APIRouter()
 async def list_templates(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
+    locale: str = templates.DEFAULT_TEMPLATE_LOCALE,
 ) -> TemplateList:
-    return await templates.list_templates(db, user.id)
+    return await templates.list_templates(db, user.id, locale)
 
 
 @router.post("/meeting-library/templates", status_code=status.HTTP_201_CREATED)
@@ -54,8 +55,9 @@ async def set_default_template(
     body: DefaultTemplate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
+    locale: str = templates.DEFAULT_TEMPLATE_LOCALE,
 ) -> SummaryTemplate:
-    template = await templates.set_default(db, user.id, body.template_id)
+    template = await templates.set_default(db, user.id, body.template_id, locale)
     await db.commit()
     return template
 
@@ -95,8 +97,9 @@ async def copy_template(
     template_id: str,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(authenticate_and_get_user),
+    locale: str = templates.DEFAULT_TEMPLATE_LOCALE,
 ) -> SummaryTemplate:
-    template = await templates.copy(db, user.id, template_id)
+    template = await templates.copy(db, user.id, template_id, locale)
     await db.commit()
     return template
 

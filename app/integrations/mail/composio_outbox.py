@@ -54,14 +54,14 @@ class ComposioMailOutbox:
     def __init__(self, client: Composio) -> None:
         self._client = client
 
-    async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+    async def send(self, mailbox: Mailbox, mail: OutgoingMail) -> tuple[str, ...] | None:
         match mailbox.provider:
             case MailProvider.GMAIL:
                 if mail.in_reply_to is None:
                     await self._run(
                         mailbox, "GMAIL_SEND_EMAIL", _gmail_message(mail), mail.attachments
                     )
-                    return
+                    return mail.to
                 thread_id, recipients = await self._gmail_reply(mailbox, mail.in_reply_to, mail.to)
                 await self._run(
                     mailbox,
@@ -74,6 +74,7 @@ class ComposioMailOutbox:
                     },
                     mail.attachments,
                 )
+                return recipients
             case MailProvider.OUTLOOK:
                 if mail.in_reply_to is None:
                     await self._run(
@@ -90,7 +91,7 @@ class ComposioMailOutbox:
                         },
                         mail.attachments,
                     )
-                    return
+                    return mail.to
                 await self._run(
                     mailbox,
                     "OUTLOOK_REPLY_EMAIL",
@@ -102,15 +103,16 @@ class ComposioMailOutbox:
                     },
                     mail.attachments,
                 )
+                return None
 
-    async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> None:
+    async def save_draft(self, mailbox: Mailbox, mail: OutgoingMail) -> tuple[str, ...] | None:
         match mailbox.provider:
             case MailProvider.GMAIL:
                 if mail.in_reply_to is None:
                     await self._run(
                         mailbox, "GMAIL_CREATE_EMAIL_DRAFT", _gmail_message(mail), mail.attachments
                     )
-                    return
+                    return mail.to
                 thread_id, recipients = await self._gmail_reply(mailbox, mail.in_reply_to, mail.to)
                 # No subject: one would start a new thread instead.
                 await self._run(
@@ -124,6 +126,7 @@ class ComposioMailOutbox:
                     },
                     mail.attachments,
                 )
+                return recipients
             case MailProvider.OUTLOOK:
                 if mail.in_reply_to is None:
                     await self._run(
@@ -138,7 +141,7 @@ class ComposioMailOutbox:
                         },
                         mail.attachments,
                     )
-                    return
+                    return mail.to
                 if mail.attachments:
                     # The caller checks first (``saves_with_attachments``);
                     # the tool takes none, so they would be dropped silently.
@@ -152,6 +155,7 @@ class ComposioMailOutbox:
                         "cc_emails": list(mail.cc),
                     },
                 )
+                return None
 
     async def _gmail_reply(
         self, mailbox: Mailbox, in_reply_to: str, to: tuple[str, ...]

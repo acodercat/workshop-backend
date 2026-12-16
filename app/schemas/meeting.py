@@ -21,7 +21,7 @@ from app.models.meeting_recording import (
     RecordingKind,
     RecordingStatus,
 )
-from app.schemas.meeting_library import TemplateDraft
+from app.schemas.meeting_library import MinutesLanguage as MinutesLanguage, TemplateDraft
 
 # A meeting Meeting hosts is ``meeting-<Meeting's id>`` here.
 HOSTED_PREFIX = "meeting-"
@@ -50,8 +50,6 @@ HostedMeetingId = Annotated[str, StringConstraints(pattern=f"^{HOSTED_PREFIX}.+"
 
 
 MeetingView = Literal["meetings", "favorites", "recycleBin"]
-# The three languages minutes are kept in: Traditional, Simplified, English.
-MinutesLanguage = Literal["tc", "sc", "en"]
 
 _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -156,7 +154,7 @@ class MeetingRename(_Revisioned):
 
 class MinutesUpdate(_Revisioned):
     content: Annotated[_Text, StringConstraints(max_length=200_000)]
-    # A stored translation edited: only that language's minutes are
+    # A localized draft or translation: only that language's minutes are
     # replaced. Without it, the minutes themselves — the Traditional ones,
     # their translations cleared (``hosted.save_minutes``).
     language: Literal["sc", "en"] | None = None
@@ -238,12 +236,13 @@ class TranslationRequest(BaseModel):
     content: Annotated[str, StringConstraints(max_length=200_000)] = ""
 
 
-class GeneratedText(BaseModel):
+class MinutesDraft(BaseModel):
     content: str
+    language: MinutesLanguage
 
 
 class MinutesDraftRequest(BaseModel):
-    """Draft minutes, optionally to a template (which the model follows)."""
+    """The template as previewed, or no template."""
 
     template: TemplateDraft | None = None
 

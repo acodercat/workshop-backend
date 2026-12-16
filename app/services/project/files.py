@@ -25,7 +25,6 @@ from app.errors import (
     ProjectFileLimitError,
     ProjectFileNameConflictError,
     ProjectFileNotFoundError,
-    ProjectFileReplaceChangedError,
 )
 from app.models.project import Project
 from app.models.project_file import ProjectFile, ProjectFileOrigin
@@ -80,7 +79,8 @@ async def add(
 ) -> tuple[ProjectFile, bool]:
     """Add a file to the project for ``user_id`` and say whether it was added.
     A taken name requires an explicit choice: a numbered name for the new
-    file or a new version of the row the caller saw. The source is checked
+    file or a new version of the row the caller saw; a choice made about a
+    name freed since is moot, and the file is added under it. The source is checked
     against them, and the file counts against their upload quota.
 
     The same file again — the current version of its name already holds
@@ -121,10 +121,9 @@ async def add(
     current = await _current(db, project.id, file.filename)
     if current is not None and current.file_key == file.file_key:
         return current, False
-    if current is None:
-        if body.replace_file_id is not None:
-            raise ProjectFileReplaceChangedError("The chosen project file no longer exists.")
-    elif body.keep_both or body.replace_file_id != current.id:
+    # A name freed meanwhile takes the file as it is, whatever was chosen:
+    # nothing is left to replace or to keep beside.
+    if current is not None and (body.keep_both or body.replace_file_id != current.id):
         suggested = await _numbered_filename(db, project.id, file.filename)
         if not body.keep_both:
             raise ProjectFileNameConflictError(file.filename, current.id, suggested)

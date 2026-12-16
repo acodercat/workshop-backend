@@ -79,6 +79,10 @@ class QueuedMessage(Base):
     )
     # The client's IANA zone, as on ``session_turn.timezone``.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The sender's locale (``normalize_locale``): the skills it picks are
+    # named on the message in it when it goes out, as on one sent by hand.
+    # The default (``DEFAULT_LOCALE``) is for code from before the column.
+    locale: Mapped[str] = mapped_column(String(8), nullable=False, server_default="zh-CN")
     # The thinking effort the message was queued under (its own pick, else
     # the session's then; NULL = not thinking): it goes out with it.
     thinking_effort: Mapped[ThinkingEffort | None] = mapped_column(

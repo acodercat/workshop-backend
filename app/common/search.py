@@ -6,8 +6,7 @@ answer identically for the same input, so the matching is built here
 rather than per endpoint. The console's ``q`` filters match through it too.
 """
 
-from sqlalchemy import ColumnElement
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy import ColumnElement, SQLColumnExpression
 
 # LIKE's own escape character, passed to ``ilike`` so the escaping
 # ``_like_pattern`` applies is actually honoured. Postgres defaults to
@@ -28,7 +27,7 @@ def _like_pattern(search: str) -> str:
     return f"%{escaped}%"
 
 
-def ilike_contains(column: InstrumentedAttribute[str | None], search: str) -> ColumnElement[bool]:
+def ilike_contains(column: SQLColumnExpression[str | None], search: str) -> ColumnElement[bool]:
     """Case-insensitive "column contains search", wildcards escaped.
 
     The whole clause rather than just the pattern, because the pattern
@@ -37,10 +36,7 @@ def ilike_contains(column: InstrumentedAttribute[str | None], search: str) -> Co
     Nothing at the call site makes that visible, so the two halves are
     not offered separately.
 
-    Typed against ``InstrumentedAttribute`` — the mapped-column form
-    every caller passes — rather than the ``ColumnElement`` it is at
-    runtime, because SQLAlchemy's stubs model the two separately and
-    the wider annotation would need a ``type: ignore`` at each call
-    site to no one's benefit.
+    ``SQLColumnExpression`` covers both mapped columns and text extracted
+    from a JSON block.
     """
     return column.ilike(_like_pattern(search), escape=_ESCAPE)

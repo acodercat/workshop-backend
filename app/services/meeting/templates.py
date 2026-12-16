@@ -6,13 +6,13 @@ on its ``version``, so two tabs editing one template cannot silently
 overwrite each other. The caller commits.
 """
 
-import json
 import uuid
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from app.errors import MeetingTemplateChangedError, MeetingTemplateNotFoundError
 from app.models.meeting_library import MeetingLibraryPreference, MeetingTemplate
 from app.schemas.meeting_library import (
     NAME_MAX_CHARS,
+    MinutesLanguage,
     SummaryTemplate,
     TemplateDraft,
     TemplateList,
@@ -28,44 +29,42 @@ from app.schemas.meeting_library import (
     TemplateUpdate,
 )
 
-# What a user's default is when they have not chosen one.
-FALLBACK_DEFAULT = "public-general"
+DEFAULT_TEMPLATE_ID = "public-general"
+DEFAULT_TEMPLATE_LOCALE = "zh-HK"
+
+
+class _BuiltinTemplate(BaseModel):
+    version: int
+    locales: dict[str, TemplateDraft]
+
+    def draft(self, locale: str) -> TemplateDraft:
+        return self.locales.get(locale, self.locales[DEFAULT_TEMPLATE_LOCALE])
+
+
+class _TemplateBundle(BaseModel):
+    system_prompt: str
+    builtin_templates: dict[str, _BuiltinTemplate]
 
 
 @cache
-def _bundled() -> dict[str, Any]:
-    """The built-in templates and the prompt that writes to any template,
-    shipped together because they were authored together."""
-    data: dict[str, Any] = json.loads(
-        (Path(__file__).parent / "data" / "summary_templates.json").read_text()
-    )
-    return data
+def _bundled() -> _TemplateBundle:
+    path = Path(__file__).parent / "data" / "summary_templates.json"
+    return _TemplateBundle.model_validate_json(path.read_bytes())
 
 
-def builtin_templates() -> tuple[dict[str, Any], ...]:
-    return tuple(_bundled()["builtin_templates"])
-
-
-def writing_prompt() -> str:
-    """The system prompt for writing minutes to a template."""
-    return str(_bundled()["system_prompt"])
+def writing_prompt(language: MinutesLanguage) -> str:
+    """Only server-owned text goes into the prompt, never template free text."""
+    name, missing, anonymous = {
+        "tc": ("繁体中文", "未明確", "一位與會者"),
+        "sc": ("简体中文", "未明确", "一位与会者"),
+        "en": ("英文", "Not specified", "a participant"),
+    }[language]
+    return _bundled().system_prompt.format(language=name, missing=missing, anonymous=anonymous)
 
 
 def default_draft() -> TemplateDraft:
-    """The template minutes are written to when none is chosen."""
-    draft = builtin_draft(FALLBACK_DEFAULT)
-    if draft is None:
-        raise RuntimeError(f"built-in template {FALLBACK_DEFAULT!r} is missing")
-    return draft
-
-
-def builtin_draft(template_id: str) -> TemplateDraft | None:
-    for template in builtin_templates():
-        if template["id"] == template_id:
-            return TemplateDraft.model_validate(
-                {key: template[key] for key in ("title", "description", "sections", "options")}
-            )
-    return None
+    """First minutes and untemplated drafts use Meeting's Traditional original."""
+    return _bundled().builtin_templates[DEFAULT_TEMPLATE_ID].draft("zh-HK")
 
 
 def _personal(row: MeetingTemplate, default_id: str) -> SummaryTemplate:
@@ -82,17 +81,15 @@ def _personal(row: MeetingTemplate, default_id: str) -> SummaryTemplate:
     )
 
 
-def _public(template: dict[str, Any], default_id: str) -> SummaryTemplate:
+def _public(template_id: str, locale: str, default_id: str) -> SummaryTemplate:
+    template = _bundled().builtin_templates[template_id]
     return SummaryTemplate(
-        id=template["id"],
+        id=template_id,
         scope="public",
-        version=template["version"],
-        title=template["title"],
-        description=template["description"],
-        sections=template["sections"],
-        options=TemplateOptions.model_validate(template["options"]),
+        version=template.version,
         can_delete=False,
-        is_default=template["id"] == default_id,
+        is_default=template_id == default_id,
+        **template.draft(locale).model_dump(),
     )
 
 
@@ -118,16 +115,21 @@ async def _default_id(db: AsyncSession, user_id: int, rows: list[MeetingTemplate
             )
         )
     ).scalar_one_or_none()
-    existing = {str(row.id) for row in rows} | {template["id"] for template in builtin_templates()}
-    return chosen if chosen is not None and chosen in existing else FALLBACK_DEFAULT
+    if chosen and (
+        chosen in _bundled().builtin_templates or any(str(row.id) == chosen for row in rows)
+    ):
+        return chosen
+    return DEFAULT_TEMPLATE_ID
 
 
-async def list_templates(db: AsyncSession, user_id: int) -> TemplateList:
+async def list_templates(
+    db: AsyncSession, user_id: int, locale: str = DEFAULT_TEMPLATE_LOCALE
+) -> TemplateList:
     rows = await _rows(db, user_id)
     default_id = await _default_id(db, user_id, rows)
     return TemplateList(
         personal=[_personal(row, default_id) for row in rows],
-        public=[_public(template, default_id) for template in builtin_templates()],
+        public=[_public(key, locale, default_id) for key in _bundled().builtin_templates],
     )
 
 
@@ -183,10 +185,14 @@ async def update_template(
     return await _view(db, user_id, row)
 
 
-async def copy(db: AsyncSession, user_id: int, template_id: str) -> SummaryTemplate:
+async def copy(
+    db: AsyncSession, user_id: int, template_id: str, locale: str = DEFAULT_TEMPLATE_LOCALE
+) -> SummaryTemplate:
     """Copy a personal or built-in template into a new personal one."""
-    source = builtin_draft(template_id)
-    if source is None:
+    builtin = _bundled().builtin_templates.get(template_id)
+    if builtin is not None:
+        source = builtin.draft(locale)
+    else:
         row = await _owned(db, user_id, template_id)
         source = TemplateDraft.model_validate(
             {
@@ -233,13 +239,12 @@ async def remove(db: AsyncSession, user_id: int, template_id: str) -> None:
     )
 
 
-async def set_default(db: AsyncSession, user_id: int, template_id: str) -> SummaryTemplate:
-    builtin = next(
-        (template for template in builtin_templates() if template["id"] == template_id), None
-    )
-    if builtin is not None:
+async def set_default(
+    db: AsyncSession, user_id: int, template_id: str, locale: str = DEFAULT_TEMPLATE_LOCALE
+) -> SummaryTemplate:
+    if template_id in _bundled().builtin_templates:
         await _save_default(db, user_id, template_id)
-        return _public(builtin, template_id)
+        return _public(template_id, locale, template_id)
     personal = await _owned(db, user_id, template_id)
     await _save_default(db, user_id, template_id)
     return _personal(personal, template_id)

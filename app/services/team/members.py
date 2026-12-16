@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import (
     TeamAccountNotFoundError,
     TeamInvitationInvalidError,
+    TeamInvitationLimitError,
     TeamInvitationNotFoundError,
     TeamLastOwnerError,
     TeamMemberExistsError,
@@ -43,6 +44,10 @@ from app.schemas.team import (
 # How many people one team may hold. Bounds the member list, which is read
 # whole.
 MAX_MEMBERS_PER_TEAM = 500
+
+# How many invitation links may be live at once. Each is a bearer
+# credential anyone it is forwarded to can use.
+MAX_ACTIVE_INVITATIONS_PER_TEAM = 10
 
 # What the invitation history shows. Older ones are spent or expired, and
 # nothing can be done with them.
@@ -222,32 +227,44 @@ async def create_invitation(
     db: AsyncSession, *, team_id: uuid.UUID, role: TeamRole, created_by: int
 ) -> TeamInvitationCreated:
     """A new invitation, and its token — the only time the token exists
-    outside the link."""
+    outside the link. Raises :class:`~app.errors.TeamInvitationLimitError`
+    when the team already holds the most active links it may."""
+    now = datetime.now(UTC)
+    active = await db.scalar(
+        select(func.count())
+        .select_from(TeamInvitation)
+        .where(
+            TeamInvitation.team_id == team_id,
+            TeamInvitation.revoked_at.is_(None),
+            TeamInvitation.expires_at > now,
+        )
+    )
+    if (active or 0) >= MAX_ACTIVE_INVITATIONS_PER_TEAM:
+        raise TeamInvitationLimitError(MAX_ACTIVE_INVITATIONS_PER_TEAM)
     token = secrets.token_urlsafe(32)
     invitation = TeamInvitation(
         team_id=team_id,
         token_hash=_token_hash(token),
         role=role,
         created_by=created_by,
-        expires_at=datetime.now(UTC) + INVITATION_LIFETIME,
+        expires_at=now + INVITATION_LIFETIME,
     )
     db.add(invitation)
     await db.flush()
     await db.refresh(invitation)
-    return TeamInvitationCreated(
-        invitation=_invitation_response(invitation, datetime.now(UTC)), token=token
-    )
+    return TeamInvitationCreated(invitation=_invitation_response(invitation, now), token=token)
 
 
 async def list_invitations(db: AsyncSession, team_id: uuid.UUID) -> list[TeamInvitationResponse]:
-    """The team's latest invitations, newest first."""
+    """The team's latest invitations, active ones first, then newest first."""
+    now = datetime.now(UTC)
+    is_active = TeamInvitation.revoked_at.is_(None) & (TeamInvitation.expires_at > now)
     invitations = await db.scalars(
         select(TeamInvitation)
         .where(TeamInvitation.team_id == team_id)
-        .order_by(TeamInvitation.created_at.desc())
+        .order_by(is_active.desc(), TeamInvitation.created_at.desc())
         .limit(_INVITATIONS_SHOWN)
     )
-    now = datetime.now(UTC)
     return [_invitation_response(invitation, now) for invitation in invitations]
 
 
