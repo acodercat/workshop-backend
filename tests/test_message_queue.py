@@ -49,6 +49,7 @@ def _queued(queued_id: int, position: int = 0, **overrides) -> QueuedMessage:
         "files": [],
         "skills": [],
         "timezone": None,
+        "locale": "zh-CN",
         "thinking_effort": None,
         "held_at": None,
         "steer_turn_id": None,
@@ -104,6 +105,17 @@ class TestDispatch:
         )
 
         assert sent.await_args.kwargs["thinking_effort"] == "max"
+
+    async def test_names_its_skills_in_the_locale_it_was_queued_in(self, monkeypatch) -> None:
+        sent = AsyncMock()
+        monkeypatch.setattr(message_queue, "queue_user_message", sent)
+        db = MagicMock(delete=AsyncMock())
+
+        await dispatch_queued_message(
+            db, "redis", SimpleNamespace(id=uuid4()), _queued(1, locale="zh-HK")
+        )
+
+        assert sent.await_args.kwargs["locale"] == "zh-HK"
 
     async def test_a_message_queued_not_thinking_goes_out_not_thinking(self, monkeypatch) -> None:
         # ``None`` is a choice (off), not "use the session's": it must reach
@@ -197,7 +209,9 @@ def _writes(db: MagicMock) -> list[str]:
     return [name for name, _, _ in db.mock_calls if name in ("flush", "refresh", "commit")]
 
 
-async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> QueuedMessage:
+async def _create(
+    db: MagicMock, body: QueuedMessageCreate | None = None, *, locale: str = "zh-CN"
+) -> QueuedMessage:
     # ``__wrapped__``: the handler beneath the rate limiter, which needs a
     # real request to key on.
     return await endpoint.create_queued_message.__wrapped__(
@@ -206,6 +220,7 @@ async def _create(db: MagicMock, body: QueuedMessageCreate | None = None) -> Que
         body=body or QueuedMessageCreate(content="next"),
         db=db,
         current_user=SimpleNamespace(id=7),
+        locale=locale,
     )
 
 
@@ -254,6 +269,15 @@ class TestCreate:
         # ``steer`` is derived: read before the commit, while the lock holds.
         db.refresh.assert_awaited_once_with(queued, ["steer"])
         assert _writes(db) == ["flush", "refresh", "commit"]
+
+    @pytest.mark.parametrize(("sent", "kept"), [("zh-HK", "zh-HK"), ("de-DE", "zh-CN")])
+    async def test_keeps_the_senders_locale(self, monkeypatch, sent: str, kept: str) -> None:
+        # An unsupported locale is kept as the default, as a sent message's is.
+        db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
+
+        queued = await _create(db, locale=sent)
+
+        assert queued.locale == kept
 
     async def test_keeps_the_thinking_effort_it_was_written_under(self, monkeypatch) -> None:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])

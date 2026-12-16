@@ -1308,9 +1308,14 @@ async def create_queued_message(
     body: QueuedMessageCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ):
     """Queue a message behind the session's running turn, or behind the
     queued messages about to go out once it has completed.
+
+    ``locale`` is the sender's, kept for when it goes out: the skills it
+    picks are named on the message in that language, as ``create_message``
+    names a message sent by hand.
 
     See ``app/workers/message_queue_dispatcher.py`` for what carries a queue
     on and what holds it. The state is read under the row lock the worker's
@@ -1337,6 +1342,7 @@ async def create_queued_message(
         files=[file_ref.model_dump() for file_ref in body.files],
         skills=body.skills,
         timezone=body.timezone,
+        locale=normalize_locale(locale),
         thinking_effort=_turn_effort(body, session),
     )
     db.add(queued)
