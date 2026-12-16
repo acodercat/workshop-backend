@@ -8,9 +8,9 @@ be browsed, searched and edited on the library's pages and matched against
 a text the agent translates. The file stays as it was uploaded; the rows
 are what the glossary holds now.
 
-A glossary is visible to whoever may open its file — its owner, or anyone
-once it is published — and changed only by its owner. It goes with its
-file: removing or replacing the file deletes it.
+A personal glossary is visible and editable only by its owner. A published
+platform glossary is read-only for signed-in users. Removing or replacing
+the file deletes its glossary.
 
 Which glossary translation uses is each user's choice
 (:class:`GlossaryDefault`); without one, the single published glossary.

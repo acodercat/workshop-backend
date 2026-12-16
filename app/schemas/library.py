@@ -1,10 +1,10 @@
 """Schemas for the /api/library surface."""
 
 from datetime import date, datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.filenames import validate_input_filename
 from app.models.library_file import LibraryFile, LibraryFileOrigin
@@ -44,16 +44,26 @@ class LibraryFileCreate(LibraryFileSave):
         return self
 
 
+LibraryFilename = Annotated[
+    str, Field(min_length=1, max_length=255), AfterValidator(validate_input_filename)
+]
+
+
 class LibraryFileRename(BaseModel):
-    """Body of ``PATCH /api/library/files/{id}``. A name is held to what an
-    uploaded file's is: a safe single path component."""
+    filename: LibraryFilename
 
-    filename: str = Field(..., min_length=1, max_length=255)
 
-    @field_validator("filename")
-    @classmethod
-    def _filename_is_safe_basename(cls, value: str) -> str:
-        return validate_input_filename(value)
+class PlatformUploadRequest(BaseModel):
+    filename: LibraryFilename
+    size_bytes: int = Field(ge=0)
+
+
+class PlatformFileCreate(BaseModel):
+    """Only a direct platform upload, not a personal file or session reference."""
+
+    model_config = ConfigDict(extra="forbid")
+    filename: LibraryFilename
+    file_key: str = Field(min_length=1, max_length=512)
 
 
 class LibraryFileResponse(BaseModel):
@@ -72,13 +82,13 @@ class LibraryFileResponse(BaseModel):
     size_bytes: int
     origin: LibraryFileOrigin
     origin_session_id: UUID | None
-    # The team whose library holds it; null for its owner's own library.
+    # Null for both personal and platform files.
     team_id: UUID | None
     # The type bucket the list's ``kind`` filter matches
     # (``app/common/file_kind.py``).
     kind: str
     created_at: datetime
-    # When it was shared with everyone; null while it is the owner's alone.
+    # Non-null only for published platform files.
     published_at: datetime | None
     # An e-Glossary export, read into a glossary with a page of its own.
     is_glossary: bool
@@ -94,11 +104,10 @@ class LibraryFileResponse(BaseModel):
 
 
 class PublicLibraryFileResponse(LibraryFileResponse):
-    """A file in the public library: who published it, and whether that
-    is the caller — the one who may change it."""
+    """Keep the old display fields without exposing operator identities."""
 
-    publisher: str
-    mine: bool
+    publisher: str = "HKGAI Office"
+    mine: Literal[False] = False
 
 
 class TeamFileResponse(LibraryFileResponse):

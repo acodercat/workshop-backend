@@ -1,9 +1,7 @@
-"""The caller's library: the files they chose to keep, and the public
-library — the files everyone has shared.
+"""The caller's own files and read-only access to platform publications.
 
-A library file is uploaded here or saved from one of the caller's sessions,
-and is theirs alone until they publish it; then every signed-in user may
-open it and reference it, and still only its owner changes it. The files
+Platform management is separately gated in ``platform_library.py``.
+Every signed-in user may open and reference published files. The files
 of the caller's teams are listed here too, and opened like any other;
 they are changed through their team (``team_files.py``). The rules —
 one live file per name, what a save checks and in what order — live in :mod:`app.services.library.files`. An
@@ -61,7 +59,7 @@ async def list_library_files(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[LibraryFileResponse]:
-    """The caller's library files they have not published, newest first;
+    """The caller's private library files, newest first;
     ``search`` narrows them to the names that contain it, ``origin`` to
     where they came from and ``kind`` to a type bucket
     (``app/common/file_kind.py``)."""
@@ -88,20 +86,13 @@ async def list_public_library_files(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[PublicLibraryFileResponse]:
-    """Everyone's published files, most recently published first, narrowed
+    """Platform publications, most recently published first, narrowed
     as the caller's own list is."""
     files = library_files.public(search=search, kind=kind)
     total = await db.scalar(select(func.count()).select_from(files.subquery())) or 0
-    rows = (await db.execute(paginate(files, page, page_size))).tuples().all()
+    rows = (await db.execute(paginate(files, page, page_size))).scalars().all()
     return PaginatedResponse(
-        items=[
-            PublicLibraryFileResponse(
-                **LibraryFileResponse.seen_by(file, current_user.id).model_dump(),
-                publisher=publisher,
-                mine=file.user_id == current_user.id,
-            )
-            for file, publisher in rows
-        ],
+        items=[PublicLibraryFileResponse.model_validate(file) for file in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -161,8 +152,7 @@ async def add_library_file(
     """Save an upload or one of the caller's session files to their library.
 
     A name the library already has is refused unless ``replace`` is set,
-    or ``keep_both`` keeps the new file beside it under a numbered name; a
-    published file is never replaced.
+    or ``keep_both`` keeps the new file beside it under a numbered name.
     """
     file = await library_files.add(db, current_user.id, body, meeting_id=body.meeting_id)
     await db.commit()
@@ -203,39 +193,14 @@ async def rename_library_file(
     return LibraryFileResponse.model_validate(file)
 
 
-@router.put("/library/files/{file_id}/public")
-@limiter.limit("30/minute")
-async def publish_library_file(
-    request: Request,
-    file_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(authenticate_and_get_user),
-) -> LibraryFileResponse:
-    """Share one of the caller's files with every signed-in user."""
-    return await _set_published(db, current_user.id, file_id, published=True)
-
-
-@router.delete("/library/files/{file_id}/public")
-@limiter.limit("30/minute")
-async def unpublish_library_file(
-    request: Request,
-    file_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(authenticate_and_get_user),
-) -> LibraryFileResponse:
-    """Take one of the caller's files back from the public library. Messages
-    that already reference it keep the file they were sent with."""
-    return await _set_published(db, current_user.id, file_id, published=False)
-
-
-async def _set_published(
-    db: AsyncSession, user_id: int, file_id: int, *, published: bool
-) -> LibraryFileResponse:
-    file = await library_files.get(db, user_id, file_id)
-    library_files.set_published(file, published)
-    await db.commit()
-    await db.refresh(file)
-    return LibraryFileResponse.model_validate(file)
+@router.api_route(
+    "/library/files/{file_id}/public", methods=["PUT", "DELETE"], include_in_schema=False
+)
+async def refuse_legacy_publication(
+    file_id: int, current_user: User = Depends(authenticate_and_get_user)
+) -> None:
+    """Old workspaces may still send these requests. Never resolve a file here."""
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Personal files cannot be published.")
 
 
 @router.get("/library/files/{file_id}/download-url", response_model=DownloadUrlResponse)

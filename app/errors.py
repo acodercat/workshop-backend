@@ -983,10 +983,16 @@ class TeamSkillSubmissionLimitError(AppError):
 # ── Library ─────────────────────────────────────────────────────────────────
 
 
+class PublicLibraryManagementDeniedError(AppError):
+    """The account cannot manage the public library, not just one file."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "public_library_management_denied"
+
+
 class LibraryFileNotFoundError(AppError):
-    """No live file with that id the caller may use — their own, or, to
-    open, a published one. One answer for a deleted file, someone else's
-    and one that never existed, so ids are not leaked."""
+    """One answer for a removed file, one the caller cannot access and
+    one that never existed, so ids are not leaked."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "library_file_not_found"
@@ -1002,9 +1008,7 @@ class LibraryFileNameConflictError(AppError):
 
 
 class LibraryFilePublishedError(AppError):
-    """The file is in the public library: it is taken back before it is
-    deleted or replaced, so others never lose it without its publisher
-    seeing that they will."""
+    """A manager must withdraw a platform publication before deleting it."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "library_file_published"

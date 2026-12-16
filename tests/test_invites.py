@@ -298,6 +298,7 @@ def _signed_in() -> SimpleNamespace:
             email="a@example.com",
             avatar_revision=0,
             can_create_teams=False,
+            can_manage_public_library=False,
             last_login_at=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),

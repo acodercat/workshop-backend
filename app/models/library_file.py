@@ -1,4 +1,4 @@
-"""The files a user keeps in their library.
+"""Files in personal, team and platform libraries.
 
 A library file is one the user chose to keep — uploaded on the library's
 page, or saved from a session or a meeting — as against the files that pile up in
@@ -7,24 +7,18 @@ than copying it, as ``session_files`` and ``project_file`` do: the object
 is stored once and may be bound many times, and nothing deletes it, so a
 file saved from a session outlives that session.
 
-**One live row per name.** ``uq_library_file_user_id_filename_live`` is the
-rule and its only enforcement: saving a name the library already has is
-refused unless the save asks to replace it — then the row before is
-soft-deleted in the same transaction — and a rename to a taken name is
-refused by the index, not by a read before the write. There are no
-versions: what the library holds under a name is the file last saved
-under it.
+**One live row per name.** Each library has its own unique index. A
+personal or team save may explicitly replace the previous file by
+soft-deleting it in the same transaction. A rename never replaces.
 
-``user_id`` is the owner. The upload quota and ``assert_files_owned_by``
+``user_id`` is the uploader for personal and team files. The upload quota and ``assert_files_owned_by``
 both read this table by owner and by key
 (``app/services/session/files.py``).
 
-**Private, public or a team's.** A file is its owner's alone until they publish it
-(``published_at``): the public library lists it to every signed-in user,
-who may open it and reference it in a message — the one way a key someone
-else holds may be bound — until the owner takes it back. Only the owner
-changes it. A published file is never replaced: the owner takes it back
-first.
+Only platform files can be published. Library managers share them;
+``platform_uploader_id`` attributes the upload, not ownership. A platform file without
+``published_at`` is a draft, never a user's private file. A platform upload
+keeps its one registration even after a rename or soft deletion.
 
 A **team's** file (``team_id``) is in the team's library rather than its
 uploader's: every member of the live team may open it and reference it,
@@ -43,6 +37,7 @@ from enum import StrEnum
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
@@ -75,22 +70,29 @@ class LibraryFileOrigin(StrEnum):
     MEETING = "MEETING"
 
 
-# The indexes that hold a user's library, and a team's, to one live file per
-# name; a save that loses a race for the name is refused by one of them.
+# Each library enforces its own live names. Only the platform also reserves keys.
 ONE_LIVE_FILE_PER_NAME = "uq_library_file_user_id_filename_live"
 ONE_LIVE_TEAM_FILE_PER_NAME = "uq_library_file_team_id_filename_live"
+ONE_LIVE_PLATFORM_FILE_PER_NAME = "uq_library_file_platform_filename_live"
+ONE_PLATFORM_FILE_PER_KEY = "uq_library_file_platform_file_key"
 
 
 class LibraryFile(Base):
     __tablename__ = "library_file"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
+    user_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("user.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
-    # The team whose library holds it; NULL = its owner's own library.
+    is_platform_owned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    platform_uploader_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    # Only team uploads have a team.
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid,
         ForeignKey("team.id", ondelete="CASCADE"),
@@ -129,7 +131,7 @@ class LibraryFile(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
-    # When the owner shared it with everyone; NULL = theirs alone.
+    # When a manager made the platform file visible to signed-in users.
     published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     # Soft-delete tombstone. NULL = live.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
@@ -148,6 +150,24 @@ class LibraryFile(Base):
             "filename",
             unique=True,
             postgresql_where=text("deleted_at IS NULL AND team_id IS NOT NULL"),
+        ),
+        Index(
+            ONE_LIVE_PLATFORM_FILE_PER_NAME,
+            "filename",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND is_platform_owned"),
+        ),
+        Index(
+            ONE_PLATFORM_FILE_PER_KEY,
+            "file_key",
+            unique=True,
+            postgresql_where=text("is_platform_owned"),
+        ),
+        CheckConstraint(
+            "(is_platform_owned AND user_id IS NULL AND team_id IS NULL AND origin = 'UPLOAD') "
+            "OR (NOT is_platform_owned AND user_id IS NOT NULL AND platform_uploader_id IS NULL "
+            "AND published_at IS NULL)",
+            name="ck_library_file_ownership",
         ),
         CheckConstraint(
             "team_id IS NULL OR published_at IS NULL",

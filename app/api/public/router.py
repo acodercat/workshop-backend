@@ -28,6 +28,7 @@ from app.api.public import (
     mcp_server,
     meeting,
     meeting_library,
+    platform_library,
     project,
     project_activity,
     project_members,
@@ -58,6 +59,7 @@ public_router.include_router(mail.router)
 public_router.include_router(mcp_server.router)
 public_router.include_router(meeting.router)
 public_router.include_router(meeting_library.router)
+public_router.include_router(platform_library.router)
 public_router.include_router(project.router)
 public_router.include_router(project_activity.router)
 public_router.include_router(project_members.router)

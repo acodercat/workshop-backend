@@ -144,8 +144,8 @@ async def assert_files_owned_by(
     user_id: int,
     file_keys: Collection[str],
 ) -> None:
-    """Raise :class:`FileNotOwnedError` if any key is held by someone else
-    and not by the caller, unless it is in the public library.
+    """Raise :class:`FileNotOwnedError` for keys held only by others
+    and not shared with the caller through the platform or a team.
 
     The one definition of "may this caller reference this upload", read by
     every path that stores a ``file_key`` on the caller's behalf — a message
@@ -165,11 +165,9 @@ async def assert_files_owned_by(
     A key nobody holds passes. It is only knowable by whoever minted the
     presigned upload, and refusing it would refuse every fresh upload.
 
-    A key the caller holds passes even where others hold it too, a
-    published library file's key passes for anyone, and a team library
-    file's for every member of the live team: referencing it binds it to
-    the caller's session, and its owner must still be able to use their own
-    file after that. Once the file is taken back, only those
+    A key the caller holds passes even where others hold it too. A published
+    platform file's key passes for anyone, and a team library file's for
+    every member of the live team. After withdrawal, only those
     who hold it may bind it again — which includes whoever added it to a
     project while it was public: the ``project_file`` row is theirs, and the
     project keeps it (see :func:`app.services.project.files.add`).

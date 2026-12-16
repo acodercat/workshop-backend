@@ -300,20 +300,22 @@ class TestSetDefault:
 
 
 class TestPage:
-    async def test_a_published_glossary_hides_its_owners_session(self, monkeypatch) -> None:
+    @pytest.mark.parametrize("platform", [False, True])
+    async def test_only_a_personal_glossary_has_an_editor(self, monkeypatch, platform) -> None:
         file = SimpleNamespace(
             id=3,
-            user_id=1,
+            user_id=None if platform else 1,
+            is_platform_owned=platform,
             file_key="k",
             filename="terms.xml",
             mime_type="application/xml",
             size_bytes=10,
-            origin="SESSION_FILE",
-            origin_session_id=uuid.uuid4(),
+            origin="UPLOAD" if platform else "SESSION_FILE",
+            origin_session_id=None if platform else uuid.uuid4(),
             team_id=None,
             kind="other",
             created_at=datetime.now(UTC),
-            published_at=datetime.now(UTC),
+            published_at=datetime.now(UTC) if platform else None,
             is_glossary=True,
         )
 
@@ -335,7 +337,6 @@ class TestPage:
         monkeypatch.setattr(glossaries, "default_of", nothing)
         monkeypatch.setattr(glossaries, "in_use", nothing)
 
-        seen = await glossary_api.get_glossary(3, db=None, current_user=SimpleNamespace(id=2))
-        assert seen.file.origin_session_id is None
-        mine = await glossary_api.get_glossary(3, db=None, current_user=SimpleNamespace(id=1))
-        assert mine.file.origin_session_id == file.origin_session_id
+        seen = await glossary_api.get_glossary(3, db=None, current_user=SimpleNamespace(id=1))
+        assert seen.can_manage is not platform
+        assert seen.file.origin_session_id == file.origin_session_id

@@ -97,10 +97,8 @@ async def add(
     """
     file = ProjectFile(project_id=project.id, user_id=user_id)
     if body.library_file is not None:
-        # A reference the project keeps: a public file added here stays
-        # readable to the project's members after its publisher unpublishes
-        # it, as a session that attached it keeps it. Intended — the
-        # project took it in while it was offered to everyone.
+        # A project keeps its reference even if a manager later withdraws
+        # the platform file, just like a session that attached it.
         library_file = await library_files.get_readable(db, user_id, body.library_file.id)
         file.origin = ProjectFileOrigin.LIBRARY
         file.origin_library_file_id = library_file.id

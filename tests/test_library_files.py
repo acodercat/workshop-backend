@@ -81,12 +81,12 @@ def _upload(
 
 
 class TestPrivate:
-    def test_the_users_live_unpublished_files_newest_first(self) -> None:
+    def test_the_users_live_personal_files_newest_first(self) -> None:
         sql = compiled_sql(library_files.private(7))
         assert "library_file.user_id = 7" in sql
+        assert "library_file.team_id IS NULL" in sql
         assert "library_file.deleted_at IS NULL" in sql
-        # A published file is in the public library instead.
-        assert "library_file.published_at IS NULL" in sql
+        assert "library_file.published_at IS NULL" not in sql
         assert "ORDER BY library_file.created_at DESC, library_file.id DESC" in sql
         assert "ILIKE" not in sql
 
@@ -113,12 +113,13 @@ class TestPrivate:
 
 
 class TestPublic:
-    def test_everyones_published_files_with_who_published_them(self) -> None:
+    def test_platform_publications_do_not_depend_on_an_uploader(self) -> None:
         sql = compiled_sql(library_files.public())
         assert "library_file.user_id =" not in sql
         assert "library_file.published_at IS NOT NULL" in sql
         assert "library_file.deleted_at IS NULL" in sql
-        assert 'JOIN "user" ON "user".id = library_file.user_id' in sql
+        assert "library_file.is_platform_owned IS true" in sql
+        assert 'JOIN "user"' not in sql and "JOIN staff" not in sql
         assert "ORDER BY library_file.published_at DESC, library_file.id DESC" in sql
 
     def test_a_search_and_a_kind_narrow_it(self) -> None:
@@ -137,8 +138,9 @@ class TestCounts:
         }
         (sql,) = db.statements
         assert "library_file.user_id = 7" in sql
+        assert "library_file.team_id IS NULL" in sql
         assert "library_file.deleted_at IS NULL" in sql
-        assert "library_file.published_at IS NULL" in sql
+        assert "library_file.published_at IS NULL" not in sql
         assert "GROUP BY library_file.origin" in sql
 
 
@@ -159,24 +161,37 @@ class TestGet:
         db = _Db(LibraryFile(id=5))
         await library_files.get_readable(db, 7, 5)
         (sql,) = db.statements
+        assert (
+            "library_file.is_platform_owned IS true AND library_file.published_at IS NOT NULL"
+            in sql
+        )
         assert "library_file.published_at IS NOT NULL OR library_file.team_id IN" in sql
         assert "library_file.deleted_at IS NULL" in sql
 
 
 class TestSetPublished:
+    def test_users_and_teams_cannot_publish(self) -> None:
+        for team_id in (None, uuid.uuid4()):
+            file = LibraryFile(user_id=7, team_id=team_id, is_platform_owned=False)
+            with pytest.raises(LibraryFileNotFoundError):
+                library_files.set_published(file, True)
+            assert file.published_at is None
+
     def test_publishing_stamps_it(self) -> None:
-        file = LibraryFile(id=5, published_at=None)
+        file = LibraryFile(id=5, is_platform_owned=True, published_at=None)
         library_files.set_published(file, True)
         assert file.published_at is not None
 
     def test_publishing_again_keeps_when_it_was_first_published(self) -> None:
         when = datetime(2026, 12, 1, tzinfo=UTC)
-        file = LibraryFile(id=5, published_at=when)
+        file = LibraryFile(id=5, is_platform_owned=True, published_at=when)
         library_files.set_published(file, True)
         assert file.published_at == when
 
     def test_taking_it_back_clears_it(self) -> None:
-        file = LibraryFile(id=5, published_at=datetime(2026, 12, 1, tzinfo=UTC))
+        file = LibraryFile(
+            id=5, is_platform_owned=True, published_at=datetime(2026, 12, 1, tzinfo=UTC)
+        )
         library_files.set_published(file, False)
         assert file.published_at is None
 
@@ -223,7 +238,7 @@ class TestAdd:
         assert file.origin_meeting_id == "m1"
 
     async def test_a_name_the_library_has_is_a_conflict(self, steps) -> None:
-        held = LibraryFile(id=4, filename="a.md", published_at=None)
+        held = LibraryFile(id=4, filename="a.md")
         steps.db.answers = [held]
         with pytest.raises(LibraryFileNameConflictError):
             await library_files.add(steps.db, 7, _upload("a.md"))
@@ -237,7 +252,7 @@ class TestAdd:
         assert "library_file.deleted_at IS NULL" in sql
 
     async def test_the_user_may_replace_it(self, steps) -> None:
-        held = LibraryFile(id=4, filename="a.md", published_at=None)
+        held = LibraryFile(id=4, filename="a.md")
         steps.db.answers = [held]
         file = await library_files.add(steps.db, 7, _upload("a.md", replace=True))
 
@@ -245,7 +260,7 @@ class TestAdd:
         # Gone before the new file is written, for the one-name index.
         assert steps.db.steps == ["owned", "sized", "flushed", "flushed", "retained"]
         assert steps.db.added == [file]
-        assert file.published_at is None
+        assert "library_file.user_id = 7 AND library_file.team_id IS NULL" in steps.db.statements[0]
         # The replaced file's glossary, if it was one, goes with it.
         assert (
             steps.db.statements[-1] == "DELETE FROM glossary WHERE glossary.library_file_id IN (4)"
@@ -267,15 +282,6 @@ class TestAdd:
         with pytest.raises(ValidationError):
             _upload("a.md", replace=True, keep_both=True)
 
-    async def test_a_published_file_is_never_replaced(self, steps) -> None:
-        # The user does not see it among their files; others use it.
-        held = LibraryFile(id=4, filename="a.md", published_at=datetime(2026, 12, 1, tzinfo=UTC))
-        steps.db.answers = [held]
-        with pytest.raises(LibraryFilePublishedError):
-            await library_files.add(steps.db, 7, _upload("a.md", replace=True))
-        assert held.deleted_at is None
-        assert steps.db.added == []
-
     async def test_a_glossary_replaced_by_the_next_keeps_its_users(
         self, steps, monkeypatch
     ) -> None:
@@ -287,7 +293,7 @@ class TestAdd:
 
         monkeypatch.setattr(glossaries, "read", an_export)
         monkeypatch.setattr(glossaries, "store", stored)
-        steps.db.answers = [LibraryFile(id=4, filename="e-Glossary.xml", published_at=None)]
+        steps.db.answers = [LibraryFile(id=4, filename="e-Glossary.xml")]
         await library_files.add(steps.db, 7, _upload("e-Glossary.xml", replace=True))
 
         # Those who translated with the old one go on with the new one —
@@ -340,15 +346,16 @@ class TestAdd:
 
 class TestRemove:
     async def test_the_file_and_its_glossary_go(self) -> None:
-        file = LibraryFile(id=5, filename="a.md", published_at=None)
+        file = LibraryFile(id=5, filename="a.md")
         db = _Db()
         await library_files.remove(db, file)
         assert file.deleted_at is not None
         assert db.statements == ["DELETE FROM glossary WHERE glossary.library_file_id IN (5)"]
 
-    async def test_a_published_file_is_taken_back_first(self) -> None:
-        # Others would lose it without its publisher seeing that they will.
-        file = LibraryFile(id=5, filename="a.md", published_at=datetime(2026, 12, 1, tzinfo=UTC))
+    async def test_a_published_platform_file_must_be_withdrawn_first(self) -> None:
+        file = LibraryFile(
+            id=5, is_platform_owned=True, published_at=datetime(2026, 12, 1, tzinfo=UTC)
+        )
         with pytest.raises(LibraryFilePublishedError):
             await library_files.remove(_Db(), file)
         assert file.deleted_at is None

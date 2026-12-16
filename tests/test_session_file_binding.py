@@ -247,8 +247,7 @@ class TestOwnership:
         assert "!= 7" not in sql
 
     async def test_a_key_the_caller_also_holds_is_theirs(self):
-        # A published file someone referenced is bound to their session
-        # too; the publisher must still be able to use it.
+        # A session keeps its binding after a platform file is withdrawn.
         sql = await self._compiled(7, ["k"])
         assert "holders.file_key NOT IN (SELECT holders.file_key" in sql
         assert "holders.user_id = 7" in sql

@@ -23,6 +23,7 @@ class UserResponse(BaseModel):
     # Whether the account may start teams (an operator's setting); the
     # client shows the create button only then.
     can_create_teams: bool
+    can_manage_public_library: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime

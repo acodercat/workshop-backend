@@ -1,15 +1,9 @@
-"""A user's library files: listing them, saving one, renaming one, and
-sharing one with everyone (the public library) — and a team's library,
-the same files kept for a team (``LibraryFile.team_id``).
+"""Personal, team and platform library files.
 
-Each library holds one live file per name
-(``uq_library_file_user_id_filename_live``, a team's
-``uq_library_file_team_id_filename_live``). :func:`add` replaces the file
-a name already has only when the user said it may, and never a published
-one; it and :func:`rename` turn the index's refusal — a save of the name
-that landed first — into :class:`~app.errors.LibraryFileNameConflictError`.
-A published file is taken back before it is deleted or replaced. Nothing
-here commits; the caller owns the transaction.
+Each library holds one live file per name. Only personal and team saves
+may replace a file. Platform uploads register once per key, and managers
+must withdraw a publication before deleting it. Nothing here commits;
+the caller owns the transaction.
 
 Ownership is checked with the predicates a message attachment and a project
 file use; the stored size is what storage reports, never the client's claim,
@@ -19,6 +13,7 @@ because the upload quota sums it; and the upload is retained
 
 import uuid
 from collections.abc import Collection
+from dataclasses import replace
 from pathlib import PurePosixPath
 
 from sqlalchemy import ColumnElement, Select, func, select, update
@@ -29,13 +24,16 @@ from app.common.filenames import fit_filename, numbered_name, numbered_names_pre
 from app.common.search import ilike_contains
 from app.database import violated_constraint
 from app.errors import (
+    FileNotOwnedError,
     LibraryFileNameConflictError,
     LibraryFileNotFoundError,
     LibraryFilePublishedError,
 )
 from app.models.library_file import (
     ONE_LIVE_FILE_PER_NAME,
+    ONE_LIVE_PLATFORM_FILE_PER_NAME,
     ONE_LIVE_TEAM_FILE_PER_NAME,
+    ONE_PLATFORM_FILE_PER_KEY,
     LibraryFile,
     LibraryFileOrigin,
 )
@@ -49,6 +47,10 @@ from app.services.library import glossary
 from app.services.session.files import resolve_source
 from app.services.team.access import require_file_editor, team_ids_of
 
+# Only library managers can mint uploads in this namespace. The same document
+# bucket lets the existing preview, glossary and attachment paths read them.
+PLATFORM_POLICY = replace(file_storage.SESSION_FILE_POLICY, key_prefix="platform-library")
+
 
 def private(
     user_id: int,
@@ -57,32 +59,33 @@ def private(
     origin: LibraryFileOrigin | None = None,
     kind: str | None = None,
 ) -> Select[tuple[LibraryFile]]:
-    """The user's live files they have not published, newest first —
+    """The user's live private files, newest first —
     narrowed, when they are given, to the names that contain ``search``,
     to one ``origin`` and to one ``kind`` (``app/common/file_kind.py``).
 
     A query rather than rows, so the endpoint can page it and count it with
     one definition of "the library's files".
     """
-    files = select(LibraryFile).where(*_unpublished(user_id), *_matching(search, kind))
+    files = select(LibraryFile).where(_live_private(user_id), *_matching(search, kind))
     if origin is not None:
         files = files.where(LibraryFile.origin == origin)
     return files.order_by(LibraryFile.created_at.desc(), LibraryFile.id.desc())
 
 
-def public(
-    *, search: str | None = None, kind: str | None = None
-) -> Select[tuple[LibraryFile, str]]:
-    """Everyone's published files with the name of who published each,
-    most recently published first, narrowed as :func:`private` narrows."""
+def platform(*, search: str | None = None, kind: str | None = None) -> Select[tuple[LibraryFile]]:
+    """All live platform files, including drafts. Managers only."""
+    return select(LibraryFile).where(
+        LibraryFile.is_platform_owned.is_(True),
+        LibraryFile.deleted_at.is_(None),
+        *_matching(search, kind),
+    )
+
+
+def public(*, search: str | None = None, kind: str | None = None) -> Select[tuple[LibraryFile]]:
+    """Published platform files; removing an uploader never removes a publication."""
     return (
-        select(LibraryFile, User.name)
-        .join(User, User.id == LibraryFile.user_id)
-        .where(
-            LibraryFile.published_at.is_not(None),
-            LibraryFile.deleted_at.is_(None),
-            *_matching(search, kind),
-        )
+        platform(search=search, kind=kind)
+        .where(LibraryFile.published_at.is_not(None))
         .order_by(LibraryFile.published_at.desc(), LibraryFile.id.desc())
     )
 
@@ -124,13 +127,8 @@ def _shelf(user_id: int, team_id: uuid.UUID | None) -> ColumnElement[bool]:
     return _own(user_id) if team_id is None else LibraryFile.team_id == team_id
 
 
-def _unpublished(user_id: int) -> list[ColumnElement[bool]]:
-    """The user's live files they have not published."""
-    return [
-        _own(user_id),
-        LibraryFile.deleted_at.is_(None),
-        LibraryFile.published_at.is_(None),
-    ]
+def _live_private(user_id: int) -> ColumnElement[bool]:
+    return _own(user_id) & LibraryFile.deleted_at.is_(None)
 
 
 def _matching(search: str | None, kind: str | None) -> list[ColumnElement[bool]]:
@@ -149,7 +147,7 @@ async def counts(db: AsyncSession, user_id: int) -> dict[LibraryFileOrigin, int]
     an origin they have none from is absent."""
     rows = await db.execute(
         select(LibraryFile.origin, func.count())
-        .where(*_unpublished(user_id))
+        .where(_live_private(user_id))
         .group_by(LibraryFile.origin)
     )
     return {origin: count for origin, count in rows.tuples()}
@@ -171,7 +169,7 @@ async def saved_meetings(db: AsyncSession, user_id: int, remote_ids: Collection[
 
 
 async def get(db: AsyncSession, user_id: int, file_id: int) -> LibraryFile:
-    """A live file in the user's own library, public or not — one they may
+    """A live file in the user's own library — one they may
     change — or :class:`~app.errors.LibraryFileNotFoundError`. A team file
     is changed through its team (:func:`get_of_team`)."""
     return await _one(db, file_id, _own(user_id))
@@ -189,29 +187,102 @@ async def get_readable(db: AsyncSession, user_id: int, file_id: int) -> LibraryF
         db,
         file_id,
         _own(user_id)
-        | LibraryFile.published_at.is_not(None)
+        | (LibraryFile.is_platform_owned.is_(True) & LibraryFile.published_at.is_not(None))
         | LibraryFile.team_id.in_(team_ids_of(user_id)),
     )
 
 
-async def _one(db: AsyncSession, file_id: int, visible: ColumnElement[bool]) -> LibraryFile:
-    file = await db.scalar(
-        select(LibraryFile).where(
-            LibraryFile.id == file_id, LibraryFile.deleted_at.is_(None), visible
-        )
+async def get_platform(db: AsyncSession, file_id: int, *, for_update: bool = False) -> LibraryFile:
+    """Managers edit the shared shelf, never a user's files. Serialize mutations
+    so a concurrent publication can't race a draft deletion."""
+    return await _one(db, file_id, LibraryFile.is_platform_owned.is_(True), for_update=for_update)
+
+
+async def _one(
+    db: AsyncSession, file_id: int, visible: ColumnElement[bool], *, for_update: bool = False
+) -> LibraryFile:
+    stmt = select(LibraryFile).where(
+        LibraryFile.id == file_id, LibraryFile.deleted_at.is_(None), visible
     )
+    file = await db.scalar(stmt.with_for_update() if for_update else stmt)
     if file is None:
         raise LibraryFileNotFoundError("Library file not found.")
     return file
 
 
 def set_published(file: LibraryFile, published: bool) -> None:
-    """Share the file with everyone, or take it back. Publishing a file
-    already public keeps when it was first published."""
+    """Only platform files may move between draft and published."""
+    if not file.is_platform_owned:
+        raise LibraryFileNotFoundError("Platform file not found.")
     if not published:
         file.published_at = None
     elif file.published_at is None:
         file.published_at = func.now()
+
+
+async def _registered_platform_file(db: AsyncSession, file_key: str) -> LibraryFile | None:
+    """A retry returns the current file, never a new draft or a removed file."""
+    file = await db.scalar(
+        select(LibraryFile)
+        .where(LibraryFile.is_platform_owned, LibraryFile.file_key == file_key)
+        .with_for_update()
+    )
+    if file is not None and file.deleted_at is not None:
+        raise LibraryFileNotFoundError("This platform upload was removed.")
+    return file
+
+
+async def add_platform(
+    db: AsyncSession, uploader_id: int, *, file_key: str, filename: str
+) -> LibraryFile:
+    """Register a new platform upload as a draft, or return its existing row."""
+    prefix, _, rest = file_key.partition("/")
+    upload_id, _, key_name = rest.partition("/")
+    try:
+        canonical_id = str(uuid.UUID(upload_id, version=4))
+    except ValueError as exc:
+        raise FileNotOwnedError("Expected a platform upload.") from exc
+    if prefix != PLATFORM_POLICY.key_prefix or upload_id != canonical_id or key_name != filename:
+        raise FileNotOwnedError("Expected a platform upload.")
+
+    existing = await _registered_platform_file(db, file_key)
+    if existing is not None:
+        return existing
+
+    (size,) = await file_storage.confirmed_sizes(PLATFORM_POLICY, [file_key])
+    file = LibraryFile(
+        is_platform_owned=True,
+        platform_uploader_id=uploader_id,
+        origin=LibraryFileOrigin.UPLOAD,
+        file_key=file_key,
+        filename=filename,
+        mime_type=PLATFORM_POLICY.allowed_types.get(
+            PurePosixPath(filename).suffix.lower(), "application/octet-stream"
+        ),
+        size_bytes=size,
+    )
+    parsed = await glossary.read(file)
+    # Concurrent registrations can collide on *either* unique index. Roll
+    # back just the insert so we can read the winner before reporting a 409.
+    try:
+        async with db.begin_nested():
+            db.add(file)
+    except IntegrityError as exc:
+        if violated_constraint(exc) not in (
+            ONE_PLATFORM_FILE_PER_KEY,
+            ONE_LIVE_PLATFORM_FILE_PER_NAME,
+        ):
+            raise
+        existing = await _registered_platform_file(db, file_key)
+        if existing is not None:
+            return existing
+        raise LibraryFileNameConflictError(
+            f"The library already has a file named {filename!r}."
+        ) from exc
+    if parsed is not None:
+        await glossary.store(db, file, parsed)
+    await file_storage.retain(PLATFORM_POLICY, [file_key])
+    return file
 
 
 async def add(
@@ -238,8 +309,7 @@ async def add(
     the storage errors of :func:`file_storage.confirmed_sizes`,
     :class:`~app.errors.LibraryFileNameConflictError` for a name the
     library has (see :func:`_take_name`),
-    :class:`~app.errors.LibraryFilePublishedError` for one a published
-    file has, :class:`~app.errors.TeamPermissionError` for a team file the
+    :class:`~app.errors.TeamPermissionError` for a team file the
     member may not replace, :class:`~app.errors.GlossaryInvalidError` for an export
     that cannot be read, and the storage errors of
     :func:`file_storage.retain`.
@@ -301,9 +371,8 @@ async def _take_name(
 ) -> LibraryFile | None:
     """Free ``filename`` for a new file: the file that has it, deleted when
     ``replace`` allows, or :class:`~app.errors.LibraryFileNameConflictError`
-    when it does not. A published one is refused either way — the user does
-    not see it among their files — and in a team, one the ``member`` may not
-    change. Of two replacements at once, the later meets the one-name index
+    when it does not. In a team the ``member`` must also be allowed to
+    change the file. Of two replacements at once, the later meets the one-name index
     and is refused as a conflict (:func:`_flush_name`)."""
     held = await db.scalar(
         select(LibraryFile).where(
@@ -314,8 +383,6 @@ async def _take_name(
     )
     if held is None:
         return None
-    if held.published_at is not None:
-        raise LibraryFilePublishedError(f"{filename!r} is in the public library.")
     if not replace:
         raise LibraryFileNameConflictError(f"The library already has a file named {filename!r}.")
     if member is not None:
@@ -376,7 +443,11 @@ async def _flush_name(db: AsyncSession, filename: str) -> None:
     try:
         await db.flush()
     except IntegrityError as exc:
-        if violated_constraint(exc) not in (ONE_LIVE_FILE_PER_NAME, ONE_LIVE_TEAM_FILE_PER_NAME):
+        if violated_constraint(exc) not in (
+            ONE_LIVE_FILE_PER_NAME,
+            ONE_LIVE_TEAM_FILE_PER_NAME,
+            ONE_LIVE_PLATFORM_FILE_PER_NAME,
+        ):
             raise
         raise LibraryFileNameConflictError(
             f"The library already has a file named {filename!r}."
