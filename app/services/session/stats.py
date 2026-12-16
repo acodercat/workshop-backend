@@ -472,6 +472,31 @@ async def total_tokens_by_user(db: AsyncSession, user_ids: Sequence[int]) -> dic
     return {row.user_id: int(row.total_tokens) for row in rows}
 
 
+class ConversationCounts(NamedTuple):
+    sessions: int
+    turns: int
+
+
+async def conversation_counts(db: AsyncSession, user_id: int) -> ConversationCounts:
+    """How many sessions one user has, and how many turns they ran.
+
+    Every session counts, one never sent a message and a deleted one
+    included, so the number is the total of the user's session list (the
+    console's ``GET /sessions?user_id=``), which shows the same rows.
+    """
+    row = (
+        await db.execute(
+            select(
+                func.count(func.distinct(Session.id)).label("sessions"),
+                func.count(SessionTurn.id).label("turns"),
+            )
+            .outerjoin(SessionTurn, SessionTurn.session_id == Session.id)
+            .where(Session.user_id == user_id)
+        )
+    ).one()
+    return ConversationCounts(sessions=int(row.sessions), turns=int(row.turns))
+
+
 def last_termination_reason() -> ScalarSelect[TerminationReason | None]:
     """Why a session's most recent turn ended — a subquery correlated to
     ``session.id``, for a query over sessions to select.

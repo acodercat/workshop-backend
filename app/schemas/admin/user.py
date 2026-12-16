@@ -44,6 +44,14 @@ class UserListEntry(UserResponse):
     total_tokens: int = Field(description="Input plus output tokens over every turn")
 
 
+class UserDetailResponse(UserResponse):
+    """One account on its own page: the account plus how much it has
+    talked to the agent."""
+
+    session_count: int = Field(description="Every session, deleted ones included")
+    turn_count: int = Field(description="Turns over those sessions")
+
+
 class UserSortField(StrEnum):
     """The directory columns an operator can sort by."""
 

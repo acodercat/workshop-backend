@@ -20,6 +20,7 @@ from app.exception_handlers import install_error_handlers
 from app.models.staff import Staff, StaffStatus
 from app.models.user import User, UserStatus
 from app.services.credits.adjust import AdjustmentAlreadyApplied
+from app.services.session.stats import ConversationCounts, conversation_counts
 
 
 class _FakeDb:
@@ -193,3 +194,40 @@ def test_zero_amount_is_rejected_at_validation() -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_the_detail_carries_session_and_turn_counts(monkeypatch) -> None:
+    async def counts(_db, user_id: int) -> ConversationCounts:
+        assert user_id == 42
+        return ConversationCounts(sessions=3, turns=11)
+
+    monkeypatch.setattr(admin_user.session_service, "conversation_counts", counts)
+
+    response = _client(_FakeDb(_user())).get("/users/42")
+
+    assert response.status_code == 200
+    assert (response.json()["session_count"], response.json()["turn_count"]) == (3, 11)
+
+
+async def test_conversation_counts_cover_every_session() -> None:
+    """An outer join, so a session with no turn still counts, and no
+    ``deleted_at`` filter, so a deleted one does: the number matches the
+    user's session list."""
+    captured: list = []
+
+    class _Row:
+        sessions, turns = 2, 5
+
+    class _Result:
+        def one(self) -> _Row:
+            return _Row()
+
+    class _Db:
+        async def execute(self, statement):
+            captured.append(statement)
+            return _Result()
+
+    assert await conversation_counts(_Db(), 42) == ConversationCounts(2, 5)
+    sql = str(captured[0])
+    assert "LEFT OUTER JOIN session_turn ON session_turn.session_id = session.id" in sql
+    assert "deleted_at" not in sql
