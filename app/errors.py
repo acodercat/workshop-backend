@@ -208,6 +208,15 @@ class InviteCodeNotFoundError(AppError):
     error_type = "invite_code_not_found"
 
 
+class InviteCodeCapacityError(AppError):
+    """The console asked for a capacity this code cannot take: a personal
+    referral code, which is uncapped by design, or fewer uses than the
+    code has already admitted."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "invalid_invite_capacity"
+
+
 class InviteExpiredError(AppError):
     """Invite code's ``expires_at`` has passed."""
 

@@ -204,7 +204,7 @@ shown the deployment's own invitation — see `CLAUDE.md`, *Invite codes*).
 |---|---|
 | `GET /invite-codes?origin=&q=` | Codes, newest first; `REFERRAL` rows carry their owner. `used_count` / `max_uses` is the whole state. |
 | `POST /invite-codes` | Mint `count` (1–100) `SYSTEM` codes in one transaction, sharing `max_uses` (1–10000, or `null` for unlimited), an optional future `expires_at` and `note`; answers the list |
-| `PATCH /invite-codes/{code_id}` | Set `enabled`; a disabled code admits no new registration, past redemptions stand |
+| `PATCH /invite-codes/{code_id}` | Set `enabled` and/or `max_uses` (1–10000); a disabled code admits no new registration, past redemptions stand. `max_uses` is refused (422 `invalid_invite_capacity`) on a `REFERRAL` code and below `used_count` (`details.used_count`) |
 | `GET /invite-redemptions?invite_code_id=&referrer_user_id=` | Who redeemed what, invitee and referrer both resolved through aliased joins; narrowed to one code or one referrer |
 
 **Only `SYSTEM` codes are mintable here.** A `REFERRAL` code is a

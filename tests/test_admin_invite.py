@@ -17,7 +17,7 @@ from app.api.admin import invite as admin_invite
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_staff
 from app.exception_handlers import install_error_handlers
-from app.models.invite_code import InviteCode
+from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.staff import Staff, StaffStatus
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -49,7 +49,7 @@ class _FakeDb:
     def begin_nested(self) -> _FakeSavepoint:
         return _FakeSavepoint()
 
-    async def get(self, _model, _id):
+    async def get(self, _model, _id, **_options):
         return self.existing
 
     async def execute(self, stmt):
@@ -180,6 +180,48 @@ def test_setting_the_flag_it_already_has_writes_nothing() -> None:
 
     assert response.status_code == 200
     assert db.commits == 0
+
+
+def test_raising_the_capacity_commits_it() -> None:
+    db = _FakeDb(existing=_system_code(enabled=True))
+
+    response = _client(db).patch("/invite-codes/5", json={"max_uses": 20})
+
+    assert response.status_code == 200
+    assert response.json()["max_uses"] == 20
+    assert db.commits == 1
+
+
+def test_a_capacity_below_the_uses_is_refused() -> None:
+    code = _system_code(enabled=True)
+    code.max_uses, code.used_count = 5, 3
+    db = _FakeDb(existing=code)
+
+    response = _client(db).patch("/invite-codes/5", json={"max_uses": 2})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["type"] == "invalid_invite_capacity"
+    assert response.json()["error"]["details"] == {"used_count": 3}
+    assert db.commits == 0
+
+
+def test_a_referral_code_takes_no_capacity() -> None:
+    code = _system_code(enabled=True)
+    code.origin, code.owner_user_id, code.max_uses = InviteCodeOrigin.REFERRAL, 7, None
+    db = _FakeDb(existing=code)
+
+    response = _client(db).patch("/invite-codes/5", json={"max_uses": 10})
+
+    assert response.status_code == 422
+    assert db.commits == 0
+
+
+def test_an_empty_update_is_refused() -> None:
+    response = _client(_FakeDb(existing=_system_code(enabled=True))).patch(
+        "/invite-codes/5", json={}
+    )
+
+    assert response.status_code == 422
 
 
 def test_updating_an_unknown_code_is_404() -> None:
