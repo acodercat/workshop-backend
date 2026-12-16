@@ -166,14 +166,17 @@ def _parse_lines(
         spelling = spelling.strip()
         variants = [variant.strip() for variant in heard.split(_IMPORT_VARIANTS)]
         variants = [variant for variant in variants if variant]
-        if not spelling or (arrow and not variants):
+        if not arrow or not spelling or not variants:
             yield number, "invalid"
-        elif any(len(word) > MAX_TERM_LENGTH for word in [spelling, *variants]):
+            continue
+        if any(len(word) > MAX_TERM_LENGTH for word in [spelling, *variants]):
             yield number, "too_long"
-        elif len(variants) > MAX_VARIANTS:
+            continue
+        if len(variants) > MAX_VARIANTS:
             yield number, "too_many_variants"
-        else:
-            yield number, (spelling, TermDraft(text=spelling, variants=variants).variants)
+            continue
+        distinct = distinct_variants(spelling, variants)
+        yield number, "invalid" if not distinct else (spelling, distinct)
 
 
 async def corrector(db: AsyncSession, user_id: int) -> Corrector:

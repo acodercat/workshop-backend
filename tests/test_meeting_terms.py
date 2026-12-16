@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
 
 from app.database import AsyncSessionLocal
 from app.errors import (
@@ -116,23 +117,25 @@ def test_each_pasted_line_is_read_by_its_number() -> None:
             "",
             "HK GI | HKG AI => HKGAI",
             "=> 沒有變體",
-            "x" * 65,
+            "x" * 65 + " => y",
             " | ".join(f"v{i}" for i in range(MAX_VARIANTS + 1)) + " => 多",
+            "HKGAI => HKGAI",
         ]
     )
     assert list(terms._parse_lines(lines)) == [
-        (1, ("港科大", [])),
+        (1, "invalid"),
         (3, ("HKGAI", ["HK GI", "HKG AI"])),
         (4, "invalid"),
         (5, "too_long"),
         (6, "too_many_variants"),
+        (7, "invalid"),
     ]
 
 
 def test_lines_are_numbered_as_the_textarea_shows_them() -> None:
     # A line separator pasted from a PDF is not a line break there.
-    assert list(terms._parse_lines("甲\u2028乙\n\n=> x")) == [
-        (1, ("甲\u2028乙", [])),
+    assert list(terms._parse_lines("舊 => 甲\u2028乙\n\n=> x")) == [
+        (1, ("甲\u2028乙", ["舊"])),
         (3, "invalid"),
     ]
 
@@ -140,6 +143,16 @@ def test_lines_are_numbered_as_the_textarea_shows_them() -> None:
 def test_a_drafts_variants_are_kept_once_without_the_spelling() -> None:
     draft = TermDraft(text="HKGAI", variants=["HK GI", "HKGAI", " HK GI ", "HKG AI"])
     assert draft.variants == ["HK GI", "HKG AI"]
+
+
+def test_a_draft_requires_at_least_one_variant_different_from_text() -> None:
+    with pytest.raises(ValidationError):
+        TermDraft(text="HKGAI", variants=[])
+    with pytest.raises(ValidationError):
+        TermDraft(text="HKGAI", variants=["HKGAI", " HKGAI "])
+    # Stored terms may still have none.
+    stored = Term(id=1, text="HKGAI", variants=[], enabled=True)
+    assert stored.variants == []
 
 
 # -- in the database ------------------------------------------------------
@@ -158,10 +171,10 @@ async def _user() -> int:
 async def test_a_spelling_is_kept_once() -> None:
     user_id = await _user()
     async with AsyncSessionLocal() as db:
-        first = await terms.create(db, user_id, TermDraft(text="HKGAI"))
-        other = await terms.create(db, user_id, TermDraft(text="港科大"))
+        first = await terms.create(db, user_id, TermDraft(text="HKGAI", variants=["HKG AI"]))
+        other = await terms.create(db, user_id, TermDraft(text="港科大", variants=["港可大"]))
         with pytest.raises(MeetingTermExistsError):
-            await terms.update(db, user_id, other.id, TermDraft(text="HKGAI"))
+            await terms.update(db, user_id, other.id, TermDraft(text="HKGAI", variants=["港可大"]))
         # Keeping its own spelling is no clash.
         updated = await terms.update(
             db, user_id, first.id, TermDraft(text="HKGAI", variants=["HK GI"], enabled=False)
@@ -175,7 +188,9 @@ async def test_a_term_may_not_share_a_word_with_another() -> None:
     user_id = await _user()
     async with AsyncSessionLocal() as db:
         await terms.create(db, user_id, TermDraft(text="港科大", variants=["港可大"]))
-        off = await terms.create(db, user_id, TermDraft(text="HKGAI", enabled=False))
+        off = await terms.create(
+            db, user_id, TermDraft(text="HKGAI", variants=["HKG A I"], enabled=False)
+        )
         # Another's variant, or another's spelling as a variant — off or on.
         with pytest.raises(MeetingTermClashError):
             await terms.create(db, user_id, TermDraft(text="港大", variants=["港可大"]))
@@ -188,11 +203,16 @@ async def test_a_term_may_not_share_a_word_with_another() -> None:
         )
         listed = {term.text: term.variants for term in (await terms.list_terms(db, user_id)).items}
 
-    # ``hkgai`` is the kept HKGAI and adds nothing to it.
+    # ``hkgai`` has no variant and is skipped as invalid.
     assert result == TermImportResult(
-        added=0, updated=2, skipped=[SkippedTermLine(line=1, reason="clash")]
+        added=0,
+        updated=2,
+        skipped=[
+            SkippedTermLine(line=1, reason="clash"),
+            SkippedTermLine(line=4, reason="invalid"),
+        ],
     )
-    assert listed == {"港科大": ["港可大", "港科"], "HKGAI": ["HK GI"]}
+    assert listed == {"港科大": ["港可大", "港科"], "HKGAI": ["HKG A I", "HK GI"]}
 
 
 @requires_database
@@ -229,9 +249,9 @@ async def test_a_user_keeps_no_more_than_the_limit() -> None:
         db.add_all(MeetingTerm(user_id=user_id, text=f"t{i}") for i in range(MAX_TERMS))
         await db.flush()
         with pytest.raises(MeetingTermsFullError):
-            await terms.create(db, user_id, TermDraft(text="one more"))
+            await terms.create(db, user_id, TermDraft(text="one more", variants=["one mo"]))
         with pytest.raises(MeetingTermsFullError):
-            await terms.import_lines(db, user_id, "one more")
+            await terms.import_lines(db, user_id, "one mo => one more")
 
 
 @requires_database
@@ -244,12 +264,13 @@ async def test_pasting_adds_terms_and_variants_to_those_kept() -> None:
             user_id,
             "\n".join(
                 [
-                    "港科大",
+                    "鋼科大 => 港科大",
                     "HKG AI | HK GI => HKGAI",
                     "  ",
                     "=> 沒有變體",
                     "鋼科大 =>",
-                    "x" * 65,
+                    "x" * 65 + " => y",
+                    "港科大",
                 ]
             ),
         )
@@ -260,8 +281,9 @@ async def test_pasting_adds_terms_and_variants_to_those_kept() -> None:
         (4, "invalid"),
         (5, "invalid"),
         (6, "too_long"),
+        (7, "invalid"),
     ]
-    assert kept == {"港科大": [], "HKGAI": ["HK GI", "HKG AI"]}
+    assert kept == {"港科大": ["鋼科大"], "HKGAI": ["HK GI", "HKG AI"]}
 
 
 @requires_database

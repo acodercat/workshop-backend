@@ -135,21 +135,29 @@ def distinct_variants(text: str, variants: Iterable[str]) -> list[str]:
 
 
 class TermDraft(BaseModel):
-    """A spelling and the variants recognition hears instead. Variants are
-    kept once each, without the spelling itself."""
+    """A spelling and the variants recognition hears instead. At least one
+    variant different from the spelling is required; variants are kept once
+    each, without the spelling itself."""
 
     text: TermText
-    variants: Annotated[list[TermText], Field(max_length=MAX_VARIANTS)] = []
+    variants: Annotated[list[TermText], Field(min_length=1, max_length=MAX_VARIANTS)]
     enabled: bool = True
 
     @model_validator(mode="after")
     def _distinct_variants(self) -> "TermDraft":
         self.variants = distinct_variants(self.text, self.variants)
+        if not self.variants:
+            raise ValueError("at least one variant different from text is required")
         return self
 
 
-class Term(TermDraft):
+class Term(BaseModel):
+    """A stored term. Unlike :class:`TermDraft`, ``variants`` may be empty."""
+
     id: int
+    text: TermText
+    variants: list[TermText]
+    enabled: bool
 
 
 class TermList(BaseModel):
@@ -160,8 +168,8 @@ class TermList(BaseModel):
 
 
 class TermImport(BaseModel):
-    """Terms pasted as lines: a spelling alone, or ``variant => spelling``
-    with ``|`` between variants."""
+    """Terms pasted as lines: ``variant => spelling`` with ``|`` between
+    variants."""
 
     text: Annotated[str, StringConstraints(min_length=1, max_length=50_000)]
 
