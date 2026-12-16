@@ -45,6 +45,15 @@ class TestSchema:
         with pytest.raises(ValidationError):
             WorkItemCreate(title="​")
 
+    def test_description_limit_on_create_and_update(self) -> None:
+        text = "文" * 19_999 + "📌"
+        assert WorkItemCreate(title="起草", description=text).description == text
+        assert WorkItemUpdate(expected_version=3, description=text).description == text
+        with pytest.raises(ValidationError, match="description"):
+            WorkItemCreate(title="起草", description=text + "尾")
+        with pytest.raises(ValidationError, match="description"):
+            WorkItemUpdate(expected_version=3, description=text + "尾")
+
 
 class TestUpdate:
     def test_applies_the_fields_given_and_bumps_the_version(self) -> None:
