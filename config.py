@@ -1021,7 +1021,10 @@ class Settings(BaseSettings):
     speech_max_in_flight_per_worker: int = Field(
         default=2,
         gt=0,
-        description="Simultaneous dictation uploads and transcriptions per web worker",
+        description=(
+            "Simultaneous dictation uploads and transcriptions per web worker. "
+            "Above 1, one slot stays free for a final transcription."
+        ),
     )
 
 

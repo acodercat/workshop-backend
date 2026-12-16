@@ -30,6 +30,7 @@ def _wav(frame: bytes = b"\x01\x00") -> bytes:
 
 
 _ROUTE = "/speech/transcribe"
+_PREVIEW = "/speech/preview"
 _WAV_HEADERS = {"Content-Type": "audio/wav"}
 
 
@@ -96,7 +97,10 @@ async def test_default_limit_accepts_five_minutes_of_dictation(
     provider.assert_awaited_once_with(audio)
 
 
-async def test_unauthenticated_upload_is_not_read(api: tuple[FastAPI, MagicMock]) -> None:
+@pytest.mark.parametrize("route", [_ROUTE, _PREVIEW])
+async def test_unauthenticated_upload_is_not_read(
+    api: tuple[FastAPI, MagicMock], route: str
+) -> None:
     app, _ = api
     del app.dependency_overrides[authenticate_and_get_user]
 
@@ -105,8 +109,68 @@ async def test_unauthenticated_upload_is_not_read(api: tuple[FastAPI, MagicMock]
         yield b""
 
     async with _api_client(app) as client:
-        response = await client.post(_ROUTE, content=unread(), headers=_WAV_HEADERS)
+        response = await client.post(route, content=unread(), headers=_WAV_HEADERS)
     assert response.status_code == 401
+
+
+async def test_preview_has_a_short_clip_cap_and_separate_rate_budget(
+    monkeypatch: pytest.MonkeyPatch, api: tuple[FastAPI, MagicMock]
+) -> None:
+    monkeypatch.setattr(settings, "speech_max_in_flight_per_worker", 2)
+    provider = AsyncMock(return_value="draft")
+    monkeypatch.setattr(speech_api, "transcribe", provider)
+    async with _api_client(api[0]) as client:
+        oversized = _wav(b"\x01\x00" * (16_000 * 12 + 1))
+        response = await client.post(_PREVIEW, content=oversized, headers=_WAV_HEADERS)
+        assert response.status_code == 413
+        provider.assert_not_awaited()
+        for _ in range(21):
+            preview = await client.post(_PREVIEW, content=_wav(), headers=_WAV_HEADERS)
+            assert preview.status_code == 200
+            assert preview.headers["Cache-Control"] == "private, no-store"
+        final = await client.post(_ROUTE, content=oversized, headers=_WAV_HEADERS)
+        assert final.status_code == 200
+
+
+async def test_preview_leaves_the_last_slot_for_a_final(
+    monkeypatch: pytest.MonkeyPatch, api: tuple[FastAPI, MagicMock]
+) -> None:
+    monkeypatch.setattr(settings, "speech_max_in_flight_per_worker", 2)
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    audio = _wav()
+
+    async def recognize(clip: bytes) -> str:
+        if clip == audio:
+            entered.set()
+            await finish.wait()
+        return "words"
+
+    monkeypatch.setattr(speech_api, "transcribe", recognize)
+    async with _api_client(api[0]) as client:
+        first = asyncio.create_task(client.post(_PREVIEW, content=audio, headers=_WAV_HEADERS))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            other = _wav(b"\x02\x00")
+            busy = await client.post(_PREVIEW, content=other, headers=_WAV_HEADERS)
+            assert busy.status_code == 503
+            assert busy.json()["error"]["type"] == "speech_busy"
+            final = await client.post(_ROUTE, content=other, headers=_WAV_HEADERS)
+            assert final.json() == {"text": "words"}
+        finally:
+            finish.set()
+            assert (await first).status_code == 200
+
+
+async def test_one_slot_still_previews_when_idle(
+    monkeypatch: pytest.MonkeyPatch, api: tuple[FastAPI, MagicMock]
+) -> None:
+    monkeypatch.setattr(settings, "speech_max_in_flight_per_worker", 1)
+    monkeypatch.setattr(speech_api, "transcribe", AsyncMock(return_value="draft"))
+    async with _api_client(api[0]) as client:
+        response = await client.post(_PREVIEW, content=_wav(), headers=_WAV_HEADERS)
+    assert response.status_code == 200
+    assert response.json() == {"text": "draft"}
 
 
 async def test_provider_failure_does_not_hold_the_database_connection(

@@ -29,14 +29,18 @@ _in_flight = 0
 # The web proxy buffers the clip before relaying it, so this bounds a stalled
 # relay, not the user's uplink.
 _UPLOAD_DEADLINE_SECONDS = 10
+# Previews are disposable. Bound their cost independently of five-minute clips.
+_PREVIEW_BYTES = 44 + 12 * 16_000 * 2
+_PREVIEW_DEADLINE_SECONDS = 6
 
 
-async def _read_clip(request: Request) -> bytes:
+async def _read_clip(request: Request, *, preview: bool) -> bytes:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "audio/wav":
         raise SpeechAudioInvalidError("Expected 16 kHz mono PCM WAV.")
+    limit = settings.speech_max_audio_bytes
     clip = await read_capped_body(
         request,
-        settings.speech_max_audio_bytes,
+        min(limit, _PREVIEW_BYTES) if preview else limit,
         too_large=SpeechAudioTooLargeError("The recording is too long."),
     )
     check_clip(clip)
@@ -60,24 +64,47 @@ async def transcribe_speech(
     db: AsyncSession = Depends(get_db),
 ) -> SpeechTranscript:
     """Transcribe one short recording."""
+    return await _recognize(request, response, db, preview=False)
+
+
+@router.post("/speech/preview", dependencies=[Depends(authenticate_and_get_user)])
+@limiter.limit("60/minute")
+async def preview_speech(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> SpeechTranscript:
+    """Best-effort transcription while the microphone is still open."""
+    return await _recognize(request, response, db, preview=True)
+
+
+async def _recognize(
+    request: Request, response: Response, db: AsyncSession, *, preview: bool
+) -> SpeechTranscript:
     # Auth shares this request's session. Don't hold its connection while
     # receiving the upload or waiting for the speech provider.
     await release_connection(db)
     # One event loop per worker, no await between checking and taking a slot.
     # Limit the upload as well as the provider call; don't queue audio in RAM.
     global _in_flight
-    if _in_flight >= settings.speech_max_in_flight_per_worker:
+    # A preview must never take the last slot when there is more than one:
+    # stop can arrive while an abandoned preview is still running upstream.
+    # A single slot is shared; there is nothing to reserve.
+    capacity = settings.speech_max_in_flight_per_worker
+    limit = capacity - 1 if preview and capacity > 1 else capacity
+    if _in_flight >= limit:
         raise SpeechBusyError("Voice input is busy. Please try again shortly.")
     _in_flight += 1
     try:
         try:
             async with asyncio.timeout(_UPLOAD_DEADLINE_SECONDS):
-                clip = await _read_clip(request)
+                clip = await _read_clip(request, preview=preview)
+            async with asyncio.timeout(_PREVIEW_DEADLINE_SECONDS if preview else None):
+                text = await transcribe(clip)
         except (TimeoutError, ClientDisconnect) as exc:
-            raise SpeechUnavailableError("The recording upload did not finish.") from exc
-        text = await transcribe(clip)
+            raise SpeechUnavailableError("The speech request did not finish.") from exc
     finally:
         _in_flight -= 1
     response.headers["Cache-Control"] = "private, no-store"
-    logger.info("speech transcribed: bytes=%s", len(clip))
+    logger.info("speech transcribed: preview=%s bytes=%s", preview, len(clip))
     return SpeechTranscript(text=text)
