@@ -91,8 +91,8 @@ automated path does.
 
 | Route | What |
 |---|---|
-| `GET /users?q=&status=` | Paginated directory. One `q` ILIKE-matched against name / email — not the generated username, which the console's directory does not show (at ~100 users no index needed). Row: id, username, name, email, status, balance_credits, created_at. |
-| `GET /users/{id}` | Profile + credit balance. |
+| `GET /users?q=&status=&sort=&order=` | Paginated directory. One `q` ILIKE-matched against name / email — not the generated username, which the console's directory does not show (at ~100 users no index needed). `sort` is `created_at` (default) or `last_login_at`, `order` `desc` (default) or `asc`; never-signed-in users sort last either way, and `id` breaks ties. Row: the account (id, username, name, email, status, balance_credits, can_create_teams, created_at, last_login_at) plus `invite_code` (the code it registered with, from `invite_redemption`) and `total_tokens` (input + output over every turn, deleted sessions included, one grouped query per page). |
+| `GET /users/{id}` | The account, as the list's row without the invite code and tokens. |
 | `PATCH /users/{id}` | `{status, can_create_teams}`, each optional. `status` — ACTIVE / DISABLED / SUSPENDED, takes effect on the user's next request (status is checked per request; no token bump needed). `can_create_teams` — whether the account may start teams; revoking it stops new teams only. Replaces `scripts/manage_team_creation.py` for one account at a time. |
 
 Not included: editing email, password resets and user creation (the
@@ -228,7 +228,7 @@ Credit-usage monitoring — the console's landing page.
 | `GET /stats/user-activity?order=&days=&limit=` | No longer read by the console. Spend ranking — `order=spend` (default) biggest first, `order=recent` last-active first. A bare list, not paginated: a top-N is what it is; paging into the tail is the users list. |
 | `GET /stats/check-ins?days=` | Check-ins claimed and the distinct users who claimed them |
 | `GET /stats/check-in-activity?order=&days=&limit=` | Check-in ranking — `order=count` (default) by days claimed, `order=recent` by who came back most recently. Each row names the user by name and email, never the generated username |
-| `GET /stats/users?days=` | Accounts created in the window and per business day (`daily`), plus `total_users` — every account right now, not windowed |
+| `GET /stats/users?days=` | Accounts created in the window, per business day (`daily`) and per invite code (`by_invite_code`, most used first, with the referrer's name; `code: null` is accounts that redeemed none — a code is not required to sign in), plus `total_users` — every account right now, not windowed |
 | `GET /stats/active-users?days=` | Users who sent a message (a turn, cut on its `created_at`) in the window and per business day |
 | `GET /stats/sessions?days=` | Conversations opened in the window (sessions with at least one turn, cut on `session.created_at`) and the distinct users who opened them. Platform-wide: a conversation whose owner is gone counts, and is not in `users` |
 | `GET /stats/tokens?days=` | Input / output tokens burned in the window (cut on `terminated_at`), per business day, and per model |

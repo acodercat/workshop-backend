@@ -8,11 +8,15 @@ does not own.
 """
 
 from datetime import date, datetime
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.common.business_time import business_date, business_days
+from app.models.invite_code import InviteCode
+from app.models.invite_redemption import InviteRedemption
 from app.models.user import User
 
 
@@ -52,3 +56,38 @@ async def daily_registered(
     ).all()
     by_day = {row.day: int(row.users) for row in rows}
     return [(d, by_day.get(d, 0)) for d in business_days(days)]
+
+
+class InviteCodeRegistrations(NamedTuple):
+    """Accounts created with one invite code. ``code`` is ``None`` for
+    accounts that redeemed none: a code is not required to sign in, and
+    one that lost its last use to a race is not recorded. ``referrer``
+    is ``None`` for an operator's code, which has no owner."""
+
+    code: str | None
+    referrer: str | None
+    users: int
+
+
+async def registered_by_invite_code(
+    db: AsyncSession, *, since: datetime
+) -> list[InviteCodeRegistrations]:
+    """:func:`count_registered_since` split by the code each account
+    registered with, most used first. The counts add up to that figure:
+    an account redeems at most one code, and one with none is the
+    ``None`` row rather than left out."""
+    referrer = aliased(User)
+    users = func.count(User.id).label("users")
+    rows = (
+        await db.execute(
+            select(InviteCode.code, referrer.name.label("referrer"), users)
+            .select_from(User)
+            .outerjoin(InviteRedemption, InviteRedemption.invitee_user_id == User.id)
+            .outerjoin(InviteCode, InviteCode.id == InviteRedemption.invite_code_id)
+            .outerjoin(referrer, referrer.id == InviteCode.owner_user_id)
+            .where(User.created_at >= since)
+            .group_by(InviteCode.code, referrer.name)
+            .order_by(users.desc(), InviteCode.code)
+        )
+    ).all()
+    return [InviteCodeRegistrations(row.code, row.referrer, int(row.users)) for row in rows]

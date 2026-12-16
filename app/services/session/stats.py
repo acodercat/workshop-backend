@@ -448,6 +448,30 @@ async def per_session_usage(
     }
 
 
+async def total_tokens_by_user(db: AsyncSession, user_ids: Sequence[int]) -> dict[int, int]:
+    """Every token each user has used, over all their sessions, in one
+    grouped query for a page of users. A user with no turns is absent.
+
+    Deleted sessions count: what was used stays used. So the session
+    side is not served by ``ix_session_user_id_updated_at``, which is
+    partial on live sessions; the turns are, by ``ix_session_turn_session_id``.
+    """
+    if not user_ids:
+        return {}
+    total_tokens = func.coalesce(func.sum(SessionTurn.input_tokens), 0) + func.coalesce(
+        func.sum(SessionTurn.output_tokens), 0
+    )
+    rows = (
+        await db.execute(
+            select(Session.user_id, total_tokens.label("total_tokens"))
+            .join(SessionTurn, SessionTurn.session_id == Session.id)
+            .where(Session.user_id.in_(user_ids))
+            .group_by(Session.user_id)
+        )
+    ).all()
+    return {row.user_id: int(row.total_tokens) for row in rows}
+
+
 def last_termination_reason() -> ScalarSelect[TerminationReason | None]:
     """Why a session's most recent turn ended — a subquery correlated to
     ``session.id``, for a query over sessions to select.

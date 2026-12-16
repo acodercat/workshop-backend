@@ -84,6 +84,16 @@ class DailyCountPoint(BaseModel):
     count: int
 
 
+class InviteCodeEntry(BaseModel):
+    """New accounts that registered with one invite code. ``code`` is
+    ``None`` for accounts that redeemed none; ``referrer`` is the code
+    owner's name, ``None`` for an operator's code."""
+
+    code: str | None
+    referrer: str | None
+    users: int
+
+
 class UserStatsResponse(BaseModel):
     """New accounts for the window, and how many accounts there are.
 
@@ -99,6 +109,7 @@ class UserStatsResponse(BaseModel):
     new_users: int
     daily: list[DailyCountPoint]
     total_users: int
+    by_invite_code: list[InviteCodeEntry]
 
 
 class SessionStatsResponse(BaseModel):
