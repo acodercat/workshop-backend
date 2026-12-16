@@ -114,15 +114,16 @@ storage stays µ-credits — same convention as the customer endpoints.
 The console's idempotency keys are namespaced `admin:` in the ledger so
 they can never collide with another producer's keys.
 
-### Sessions (one list, no owner, no title, no detail)
+### Sessions (one list, with its owner; no title, no detail)
 
 | Route | What |
 |---|---|
-| `GET /sessions?days=&status=` | Every session on the platform, `ORDER BY updated_at DESC, id DESC`, **including soft-deleted** (`deleted_at` visible — support is asked about exactly those). `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing; `status` keeps one `SessionStatus`. Row: id, status, `last_termination_reason` (the latest turn's, the one that set `status` — a correlated subquery on `ix_session_turn_session_id`; `null` while it runs or before any), `turn_count`, `total_tokens`, created_at, updated_at, deleted_at. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
+| `GET /sessions?days=&status=` | Every session on the platform, `ORDER BY updated_at DESC, id DESC`, **including soft-deleted** (`deleted_at` visible — support is asked about exactly those). `days` (1/7/30/90, omit for all time) cuts on `updated_at`, the column the list sorts and shows, which is also why the filter costs nothing; `status` keeps one `SessionStatus`. Row: id, the owner (`user_id`, `user_name`, `user_email` — an inner join on `user`, which `session.user_id` cannot miss), status, `last_termination_reason` (the latest turn's, the one that set `status` — a correlated subquery on `ix_session_turn_session_id`; `null` while it runs or before any), `turn_count`, `total_tokens`, created_at, updated_at, deleted_at. Backed by `ix_session_updated_at` (`f4c8a2b91d63`) — the per-user index leads with `user_id` and is partial on `deleted_at IS NULL`, so it can serve neither half of this query. |
 
-**The row names no owner and carries no title.** The list is read for how
-the platform is being used, not for what one person is doing, so there is
-no owner column, no title (the model's summary of the user's first
+**The row names its owner but carries no title.** The owner is shown as
+the user directory shows an account, name over email, so an operator can
+tell whose usage a row is. What the conversation was about stays out: no
+title (the model's summary of the user's first
 message — the conversation in miniature), no search, no per-user list (`GET /users/{id}/sessions`
 and the user detail's session count were removed) and no model or agent
 type, and no credits. The row's usage is stitched on per page: the page
