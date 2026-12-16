@@ -194,7 +194,14 @@ async def list_invite_redemptions(
     rows = (
         await ctx.db.execute(
             paginate(
-                select(InviteRedemption, InviteCode, invitee.username, referrer.username)
+                select(
+                    InviteRedemption,
+                    InviteCode,
+                    invitee.name,
+                    invitee.email,
+                    referrer.name,
+                    referrer.email,
+                )
                 .join(InviteCode, InviteCode.id == InviteRedemption.invite_code_id)
                 .join(invitee, invitee.id == InviteRedemption.invitee_user_id)
                 .outerjoin(referrer, referrer.id == InviteRedemption.referrer_user_id)
@@ -213,12 +220,21 @@ async def list_invite_redemptions(
                 code=code.code,
                 origin=code.origin,
                 invitee_user_id=redemption.invitee_user_id,
-                invitee_username=invitee_username,
+                invitee_name=invitee_name,
+                invitee_email=invitee_email,
                 referrer_user_id=redemption.referrer_user_id,
-                referrer_username=referrer_username,
+                referrer_name=referrer_name,
+                referrer_email=referrer_email,
                 created_at=redemption.created_at,
             )
-            for redemption, code, invitee_username, referrer_username in rows
+            for (
+                redemption,
+                code,
+                invitee_name,
+                invitee_email,
+                referrer_name,
+                referrer_email,
+            ) in rows
         ],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
