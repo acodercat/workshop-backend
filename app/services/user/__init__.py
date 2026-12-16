@@ -26,6 +26,7 @@ from app.services.user.hub import UserEventHub
 from app.services.user.identity import owner_identity
 from app.services.user.stats import (
     count_all,
+    count_registered_between,
     count_registered_since,
     daily_registered,
     registered_by_invite_code,
@@ -34,6 +35,7 @@ from app.services.user.stats import (
 __all__ = [
     "UserEventHub",
     "count_all",
+    "count_registered_between",
     "count_registered_since",
     "daily_registered",
     "owner_identity",

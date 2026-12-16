@@ -84,13 +84,18 @@ class DailyCountPoint(BaseModel):
     count: int
 
 
+class DailyRegistrationPoint(DailyCountPoint):
+    """One business day of new accounts; ``invited`` of them redeemed an
+    invite code."""
+
+    invited: int
+
+
 class InviteCodeEntry(BaseModel):
     """New accounts that registered with one invite code. ``code`` is
-    ``None`` for accounts that redeemed none; ``referrer`` is the code
-    owner's name, ``None`` for an operator's code."""
+    ``None`` for accounts that redeemed none."""
 
     code: str | None
-    referrer: str | None
     users: int
 
 
@@ -103,11 +108,16 @@ class UserStatsResponse(BaseModel):
     windowed — a position, like ``outstanding_credits`` on the credits
     response — and rides along for the same reason: the caller that asks
     for the flow wants the level beside it.
+
+    ``previous_new_users`` is the window of the same length before this
+    one, for the change between them; ``None`` when history does not
+    reach back that far.
     """
 
     days: int
     new_users: int
-    daily: list[DailyCountPoint]
+    previous_new_users: int | None
+    daily: list[DailyRegistrationPoint]
     total_users: int
     by_invite_code: list[InviteCodeEntry]
 

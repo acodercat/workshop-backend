@@ -48,6 +48,7 @@ from app.schemas.admin.stats import (
     CheckInStatsResponse,
     CreditsStatsResponse,
     DailyCountPoint,
+    DailyRegistrationPoint,
     DailySpendPoint,
     DailyTokensPoint,
     DailyTurnsPoint,
@@ -176,8 +177,9 @@ async def read_check_in_stats(ctx: StaffContext, days: WindowDays) -> CheckInSta
 
 @router.get("/stats/users", response_model=UserStatsResponse)
 async def read_user_stats(ctx: StaffContext, days: WindowDays) -> UserStatsResponse:
-    """Return how many accounts were created in the window, per day and
-    per invite code, and how many there are.
+    """Return how many accounts were created in the window — per day,
+    per invite code, and in the window before it — and how many there
+    are.
 
     Its own endpoint for the same reason the check-in one is: the counts
     come off the ``user`` table, which :mod:`app.services.user.stats`
@@ -185,18 +187,22 @@ async def read_user_stats(ctx: StaffContext, days: WindowDays) -> UserStatsRespo
     """
     since = window_start(days)
     new_users = await user_service.count_registered_since(ctx.db, since=since)
+    previous_new_users = await user_service.count_registered_between(
+        ctx.db, since=window_start(2 * days), until=since
+    )
     daily = await user_service.daily_registered(ctx.db, since=since, days=days)
     total_users = await user_service.count_all(ctx.db)
     by_code = await user_service.registered_by_invite_code(ctx.db, since=since)
     return UserStatsResponse(
         days=days,
         new_users=new_users,
-        daily=[DailyCountPoint(day=day, count=count) for day, count in daily],
-        total_users=total_users,
-        by_invite_code=[
-            InviteCodeEntry(code=entry.code, referrer=entry.referrer, users=entry.users)
-            for entry in by_code
+        previous_new_users=previous_new_users,
+        daily=[
+            DailyRegistrationPoint(day=point.day, count=point.users, invited=point.invited)
+            for point in daily
         ],
+        total_users=total_users,
+        by_invite_code=[InviteCodeEntry(code=entry.code, users=entry.users) for entry in by_code],
     )
 
 
