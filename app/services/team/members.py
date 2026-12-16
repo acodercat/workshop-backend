@@ -3,10 +3,9 @@ invitation links, their roles, removing them.
 
 Who may do what is :mod:`app.services.team.access`. Every change here runs
 on a locked team row — the endpoint locks it ``FOR UPDATE``, and accepting
-an invitation locks it here — so two owners demoting each other at once
-cannot both pass the last-owner check, and two additions at once cannot
-both pass the size cap. Nothing here commits; the caller owns the
-transaction.
+an invitation locks it here — so a transfer and a removal cannot pass each
+other, and two additions at once cannot both pass the size cap. Nothing
+here commits; the caller owns the transaction.
 """
 
 import hashlib
@@ -32,6 +31,7 @@ from app.models.team_invitation import INVITATION_LIFETIME, TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
 from app.models.user import User, UserStatus
 from app.schemas.team import (
+    JoiningRole,
     TeamCandidate,
     TeamInvitationAccepted,
     TeamInvitationCreated,
@@ -166,35 +166,38 @@ async def add_by_email(
     return member_response(await _join(db, team_id, user.id, role), user)
 
 
-async def set_role(db: AsyncSession, member: TeamMember, role: TeamRole) -> None:
-    """Give a member another role. Raises
-    :class:`~app.errors.TeamLastOwnerError` for the last owner stepping
-    down. An owner who steps down loses the links they made."""
-    if member.role is TeamRole.OWNER and role is not TeamRole.OWNER:
-        await _assert_another_owner(db, member.team_id)
-        await _revoke_invitations_by(db, member)
+def set_role(member: TeamMember, role: JoiningRole) -> None:
+    """Give a non-owner another role (``MEMBER`` or ``ADMIN``). Raises
+    :class:`~app.errors.TeamLastOwnerError` for the owner: a team has one,
+    so ownership is transferred, not stepped down from."""
+    if member.role is TeamRole.OWNER:
+        raise TeamLastOwnerError("A team has one owner; transfer it instead of stepping down.")
     member.role = role
 
 
+async def transfer_ownership(
+    db: AsyncSession, current_owner: TeamMember, new_owner: TeamMember
+) -> None:
+    """Hand the team's one ownership from ``current_owner`` to
+    ``new_owner``. The previous owner becomes an admin and loses the links
+    they made. Flushed before promoting so the one-owner index never sees
+    two owners."""
+    if current_owner.user_id == new_owner.user_id:
+        return
+    current_owner.role = TeamRole.ADMIN
+    await _revoke_invitations_by(db, current_owner)
+    await db.flush()
+    new_owner.role = TeamRole.OWNER
+
+
 async def remove(db: AsyncSession, member: TeamMember) -> None:
-    """Take a member out of the team — removed by an owner, or leaving.
-    Raises
-    :class:`~app.errors.TeamLastOwnerError` for the last owner.
+    """Take a member out of the team — removed by the owner, or leaving.
+    Raises :class:`~app.errors.TeamLastOwnerError` for the owner, who
+    transfers the role instead of leaving.
     """
     if member.role is TeamRole.OWNER:
-        await _assert_another_owner(db, member.team_id)
-    await _revoke_invitations_by(db, member)
+        raise TeamLastOwnerError("A team has one owner; transfer it instead of leaving.")
     await db.delete(member)
-
-
-async def _assert_another_owner(db: AsyncSession, team_id: uuid.UUID) -> None:
-    owners = await db.scalar(
-        select(func.count())
-        .select_from(TeamMember)
-        .where(TeamMember.team_id == team_id, TeamMember.role == TeamRole.OWNER)
-    )
-    if (owners or 0) <= 1:
-        raise TeamLastOwnerError("A team needs at least one owner.")
 
 
 # ── Invitations ──────────────────────────────────────────────────────────
@@ -351,8 +354,9 @@ async def accept_invitation(
 
 
 async def _revoke_invitations_by(db: AsyncSession, member: TeamMember) -> None:
-    """Revoke the invitations ``member`` created: a link is an owner
-    vouching for whoever holds it, and they no longer are one."""
+    """Revoke the invitations ``member`` created: a link is the owner
+    vouching for whoever holds it, and a transfer means they no longer
+    are."""
     await db.execute(
         update(TeamInvitation)
         .where(

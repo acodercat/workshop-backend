@@ -1,5 +1,5 @@
 """Teams without a database: the request schemas, the role ranks, the
-last-owner rule and which role each endpoint asks for.
+one-owner rule and which role each endpoint asks for.
 
 What only Postgres can show — matching addresses to accounts, the counts —
 is ``test_team_database.py``.
@@ -20,6 +20,7 @@ from app.errors import (
     TeamLastOwnerError,
     TeamNotFoundError,
     TeamPermissionError,
+    TeamTransferLimitError,
 )
 from app.models.team import Team
 from app.models.team_invitation import TeamInvitation
@@ -28,6 +29,7 @@ from app.schemas.team import (
     TeamCreate,
     TeamMemberAdd,
     TeamMemberResponse,
+    TeamMemberUpdate,
     TeamUpdate,
 )
 from app.services.team import access, members
@@ -74,37 +76,48 @@ class TestRoles:
         assert role.allows(needed) is allowed
 
 
-def _owners(count: int) -> MagicMock:
-    return MagicMock(scalar=AsyncMock(return_value=count), delete=AsyncMock(), execute=AsyncMock())
-
-
-class TestLastOwner:
-    async def test_the_last_owner_cannot_step_down(self) -> None:
+class TestOwnership:
+    def test_the_owner_cannot_step_down(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.OWNER)
         with pytest.raises(TeamLastOwnerError):
-            await members.set_role(_owners(1), member, TeamRole.MEMBER)
+            members.set_role(member, TeamRole.MEMBER)
         assert member.role is TeamRole.OWNER
 
     async def test_nor_leave(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.OWNER)
-        db = _owners(1)
+        db = MagicMock(delete=AsyncMock())
         with pytest.raises(TeamLastOwnerError):
             await members.remove(db, member)
         db.delete.assert_not_awaited()
 
-    async def test_another_owner_lets_them(self) -> None:
+    async def test_transferring_to_self_changes_nothing(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.OWNER)
-        db = _owners(2)
-        await members.set_role(db, member, TeamRole.ADMIN)
-        assert member.role is TeamRole.ADMIN
-        # No longer an owner, they may no longer add people: their links go.
+        db = MagicMock(flush=AsyncMock(), execute=AsyncMock())
+        await members.transfer_ownership(db, member, member)
+        db.flush.assert_not_awaited()
+        db.execute.assert_not_awaited()
+        assert member.role is TeamRole.OWNER
+
+    async def test_transfer_makes_them_the_only_owner_and_the_previous_an_admin(self) -> None:
+        team_id = uuid.uuid4()
+        current = TeamMember(team_id=team_id, user_id=1, role=TeamRole.OWNER)
+        member = TeamMember(team_id=team_id, user_id=7, role=TeamRole.ADMIN)
+
+        async def _flush() -> None:
+            # The one-owner index is checked per row, so the previous owner
+            # is already an admin before this member becomes one.
+            assert current.role is TeamRole.ADMIN
+            assert member.role is TeamRole.ADMIN
+
+        db = MagicMock(flush=AsyncMock(side_effect=_flush), execute=AsyncMock())
+        await members.transfer_ownership(db, current, member)
+        assert (member.role, current.role) == (TeamRole.OWNER, TeamRole.ADMIN)
         db.execute.assert_awaited_once()
 
-    async def test_an_admin_is_not_counted(self) -> None:
+    async def test_an_admin_may_leave(self) -> None:
         member = TeamMember(team_id=uuid.uuid4(), user_id=7, role=TeamRole.ADMIN)
-        db = _owners(0)
+        db = MagicMock(delete=AsyncMock())
         await members.remove(db, member)
-        db.scalar.assert_not_awaited()
         db.delete.assert_awaited_once_with(member)
 
 
@@ -182,6 +195,117 @@ class TestEndpoints:
                 team_id=team.id, db=MagicMock(), current_user=SimpleNamespace(id=7)
             )
             assert {member.user_id: member.email for member in seen} == expected
+
+    async def test_transferring_ownership_checks_how_many_teams_the_new_owner_has(
+        self, monkeypatch
+    ) -> None:
+        team_id = uuid.uuid4()
+        team = Team(id=team_id, name="t", created_by=1)
+        caller = TeamMember(team_id=team_id, user_id=7, role=TeamRole.OWNER)
+        member = TeamMember(team_id=team_id, user_id=9, role=TeamRole.ADMIN)
+        monkeypatch.setattr(
+            endpoint.team_access, "require_team", AsyncMock(return_value=(team, caller))
+        )
+        monkeypatch.setattr(
+            endpoint.team_members,
+            "require_member",
+            AsyncMock(return_value=(member, SimpleNamespace(id=9))),
+        )
+        owned_count = AsyncMock(return_value=endpoint._MAX_TEAMS_PER_USER)
+        transfer = AsyncMock()
+        monkeypatch.setattr(endpoint, "_owned_team_count", owned_count)
+        monkeypatch.setattr(endpoint.team_members, "transfer_ownership", transfer)
+
+        with pytest.raises(TeamTransferLimitError) as raised:
+            await endpoint.update_team_member.__wrapped__(
+                request=None,
+                team_id=team_id,
+                user_id=9,
+                body=TeamMemberUpdate(role=TeamRole.OWNER),
+                db=MagicMock(),
+                current_user=SimpleNamespace(id=7),
+            )
+
+        assert owned_count.await_args.args[1] == 9
+        assert raised.value.details == {"limit": endpoint._MAX_TEAMS_PER_USER}
+        transfer.assert_not_awaited()
+
+    async def test_transfer_response_hides_new_owners_address_from_former_owner(
+        self, monkeypatch
+    ) -> None:
+        team_id = uuid.uuid4()
+        team = Team(id=team_id, name="t", created_by=1)
+        caller = TeamMember(team_id=team_id, user_id=7, role=TeamRole.OWNER)
+        member = TeamMember(
+            team_id=team_id,
+            user_id=9,
+            role=TeamRole.ADMIN,
+            created_at=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        target_user = SimpleNamespace(
+            id=9, name="Nine", email="nine@example.com", avatar_revision=0
+        )
+        monkeypatch.setattr(
+            endpoint.team_access, "require_team", AsyncMock(return_value=(team, caller))
+        )
+        monkeypatch.setattr(
+            endpoint.team_members,
+            "require_member",
+            AsyncMock(return_value=(member, target_user)),
+        )
+        monkeypatch.setattr(endpoint, "_owned_team_count", AsyncMock(return_value=0))
+        db = MagicMock(flush=AsyncMock(), execute=AsyncMock(), commit=AsyncMock())
+
+        response = await endpoint.update_team_member.__wrapped__(
+            request=None,
+            team_id=team_id,
+            user_id=9,
+            body=TeamMemberUpdate(role=TeamRole.OWNER),
+            db=db,
+            current_user=SimpleNamespace(id=7),
+        )
+
+        assert (response.role, response.email, caller.role) == (
+            TeamRole.OWNER,
+            None,
+            TeamRole.ADMIN,
+        )
+
+    async def test_any_other_role_does_not_count_owned_teams(self, monkeypatch) -> None:
+        team_id = uuid.uuid4()
+        team = Team(id=team_id, name="t", created_by=1)
+        caller = TeamMember(team_id=team_id, user_id=7, role=TeamRole.OWNER)
+        member = TeamMember(
+            team_id=team_id,
+            user_id=9,
+            role=TeamRole.ADMIN,
+            created_at=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        target_user = SimpleNamespace(
+            id=9, name="Nine", email="nine@example.com", avatar_revision=0
+        )
+        monkeypatch.setattr(
+            endpoint.team_access, "require_team", AsyncMock(return_value=(team, caller))
+        )
+        monkeypatch.setattr(
+            endpoint.team_members,
+            "require_member",
+            AsyncMock(return_value=(member, target_user)),
+        )
+        owned_count = AsyncMock()
+        monkeypatch.setattr(endpoint, "_owned_team_count", owned_count)
+
+        response = await endpoint.update_team_member.__wrapped__(
+            request=None,
+            team_id=team_id,
+            user_id=9,
+            body=TeamMemberUpdate(role=TeamRole.MEMBER),
+            db=MagicMock(commit=AsyncMock()),
+            current_user=SimpleNamespace(id=7),
+        )
+
+        owned_count.assert_not_awaited()
+        assert (response.role, response.email) == (TeamRole.MEMBER, "nine@example.com")
 
 
 class TestInvitations:

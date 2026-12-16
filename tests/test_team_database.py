@@ -153,7 +153,7 @@ async def test_listing_distinguishes_same_named_teams_by_current_owner(make_user
     second = await make_user(_address("second-owner"))
     viewer = await make_user(_address("viewer"))
     one = await _create(first, emails=[viewer.email, second.email])
-    two = await _create(second, emails=[viewer.email])
+    two = await _create(first, emails=[viewer.email])
 
     async with AsyncSessionLocal() as db:
         await endpoint.update_team_member.__wrapped__(
@@ -167,8 +167,8 @@ async def test_listing_distinguishes_same_named_teams_by_current_owner(make_user
         teams = await endpoint.list_teams(db=db, current_user=viewer)
 
     assert [(team.id, team.owner_name, team.member_count) for team in teams] == [
-        (one.id, first.name, 3),
-        (two.id, second.name, 2),
+        (one.id, second.name, 3),
+        (two.id, first.name, 2),
     ]
 
 
@@ -289,7 +289,9 @@ async def test_a_member_may_leave_and_then_cannot_see_the_team(make_user) -> Non
         assert list(remaining) == [owner.id]
 
 
-async def test_an_owner_promotes_a_member_who_may_then_be_the_one_to_leave(make_user) -> None:
+async def test_transferring_ownership_leaves_one_owner_and_the_previous_may_leave(
+    make_user,
+) -> None:
     owner = await make_user(_address("owner9"))
     ivy = await make_user(_address("ivy"))
     created = await _create(owner, emails=[_address("ivy")])
@@ -304,11 +306,27 @@ async def test_an_owner_promotes_a_member_who_may_then_be_the_one_to_leave(make_
             current_user=owner,
         )
     assert promoted.role is TeamRole.OWNER
-    # With a second owner, the first may go.
+    async with AsyncSessionLocal() as db:
+        roles = dict(
+            (
+                await db.execute(
+                    select(TeamMember.user_id, TeamMember.role).where(
+                        TeamMember.team_id == created.id
+                    )
+                )
+            ).tuples()
+        )
+    assert roles == {owner.id: TeamRole.ADMIN, ivy.id: TeamRole.OWNER}
+    # The previous owner is an admin and may go. The new one may not.
     async with AsyncSessionLocal() as db:
         await endpoint.remove_team_member.__wrapped__(
             request=None, team_id=created.id, user_id=owner.id, db=db, current_user=owner
         )
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(TeamLastOwnerError):
+            await endpoint.remove_team_member.__wrapped__(
+                request=None, team_id=created.id, user_id=ivy.id, db=db, current_user=ivy
+            )
 
 
 async def _invite(owner: User, team_id, role: TeamRole = TeamRole.MEMBER):
@@ -461,7 +479,7 @@ async def test_revoked_and_expired_links_cannot_be_used(make_user) -> None:
     }
 
 
-async def test_an_owner_who_leaves_takes_their_links_with_them(make_user) -> None:
+async def test_transferring_ownership_revokes_the_previous_owners_links(make_user) -> None:
     owner = await make_user(_address("owner14"))
     successor = await make_user()
     newcomer = await make_user()
@@ -478,14 +496,16 @@ async def test_an_owner_who_leaves_takes_their_links_with_them(make_user) -> Non
             current_user=owner,
         )
 
-    async with AsyncSessionLocal() as db:
-        await endpoint.remove_team_member.__wrapped__(
-            request=None, team_id=created.id, user_id=owner.id, db=db, current_user=owner
-        )
-
-    # Used once already, the link was still open to more until they left.
+    # The transfer itself ends the links: they were the owner's.
     with pytest.raises(TeamInvitationInvalidError):
         await _accept(newcomer, handover.token)
+    async with AsyncSessionLocal() as db:
+        previous = await db.scalar(
+            select(TeamMember.role).where(
+                TeamMember.team_id == created.id, TeamMember.user_id == owner.id
+            )
+        )
+    assert previous is TeamRole.ADMIN
 
 
 async def test_a_link_to_a_full_team_adds_nobody(make_user, monkeypatch) -> None:

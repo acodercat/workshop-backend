@@ -1,7 +1,8 @@
 """Who is in a team, and as what.
 
 Every member sees the team: its members, files and skills. What else they
-may do is their :class:`TeamRole`. A team keeps at least one owner.
+may do is their :class:`TeamRole`. A team has exactly one owner; the role
+is transferred, and the previous owner becomes an admin.
 
 Members are added directly, by the email of an account that already exists,
 or join through an invitation link (``app/models/team_invitation.py``); the
@@ -13,7 +14,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Index, Integer, Uuid
+from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Index, Integer, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
@@ -65,6 +66,14 @@ class TeamMember(Base):
         # ``GET /teams`` starts from the caller: the teams they are in. The
         # primary key leads with ``team_id`` and cannot.
         Index("ix_team_member_user_id", "user_id"),
+        # One owner per team. Transfer demotes the current owner before
+        # promoting the next, because this index is checked per row.
+        Index(
+            "uq_team_member_one_owner",
+            "team_id",
+            unique=True,
+            postgresql_where=text("role = 'OWNER'"),
+        ),
     )
 
     def __repr__(self) -> str:

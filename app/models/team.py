@@ -12,8 +12,9 @@ Soft-deleted, like ``project``. ``created_by`` is provenance only and grants
 nothing: the creator's access is their ``OWNER`` row in ``team_member``.
 
 **The row is the team's lock.** Every change to who is in a team takes
-``FOR UPDATE`` on this row first, so two owners demoting each other at once
-cannot leave the team without one.
+``FOR UPDATE`` on this row first, so a transfer and another membership
+change cannot pass each other, and the team cannot be left without its
+one owner.
 """
 
 import uuid

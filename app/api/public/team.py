@@ -8,8 +8,9 @@ invitation link. Who may do what is the caller's role
 :func:`app.services.team.access.require_team`. The rules for who is in a
 team live in :mod:`app.services.team.members`.
 
-Every change to who is in a team locks the team row first, so two owners
-demoting each other at once cannot leave it with none.
+Every change to who is in a team locks the team row first, so a transfer
+and another membership change cannot pass each other, and the team cannot
+be left without its one owner.
 """
 
 import uuid
@@ -22,7 +23,7 @@ from sqlalchemy.orm import aliased
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
 from app.common.email import NormalizedEmail
-from app.errors import TeamCreationNotAllowedError, TeamLimitError
+from app.errors import TeamCreationNotAllowedError, TeamLimitError, TeamTransferLimitError
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
 from app.models.user import User
@@ -71,21 +72,22 @@ def _response(team: Team, role: TeamRole, member_count: int) -> TeamResponse:
     )
 
 
-async def _assert_headroom(db: AsyncSession, user_id: int) -> None:
-    """Refuse a team the caller has no room for. Race-acceptable, like the
-    project cap: two concurrent creates could each pass and put the user one
-    over, which is not worth a lock for a soft limit."""
-    owned = await db.scalar(
-        select(func.count(Team.id))
-        .join(TeamMember, TeamMember.team_id == Team.id)
-        .where(
-            TeamMember.user_id == user_id,
-            TeamMember.role == TeamRole.OWNER,
-            Team.deleted_at.is_(None),
+async def _owned_team_count(db: AsyncSession, user_id: int) -> int:
+    """Live teams ``user_id`` owns. Unserialized against concurrent creates
+    or transfers, like the project cap: putting a user one over a soft
+    limit is not worth a user-row lock."""
+    return (
+        await db.scalar(
+            select(func.count(Team.id))
+            .join(TeamMember, TeamMember.team_id == Team.id)
+            .where(
+                TeamMember.user_id == user_id,
+                TeamMember.role == TeamRole.OWNER,
+                Team.deleted_at.is_(None),
+            )
         )
+        or 0
     )
-    if owned is not None and owned >= _MAX_TEAMS_PER_USER:
-        raise TeamLimitError(_MAX_TEAMS_PER_USER)
 
 
 @router.get("/teams")
@@ -96,14 +98,12 @@ async def list_teams(
     """The teams the caller is in, oldest first, each with their role."""
     counted = aliased(TeamMember)
     member_count = select(func.count()).where(counted.team_id == Team.id).scalar_subquery()
-    # The creator may no longer be an owner. Match list_members' ordering
-    # without multiplying the team's rows when several owners remain.
+    # The creator may no longer be the owner.
     owner = aliased(TeamMember)
     owner_name = (
         select(User.name)
         .join(owner, owner.user_id == User.id)
         .where(owner.team_id == Team.id, owner.role == TeamRole.OWNER)
-        .order_by(owner.created_at, owner.user_id)
         .limit(1)
         .scalar_subquery()
     )
@@ -136,7 +136,8 @@ async def create_team(
     operator's switch, 403 ``team_limit`` at the per-account cap."""
     if not current_user.can_create_teams:
         raise TeamCreationNotAllowedError("This account may not create teams.")
-    await _assert_headroom(db, current_user.id)
+    if await _owned_team_count(db, current_user.id) >= _MAX_TEAMS_PER_USER:
+        raise TeamLimitError(_MAX_TEAMS_PER_USER)
     team = Team(name=body.name, created_by=current_user.id)
     db.add(team)
     await db.flush()
@@ -258,15 +259,25 @@ async def update_team_member(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> TeamMemberResponse:
-    """Give a member another role. Owners only; 409 ``team_last_owner`` for
-    the last owner stepping down."""
-    team, _ = await team_access.require_team(
+    """Give a member another role. Owners only.
+
+    ``OWNER`` transfers the team's one ownership: that member becomes the
+    owner and whoever was owner becomes an admin. 409 ``team_last_owner``
+    when the owner takes a lesser role. 403 ``team_transfer_limit`` when
+    the new owner already owns as many teams as an account may."""
+    team, caller = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )
     member, user = await team_members.require_member(db, team.id, user_id)
-    await team_members.set_role(db, member, body.role)
+    if body.role is TeamRole.OWNER:
+        if member.user_id != caller.user_id:
+            if await _owned_team_count(db, member.user_id) >= _MAX_TEAMS_PER_USER:
+                raise TeamTransferLimitError(_MAX_TEAMS_PER_USER)
+            await team_members.transfer_ownership(db, caller, member)
+    else:
+        team_members.set_role(member, body.role)
     await db.commit()
-    return team_members.member_response(member, user)
+    return _seen_by(team_members.member_response(member, user), caller)
 
 
 @router.delete("/teams/{team_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -279,8 +290,8 @@ async def remove_team_member(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
     """Take a member out of the team — an owner removing someone, or a
-    member leaving (their own ``user_id``). 409 ``team_last_owner`` for the
-    last owner."""
+    member leaving (their own ``user_id``). 409 ``team_last_owner`` for
+    the owner, who transfers the role instead of leaving."""
     leaving = user_id == current_user.id
     team, _ = await team_access.require_team(
         db,

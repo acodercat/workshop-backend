@@ -891,11 +891,27 @@ class TeamInvitationLimitError(AppError):
 
 
 class TeamLastOwnerError(AppError):
-    """The change would leave the team with no owner. Cleared by making
-    someone else an owner first."""
+    """The change would leave the team with no owner. A team has one, so
+    the owner cannot step down or leave; cleared by transferring the role
+    first."""
 
     status_code = status.HTTP_409_CONFLICT
     error_type = "team_last_owner"
+
+
+class TeamTransferLimitError(AppError):
+    """The member who would become owner already owns the most teams an
+    account may. Cleared by them deleting one, or transferring to someone
+    else."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "team_transfer_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"That member already owns {limit} teams, the most an account may.",
+            details={"limit": limit},
+        )
 
 
 class TeamLimitError(AppError):
