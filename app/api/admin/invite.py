@@ -25,7 +25,7 @@ from sqlalchemy.orm import aliased
 from app.api.admin.dependencies import StaffContext
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
-from app.errors import InviteCodeNotFoundError
+from app.errors import InviteCodeCapacityError, InviteCodeNotFoundError
 from app.models.invite_code import InviteCode, InviteCodeOrigin
 from app.models.invite_redemption import InviteRedemption
 from app.models.user import User
@@ -129,15 +129,35 @@ async def create_invite_codes(
 async def update_invite_code(
     ctx: StaffContext, code_id: int, body: InviteCodeUpdate
 ) -> InviteCodeResponse:
-    """Disable or re-enable a code. A no-op returns the row without
-    writing, same as the other console PATCHes."""
-    code = await ctx.db.get(InviteCode, code_id)
+    """Disable or re-enable a code, or change its capacity. A no-op
+    returns the row without writing, same as the other console PATCHes.
+
+    The row is locked first: a registration landing between the
+    ``used_count`` check and the write would otherwise leave the new cap
+    below it, and the CHECK constraint would fail the request instead of
+    the check refusing it.
+    """
+    code = await ctx.db.get(InviteCode, code_id, with_for_update=True)
     if code is None:
         raise InviteCodeNotFoundError(f"No invite code with id {code_id}.")
+    if body.max_uses is not None:
+        if code.origin is InviteCodeOrigin.REFERRAL:
+            raise InviteCodeCapacityError("A referral code has no capacity to set.")
+        if body.max_uses < code.used_count:
+            raise InviteCodeCapacityError(
+                f"The code has admitted {code.used_count} already.",
+                details={"used_count": code.used_count},
+            )
     owner_username, _ = await user_service.owner_identity(ctx.db, code.owner_user_id)
 
-    if code.enabled != body.enabled:
+    changed = False
+    if body.enabled is not None and code.enabled != body.enabled:
         code.enabled = body.enabled
+        changed = True
+    if body.max_uses is not None and code.max_uses != body.max_uses:
+        code.max_uses = body.max_uses
+        changed = True
+    if changed:
         await ctx.db.commit()
     return _to_code_response(code, owner_username)
 

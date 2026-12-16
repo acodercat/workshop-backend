@@ -2,9 +2,12 @@
 
 from datetime import UTC, datetime
 
-from pydantic import AwareDatetime, BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from app.models.invite_code import InviteCodeOrigin
+
+# The most registrations one operator code admits, at issue and when changed.
+MAX_INVITE_USES = 10_000
 
 
 class InviteCodeResponse(BaseModel):
@@ -38,7 +41,7 @@ class InviteCodeCreate(BaseModel):
     """
 
     count: int = Field(default=1, ge=1, le=100)
-    max_uses: int | None = Field(default=1, ge=1, le=10_000)
+    max_uses: int | None = Field(default=1, ge=1, le=MAX_INVITE_USES)
     expires_at: AwareDatetime | None = None
     note: str | None = Field(default=None, max_length=500)
 
@@ -51,10 +54,22 @@ class InviteCodeCreate(BaseModel):
 
 
 class InviteCodeUpdate(BaseModel):
-    """Disable a code, or enable it again. Disabling stops new
-    registrations on it; the accounts it already admitted are unaffected."""
+    """Disable or re-enable a code, or change how many registrations it
+    admits.
 
-    enabled: bool
+    Disabling stops new registrations on it; the accounts it already
+    admitted are unaffected. ``max_uses`` has the same bounds as at
+    issue, and the route refuses one below ``used_count``.
+    """
+
+    enabled: bool | None = None
+    max_uses: int | None = Field(default=None, ge=1, le=MAX_INVITE_USES)
+
+    @model_validator(mode="after")
+    def _at_least_one_change(self) -> "InviteCodeUpdate":
+        if self.enabled is None and self.max_uses is None:
+            raise ValueError("Provide enabled or max_uses.")
+        return self
 
 
 class InviteRedemptionResponse(BaseModel):
