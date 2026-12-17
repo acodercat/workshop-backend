@@ -11,8 +11,9 @@ from pydantic import (
 )
 
 # Meeting's bound on a display name, in UTF-8 bytes (13 CJK characters).
-# Registration hands the name to Meeting, so a profile edit keeps to the same
-# bound: a name is never valid in one place and refused in the other.
+# Registration hands the name to Meeting, which is why the bound is checked
+# here, before anything is asked of it; a profile edit keeps to the same
+# bound, so a name is never valid in one place and refused in the other.
 MAX_NAME_BYTES = 40
 
 
@@ -86,7 +87,6 @@ class ProfileUpdate(BaseModel):
 
 
 __all__ = [
-    "MAX_NAME_BYTES",
     "ProfileName",
     "UserResponse",
     "ReferralResponse",

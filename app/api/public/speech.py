@@ -30,10 +30,16 @@ _in_flight = 0
 # relay, not the user's uplink.
 _UPLOAD_DEADLINE_SECONDS = 10
 # Previews are disposable. Bound their cost independently of five-minute
-# clips: a WAV header plus 12 s of 16 kHz mono PCM16, the longest window the
-# workspace sends (``MAX_WINDOW`` in its ``lib/speech/voice-preview.ts``).
+# clips: a WAV header plus 12 s of 16 kHz mono PCM16, the longest preview
+# window the workspace sends.
 _PREVIEW_BYTES = 44 + 12 * 16_000 * 2
 _PREVIEW_DEADLINE_SECONDS = 6
+_WAV_REQUEST_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
+    },
+}
 
 
 async def _read_clip(request: Request, *, preview: bool) -> bytes:
@@ -49,18 +55,10 @@ async def _read_clip(request: Request, *, preview: bool) -> bytes:
     return clip
 
 
-_WAV_BODY = {
-    "requestBody": {
-        "required": True,
-        "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
-    },
-}
-
-
 @router.post(
     "/speech/transcribe",
     dependencies=[Depends(authenticate_and_get_user)],
-    openapi_extra=_WAV_BODY,
+    openapi_extra=_WAV_REQUEST_BODY,
 )
 @limiter.limit("20/minute")
 async def transcribe_speech(
@@ -75,7 +73,7 @@ async def transcribe_speech(
 @router.post(
     "/speech/preview",
     dependencies=[Depends(authenticate_and_get_user)],
-    openapi_extra=_WAV_BODY,
+    openapi_extra=_WAV_REQUEST_BODY,
 )
 @limiter.limit("60/minute")
 async def preview_speech(

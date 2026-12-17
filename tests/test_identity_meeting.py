@@ -23,7 +23,6 @@ from app.errors import (
     IdentityProviderUnavailableError,
     InvalidCredentialsError,
     InvalidVerificationCodeError,
-    NamePolicyError,
     NotRegisteredError,
     PasswordPolicyError,
     PasswordReusedError,
@@ -336,19 +335,6 @@ async def test_a_new_password_within_the_rule_is_sent_to_meeting(password: str) 
         await provider.reset_password(email="a@example.com", password=password, code="123456")
 
     assert seen == ["/meeting/auth/register", "/meeting/auth/forget_password"]
-
-
-async def test_a_name_over_meetings_bound_is_refused_before_it_is_asked() -> None:
-    async with _provider(lambda _request: pytest.fail("must not call Meeting")) as provider:
-        with pytest.raises(NamePolicyError) as caught:
-            await provider.register(
-                email="a@example.com",
-                password=_NEW_PASSWORD,
-                code="123456",
-                name="密" * 14,  # 42 bytes
-            )
-
-    assert caught.value.details == {"max_bytes": 40}
 
 
 async def test_a_registration_presents_the_deployments_invitation() -> None:

@@ -151,15 +151,6 @@ class PasswordReusedError(AppError):
     error_type = "password_reused"
 
 
-class NamePolicyError(AppError):
-    """A display name the identity provider would not accept — too long,
-    in bytes. Checked here first for the same reason as
-    :class:`PasswordPolicyError`; ``details`` carries the bound."""
-
-    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
-    error_type = "name_policy"
-
-
 class InvalidVerificationCodeError(AppError):
     """The emailed code is wrong, expired, or already spent. Wrong and
     expired collapse to one reason because the way out is the same: a new

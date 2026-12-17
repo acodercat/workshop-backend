@@ -28,7 +28,6 @@ from app.errors import (
     IdentityProviderUnavailableError,
     InvalidCredentialsError,
     InvalidVerificationCodeError,
-    NamePolicyError,
     NotRegisteredError,
     PasswordPolicyError,
     PasswordReusedError,
@@ -44,7 +43,6 @@ from app.integrations.meeting.transport import (
     MeetingSession,
 )
 from app.schemas.auth import CodePurpose
-from app.schemas.user import MAX_NAME_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -295,11 +293,6 @@ class MeetingIdentityProvider:
         follows with :meth:`authenticate`, so a new account and a returning
         one enter through the same door."""
         _check_new_password(password)
-        if len(name.encode()) > MAX_NAME_BYTES:
-            raise NamePolicyError(
-                f"Name must be at most {MAX_NAME_BYTES} bytes.",
-                details={"max_bytes": MAX_NAME_BYTES},
-            )
         try:
             await self._accounts.register(
                 email=email,
