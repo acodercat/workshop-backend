@@ -62,9 +62,8 @@ async def update_profile(
 ) -> UserResponse:
     """Partial update of the caller's own profile.
 
-    All fields in :class:`ProfileUpdate` are optional. ``model_dump
-    (exclude_unset=True)`` distinguishes "field omitted" (leave column
-    alone) from "field set to None" (clear the column).
+    All fields in :class:`ProfileUpdate` are optional; ``model_dump
+    (exclude_unset=True)`` applies only the ones sent.
     """
     updates = data.model_dump(exclude_unset=True)
     for field, value in updates.items():

@@ -44,6 +44,7 @@ from app.integrations.meeting.transport import (
     MeetingSession,
 )
 from app.schemas.auth import CodePurpose
+from app.schemas.user import MAX_NAME_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,6 @@ MAX_PASSWORD_LENGTH = 20
 _PASSWORD_ALLOWED = re.compile(r"[A-Za-z0-9!@#$%^&*()_+\-=]*")
 _PASSWORD_LETTER = re.compile(r"[A-Za-z]")
 _PASSWORD_DIGIT = re.compile(r"[0-9]")
-# Meeting's bound on a display name, in bytes.
-MAX_NAME_BYTES = 40
 
 # What each sign-in refusal code means. A code missing from here is not a
 # refusal we understand, and is reported as the provider being unavailable

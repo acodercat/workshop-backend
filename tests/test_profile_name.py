@@ -15,14 +15,15 @@ def _register(name: str) -> RegisterRequest:
     )
 
 
-@pytest.mark.parametrize("name", ["a" * 40, "李" * 40, "张A" * 20, "𠮷🙂" * 20])
-def test_display_name_limit_counts_unicode_code_points(name: str) -> None:
+# 40 UTF-8 bytes: 40 ASCII letters, 13 CJK characters, 10 four-byte ones.
+@pytest.mark.parametrize("name", ["a" * 40, "李" * 13 + "a", "𠮷🙂" * 5])
+def test_display_name_limit_counts_utf8_bytes(name: str) -> None:
     assert _register(f" {name} ").name == name
     assert ProfileUpdate(name=f" {name} ").name == name
     with pytest.raises(ValidationError):
-        _register(name + "字")
+        _register(name + "a")
     with pytest.raises(ValidationError):
-        ProfileUpdate(name=name + "字")
+        ProfileUpdate(name=name + "a")
 
 
 @pytest.mark.parametrize("name", ["", " \t　 "])

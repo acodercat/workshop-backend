@@ -1,10 +1,33 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+
+# Meeting's bound on a display name, in UTF-8 bytes (13 CJK characters).
+# Registration hands the name to Meeting, so a profile edit keeps to the same
+# bound: a name is never valid in one place and refused in the other.
+MAX_NAME_BYTES = 40
+
+
+def _within_name_bytes(value: str) -> str:
+    if len(value.encode()) > MAX_NAME_BYTES:
+        raise ValueError(f"Name must be at most {MAX_NAME_BYTES} bytes.")
+    return value
+
 
 # Only constrain writes: existing accounts can still have longer names.
-ProfileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+ProfileName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+    AfterValidator(_within_name_bytes),
+]
 
 
 class UserResponse(BaseModel):
@@ -56,13 +79,14 @@ class ProfileUpdate(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def validate_name(cls, value: str | None) -> str:
+    def _not_null(cls, value: str | None) -> str:
         if value is None:
             raise ValueError("Name cannot be null.")
         return value
 
 
 __all__ = [
+    "MAX_NAME_BYTES",
     "ProfileName",
     "UserResponse",
     "ReferralResponse",
