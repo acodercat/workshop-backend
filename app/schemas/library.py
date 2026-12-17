@@ -103,13 +103,6 @@ class LibraryFileResponse(BaseModel):
         return response
 
 
-class PublicLibraryFileResponse(LibraryFileResponse):
-    """Keep the old display fields without exposing operator identities."""
-
-    publisher: str = "HKGAI Office"
-    mine: Literal[False] = False
-
-
 class TeamFileResponse(LibraryFileResponse):
     """A file in a team's library: the team, who added it, and whether that
     is the caller — who may change it, as the team's admins may."""

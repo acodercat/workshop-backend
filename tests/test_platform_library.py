@@ -68,14 +68,12 @@ def test_every_management_action_requires_permission(app):
         assert response.json()["error"]["type"] == "public_library_management_denied"
 
 
-def test_managers_cannot_publish_personal_files_or_register_other_uploads(app):
+def test_managers_cannot_register_other_uploads(app):
     app.dependency_overrides[get_db] = lambda: MagicMock()
     app.dependency_overrides[authenticate_and_get_user] = lambda: User(
         id=7, can_manage_public_library=True
     )
     client = TestClient(app)
-    for method in ("PUT", "DELETE"):
-        assert client.request(method, "/library/files/1/public").status_code == 403
     for key in (f"session-files/{uuid4()}/a.pdf", f"platform-library/{uuid4()}/b.pdf"):
         response = client.post(BASE, json={"filename": "a.pdf", "file_key": key})
         assert response.status_code == 403
@@ -222,7 +220,6 @@ async def test_platform_file_lifecycle(app, monkeypatch):
             await assert_files_owned_by(db, user_id=reader.id, file_keys=[key])
         actor = reader
         (row,) = (await client.get(public, params={"search": name})).json()["items"]
-        assert row["publisher"] == "HKGAI Office" and not row["mine"]
         assert "platform_uploader_id" not in row
         assert (await client.get(read + "/download-url")).status_code == 200
         assert (await client.patch(read, json={"filename": "renamed.pdf"})).status_code == 404

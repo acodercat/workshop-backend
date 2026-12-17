@@ -31,7 +31,6 @@ from app.schemas.library import (
     LibraryFileRename,
     LibraryFileResponse,
     LibraryOriginFilter,
-    PublicLibraryFileResponse,
     TeamFileResponse,
 )
 from app.services import file_storage
@@ -85,14 +84,14 @@ async def list_public_library_files(
     kind: str | None = Depends(file_kind_filter),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> PaginatedResponse[PublicLibraryFileResponse]:
+) -> PaginatedResponse[LibraryFileResponse]:
     """Platform publications, most recently published first, narrowed
     as the caller's own list is."""
     files = library_files.public(search=search, kind=kind)
     total = await db.scalar(select(func.count()).select_from(files.subquery())) or 0
     rows = (await db.execute(paginate(files, page, page_size))).scalars().all()
     return PaginatedResponse(
-        items=[PublicLibraryFileResponse.model_validate(file) for file in rows],
+        items=[LibraryFileResponse.model_validate(file) for file in rows],
         meta=PaginationMeta(total=total, page_size=page_size, page=page),
     )
 
@@ -191,16 +190,6 @@ async def rename_library_file(
     await db.commit()
     await db.refresh(file)
     return LibraryFileResponse.model_validate(file)
-
-
-@router.api_route(
-    "/library/files/{file_id}/public", methods=["PUT", "DELETE"], include_in_schema=False
-)
-async def refuse_legacy_publication(
-    file_id: int, current_user: User = Depends(authenticate_and_get_user)
-) -> None:
-    """Old workspaces may still send these requests. Never resolve a file here."""
-    raise HTTPException(status.HTTP_403_FORBIDDEN, "Personal files cannot be published.")
 
 
 @router.get("/library/files/{file_id}/download-url", response_model=DownloadUrlResponse)
