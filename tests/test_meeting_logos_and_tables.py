@@ -8,6 +8,7 @@ import json
 import struct
 import uuid
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -41,6 +42,7 @@ from app.services.meeting import (
     pdf_reader,
     template_import,
 )
+from app.services.meeting.template_document import ExtractedLogo
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -326,6 +328,82 @@ def test_pdf_top_logo_extraction_reads_image_and_alignment(monkeypatch: pytest.M
     assert extracted.alignment == "left"
     spec = logos.inspect_image(extracted.data)
     assert (spec.content_type, spec.width, spec.height) == ("image/png", 60, 24)
+
+
+def _pdf_header_logo(
+    width: int, height: int, bitmap_format: int, bgr: tuple[int, int, int]
+) -> tuple[ExtractedLogo | None, bool]:
+    """What the reader extracts from a page whose header holds one solid image."""
+    doc = pdfium.PdfDocument.new()
+    try:
+        page = doc.new_page(612, 792)
+        bitmap = pdfium.PdfBitmap.new_native(width, height, bitmap_format)
+        try:
+            channels, stride = bitmap.n_channels, bitmap.stride
+            row = bytes([*bgr, 255][:channels]) * width
+            row += bytes(stride - len(row))
+            bitmap.buffer[:] = row * height
+            image = pdfium.PdfImage.new(doc)
+            image.set_bitmap(bitmap)
+            image.set_matrix(pdfium.PdfMatrix().scale(120, 48).translate(40, 710))
+            page.insert_obj(image)
+            page.gen_content()
+            return pdf_reader._extract_pdf_page_logo(page)
+        finally:
+            bitmap.close()
+            page.close()
+    finally:
+        doc.close()
+
+
+def _png_rows(data: bytes) -> list[bytes]:
+    """The scanlines of a PNG written by ``logos.encode_png``, filter byte dropped."""
+    width, height, _, color_type = struct.unpack(">IIBB", data[16:26])
+    row_bytes = width * {0: 1, 2: 3, 6: 4}[color_type]
+    idat_length = struct.unpack(">I", data[33:37])[0]
+    raw = zlib.decompress(data[41 : 41 + idat_length])
+    assert len(raw) == (row_bytes + 1) * height
+    return [raw[y + 1 : y + 1 + row_bytes] for y in range(0, len(raw), row_bytes + 1)]
+
+
+def test_pdf_logo_past_the_pixel_cap_is_skipped_without_decoding_its_bitmap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def decode(self: pdfium.PdfImage, *args: object, **kwargs: object) -> pdfium.PdfBitmap:
+        raise AssertionError("an oversized image must not be decoded")
+
+    monkeypatch.setattr(pdfium.PdfImage, "get_bitmap", decode)
+    # Each side is within the reader's per-side limit; only the area is over.
+    width = 2000
+    height = pdf_reader._MAX_DECODED_LOGO_PIXELS // width + 1
+
+    extracted, unsupported = _pdf_header_logo(
+        width, height, pdfium.raw.FPDFBitmap_BGRA, (200, 80, 20)
+    )
+
+    assert extracted is None
+    assert unsupported is True
+
+
+@pytest.mark.parametrize(
+    ("width", "bitmap_format"),
+    [
+        (60, pdfium.raw.FPDFBitmap_BGRA),
+        # 61 three-byte pixels do not fill a 4-byte-aligned row: stride padding.
+        (61, pdfium.raw.FPDFBitmap_BGR),
+    ],
+)
+def test_pdf_logo_within_the_pixel_cap_keeps_every_pixel(width: int, bitmap_format: int) -> None:
+    extracted, unsupported = _pdf_header_logo(width, 24, bitmap_format, (200, 80, 20))
+
+    assert unsupported is False
+    assert extracted is not None
+    assert extracted.alignment == "left"
+    spec = logos.inspect_image(extracted.data)
+    assert (spec.content_type, spec.width, spec.height) == ("image/png", width, 24)
+    rows = _png_rows(extracted.data)
+    pixel_bytes = len(rows[0]) // width
+    assert rows == [bytes([20, 80, 200, 255][:pixel_bytes]) * width] * 24
 
 
 def test_template_draft_validates_section_table_fields_alignment_and_model_strips_logo() -> None:

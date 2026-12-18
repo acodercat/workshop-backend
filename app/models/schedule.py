@@ -121,6 +121,9 @@ class ScheduleSkipReason(StrEnum):
     CONCURRENCY_LIMIT = "concurrency_limit"
     # The task's dedicated conversation was busy until the window closed.
     SESSION_BUSY = "session_busy"
+    # The task's dedicated conversation is waiting on its owner — a question
+    # the agent asked, or queued messages that will not go out on their own.
+    SESSION_AWAITS_OWNER = "session_awaits_owner"
     # The dispatcher reached the occurrence after its catch-up window closed.
     TOO_LATE = "too_late"
     # The stored tier no longer resolves to a runnable model — a deployment
@@ -138,6 +141,7 @@ class ScheduleSkipReason(StrEnum):
         return self in {
             ScheduleSkipReason.INSUFFICIENT_CREDITS,
             ScheduleSkipReason.MISCONFIGURED,
+            ScheduleSkipReason.SESSION_AWAITS_OWNER,
         }
 
     @property

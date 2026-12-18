@@ -175,6 +175,7 @@ class TestSkipReasonConsequences:
         assert counted == {
             ScheduleSkipReason.INSUFFICIENT_CREDITS,
             ScheduleSkipReason.MISCONFIGURED,
+            ScheduleSkipReason.SESSION_AWAITS_OWNER,
         }
 
     def test_only_lateness_retires_one_shot(self):

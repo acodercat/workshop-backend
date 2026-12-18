@@ -154,19 +154,25 @@ def _bmp_size(data: bytes) -> tuple[int, int]:
     return int(width), abs(int(height))
 
 
-def encode_png(width: int, height: int, pixels: bytes, *, channels: int) -> bytes:
-    """Encode raw scanline pixels (grayscale, RGB or RGBA) as a valid PNG."""
+def encode_png(width: int, height: int, pixels: bytes | bytearray, *, channels: int) -> bytes:
+    """Encode raw scanline pixels (grayscale, RGB or RGBA) as a valid PNG.
+
+    Rows are fed to the compressor one at a time, so encoding never holds a
+    second copy of the image.
+    """
     color_type = {1: 0, 3: 2, 4: 6}.get(channels)
     if color_type is None or width <= 0 or height <= 0:
         raise ValueError("Unsupported PNG encoding parameters.")
     row_bytes = width * channels
     if len(pixels) != row_bytes * height:
         raise ValueError("Pixel buffer size does not match dimensions.")
-    raw = bytearray()
-    for y in range(height):
-        raw.append(0)  # filter type None
-        start = y * row_bytes
-        raw.extend(pixels[start : start + row_bytes])
+    rows = memoryview(pixels)
+    compressor = zlib.compressobj(level=6)
+    compressed = bytearray()
+    for start in range(0, row_bytes * height, row_bytes):
+        compressed += compressor.compress(b"\x00")  # filter type None
+        compressed += compressor.compress(rows[start : start + row_bytes])
+    compressed += compressor.flush()
 
     def chunk(kind: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
@@ -176,7 +182,7 @@ def encode_png(width: int, height: int, pixels: bytes, *, channels: int) -> byte
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", zlib.compress(bytes(raw), level=6))
+        + chunk(b"IDAT", bytes(compressed))
         + chunk(b"IEND", b"")
     )
 

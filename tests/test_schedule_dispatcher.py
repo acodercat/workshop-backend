@@ -431,7 +431,8 @@ class TestReuse:
         schedule.next_run_at = datetime.now(UTC) - timedelta(minutes=1)
 
         target = SimpleNamespace(id=session_id, status=SessionStatus.COMPLETE)
-        db.scalar = AsyncMock(side_effect=[target, False, None])
+        db.scalar = AsyncMock(side_effect=[target, None])
+        db.scalars = AsyncMock(return_value=[])
 
         assert await schedule_dispatcher._process_one(7, redis=None) is True
         assert len(calls["build"]) == len(calls["rename"]) == 1
@@ -485,6 +486,65 @@ class TestReuse:
         assert run.skip_reason is ScheduleSkipReason.SESSION_BUSY
         assert run.turn_id is None
         assert not calls["build"]
+
+    async def _settle_at_deadline(self, monkeypatch, *, status, queue, awaits_answer):
+        """Fire a REUSE schedule on its last attempt against a conversation
+        in the given state, and return the schedule and the run recorded."""
+        schedule = _schedule(
+            session_mode=ScheduleSessionMode.REUSE,
+            reuse_session_id=uuid4(),
+            late_by=timedelta(hours=2) - timedelta(seconds=10),
+        )
+        db, calls = _patch(monkeypatch, schedule)
+        db.scalar = AsyncMock(side_effect=[SimpleNamespace(id=uuid4(), status=status)])
+        db.scalars = AsyncMock(return_value=queue)
+        monkeypatch.setattr(
+            schedule_dispatcher, "turn_awaits_answer", AsyncMock(return_value=awaits_answer)
+        )
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
+        assert not calls["build"] and not calls["queue"]
+        (run,) = _runs(db)
+        return schedule, run
+
+    async def test_a_queue_going_out_by_itself_is_only_busy(self, monkeypatch):
+        schedule, run = await self._settle_at_deadline(
+            monkeypatch,
+            status=SessionStatus.COMPLETE,
+            queue=[SimpleNamespace(held_at=None)],
+            awaits_answer=False,
+        )
+        assert run.skip_reason is ScheduleSkipReason.SESSION_BUSY
+        assert schedule.consecutive_failures == 0
+
+    @pytest.mark.parametrize(
+        ("status", "queue", "awaits_answer"),
+        [
+            pytest.param(SessionStatus.COMPLETE, [], True, id="unanswered question"),
+            pytest.param(
+                SessionStatus.COMPLETE,
+                [SimpleNamespace(held_at=datetime.now(UTC))],
+                False,
+                id="held queue",
+            ),
+            pytest.param(
+                SessionStatus.CANCELLED,
+                [SimpleNamespace(held_at=None)],
+                False,
+                id="queue left by a stopped turn",
+            ),
+        ],
+    )
+    async def test_a_conversation_waiting_on_its_owner_counts_as_a_failure(
+        self, monkeypatch, status, queue, awaits_answer
+    ):
+        # Nothing but the owner clears these, so skipping them as "busy"
+        # would drop every occurrence for good with the schedule looking fine.
+        schedule, run = await self._settle_at_deadline(
+            monkeypatch, status=status, queue=queue, awaits_answer=awaits_answer
+        )
+        assert run.skip_reason is ScheduleSkipReason.SESSION_AWAITS_OWNER
+        assert schedule.consecutive_failures == 1
 
     async def test_a_refused_first_run_does_not_bind_a_conversation(self, monkeypatch):
         schedule = _schedule(session_mode=ScheduleSessionMode.REUSE)

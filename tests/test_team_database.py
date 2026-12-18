@@ -308,6 +308,33 @@ async def test_archiving_suspends_access_and_restoring_preserves_revocations(mak
         await _preview(member, revoked.token)
 
 
+async def test_an_owner_deletes_an_archived_team_without_restoring_it(make_user) -> None:
+    owner = await make_user(_address("archive-deleter"))
+    member = await make_user(_address("archive-onlooker"))
+    team = await _create(owner, emails=[member.email])
+    async with AsyncSessionLocal() as db:
+        await endpoint.set_team_archive.__wrapped__(
+            request=None,
+            team_id=team.id,
+            body=TeamArchive(archived=True),
+            db=db,
+            current_user=owner,
+        )
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(TeamPermissionError):
+            await endpoint.delete_team.__wrapped__(
+                request=None, team_id=team.id, db=db, current_user=member
+            )
+    async with AsyncSessionLocal() as db:
+        await endpoint.delete_team.__wrapped__(
+            request=None, team_id=team.id, db=db, current_user=owner
+        )
+
+    async with AsyncSessionLocal() as db:
+        assert not await endpoint.list_teams(db=db, current_user=owner, archived=True)
+
+
 async def test_the_listing_counts_members_and_leaves_deleted_teams_out(make_user) -> None:
     owner = await make_user(_address("owner3"))
     await make_user(_address("bo"))

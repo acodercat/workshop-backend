@@ -37,7 +37,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis.asyncio as aioredis
-from sqlalchemy import exists, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
@@ -74,7 +74,7 @@ from app.services.schedule import (
     render_run_reminder,
 )
 from app.services.session import build_session, queue_user_message
-from app.services.session.message_queue import turn_awaits_answer
+from app.services.session.message_queue import queue_is_moving, turn_awaits_answer
 from app.services.session.title import generate_title, title_from_first_line
 from app.services.user import publish_session_update
 
@@ -136,6 +136,17 @@ _REFUSAL_REASONS: dict[type[Exception], ScheduleSkipReason] = {
     UnconfiguredTierError: ScheduleSkipReason.MISCONFIGURED,
     ModelUnavailableError: ScheduleSkipReason.MISCONFIGURED,
 }
+
+
+class _SessionAwaitsOwnerError(Exception):
+    """A REUSE schedule's conversation cannot take a turn until its owner
+    acts: the agent asked a question, or its queue is stopped.
+
+    Kept apart from ``GenerationInProgressError``, which ends without anyone
+    doing anything. This one would otherwise skip every occurrence for good
+    while the schedule still looked healthy.
+    """
+
 
 # What the ``except`` clause catches and what ``_skip_reason_for`` can classify are
 # the same set by construction.
@@ -340,6 +351,16 @@ async def _process_one(
                 # Only this conversation is busy, not the owner's other tasks.
                 return await _defer_congestion(
                     db, schedule_id, occurrence, deadline, reason=ScheduleSkipReason.SESSION_BUSY
+                )
+            except _SessionAwaitsOwnerError:
+                # Held for the window like a busy one — the owner may answer in
+                # time — but settled as a failure: it never clears by itself.
+                return await _defer_congestion(
+                    db,
+                    schedule_id,
+                    occurrence,
+                    deadline,
+                    reason=ScheduleSkipReason.SESSION_AWAITS_OWNER,
                 )
             except _REFUSALS as exc:
                 await db.rollback()
@@ -640,12 +661,15 @@ async def _get_reusable_session(
         return None
     # Every queue edit takes the same session lock. Never jump ahead of a
     # waiting message, release a stopped queue, or answer a question for the user.
-    if (
-        session.status is SessionStatus.RUNNING
-        or await db.scalar(select(exists().where(QueuedMessage.session_id == session.id)))
-        or await turn_awaits_answer(db, session.id)
-    ):
-        raise GenerationInProgressError("The scheduled conversation is busy")
+    if session.status is SessionStatus.RUNNING:
+        raise GenerationInProgressError("The scheduled conversation is running a turn")
+    queue = list(
+        await db.scalars(select(QueuedMessage).where(QueuedMessage.session_id == session.id))
+    )
+    if queue_is_moving(session, queue):
+        raise GenerationInProgressError("The scheduled conversation is sending its queue")
+    if queue or await turn_awaits_answer(db, session.id):
+        raise _SessionAwaitsOwnerError
     return session
 
 

@@ -269,9 +269,18 @@ async def delete_team(
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
     """Delete the team, and the files in its library: it is gone for every
-    member at once. Owners only."""
+    member at once. Owners only.
+
+    An archived team is deleted as it is. Restoring it first would need a
+    free place among the owner's active teams, which they may not have.
+    """
     team, _ = await team_access.require_team(
-        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
+        db,
+        user_id=current_user.id,
+        team_id=team_id,
+        role=TeamRole.OWNER,
+        for_update=True,
+        include_archived=True,
     )
     team.deleted_at = func.now()
     await library_files.remove_of_team(db, team.id)

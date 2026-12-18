@@ -24,6 +24,10 @@ _MAX_PDF_IMAGE_OBJECTS = 50
 # A meeting template is a few pages. Past this it is not one, and a hostile
 # file does not get to make PDFium walk it.
 _MAX_PDF_PAGES = 30
+# A header logo is a few hundred pixels a side; 2 megapixels is already print
+# resolution for one. Decoding costs four bytes a pixel, more than once, so
+# this is what bounds an import's memory: at most ~8 MB per copy.
+_MAX_DECODED_LOGO_PIXELS = 2_000_000
 
 
 def _candidates(page: pdfium.PdfPage) -> list[tuple[float, float, pdfium.PdfImage, LogoAlignment]]:
@@ -81,7 +85,7 @@ def _extract_pdf_page_logo(page: pdfium.PdfPage) -> tuple[ExtractedLogo | None, 
         if px_w > 4096 or px_h > 4096:
             saw_unsupported = True
             continue
-        encoded = _pdf_image_bytes(obj)
+        encoded = _pdf_image_bytes(obj, pixel_count=px_w * px_h)
         if encoded is None:
             saw_unsupported = True
             continue
@@ -94,8 +98,16 @@ def _extract_pdf_page_logo(page: pdfium.PdfPage) -> tuple[ExtractedLogo | None, 
     return None, saw_unsupported
 
 
-def _pdf_image_bytes(obj: pdfium.PdfImage) -> bytes | None:
-    """Only PDFium operations require the lock, not PNG encoding."""
+def _pdf_image_bytes(obj: pdfium.PdfImage, *, pixel_count: int) -> bytes | None:
+    """The image as logo bytes: its own JPEG stream, else a PNG of its bitmap.
+
+    An embedded JPEG is passed through undecoded, so its pixel count costs
+    nothing. Anything else has to be decoded to a bitmap, and ``pixel_count``
+    (the image's declared size) is checked first: an image past
+    :data:`_MAX_DECODED_LOGO_PIXELS` is refused without being decoded.
+
+    Only PDFium operations require the lock, not PNG encoding.
+    """
     try:
         with _PDFIUM_LOCK:
             if obj.get_filters() == ["DCTDecode"]:
@@ -104,32 +116,45 @@ def _pdf_image_bytes(obj: pdfium.PdfImage) -> bytes | None:
                     return raw_jpeg
     except (pdfium.PdfiumError, ValueError, TypeError):
         pass
+    if pixel_count > _MAX_DECODED_LOGO_PIXELS:
+        return None
     try:
         with _PDFIUM_LOCK:
             bitmap = obj.get_bitmap()
             try:
-                width, height = bitmap.width, bitmap.height
-                stride, channels, mode = bitmap.stride, bitmap.n_channels, bitmap.mode
-                raw = bytes(bitmap.buffer)
+                width, height, channels = bitmap.width, bitmap.height, bitmap.n_channels
+                mode = bitmap.mode
+                pixels = _packed_pixels(bitmap)
             finally:
                 bitmap.close()
     except (ValueError, pdfium.PdfiumError):
         return None
+    if pixels is None:
+        return None
+    if mode in ("BGR", "BGRA", "BGRX"):
+        # Swapped in place: the slices are one channel each, not the image.
+        pixels[0::channels], pixels[2::channels] = pixels[2::channels], pixels[0::channels]
+        if mode == "BGRX":
+            pixels[3::4] = b"\xff" * (width * height)
+    return logos.encode_png(width, height, pixels, channels=channels)
+
+
+def _packed_pixels(bitmap: pdfium.PdfBitmap) -> bytearray | None:
+    """The bitmap's rows without stride padding, as its one copy.
+
+    Called with the lock held: it reads PDFium's buffer.
+    """
+    width, height = bitmap.width, bitmap.height
+    stride, channels = bitmap.stride, bitmap.n_channels
     row_size = width * channels
     if width <= 0 or height <= 0 or channels not in (1, 3, 4):
         return None
-    if stride < row_size or len(raw) < stride * height:
+    buffer = memoryview(bitmap.buffer).cast("B")
+    if stride < row_size or len(buffer) < stride * height:
         return None
-    if stride != row_size:
-        raw = b"".join(raw[y : y + row_size] for y in range(0, stride * height, stride))
-    if mode in ("BGR", "BGRA", "BGRX"):
-        pixels = bytearray(raw)
-        pixels[0::channels] = raw[2::channels]
-        pixels[2::channels] = raw[0::channels]
-        if mode == "BGRX":
-            pixels[3::4] = b"\xff" * (width * height)
-        raw = bytes(pixels)
-    return logos.encode_png(width, height, raw, channels=channels)
+    if stride == row_size:
+        return bytearray(buffer[: row_size * height])
+    return bytearray().join(buffer[y : y + row_size] for y in range(0, stride * height, stride))
 
 
 def read_pdf(data: bytes) -> DocumentReading:
