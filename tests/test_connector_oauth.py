@@ -1460,7 +1460,7 @@ class TestResponseMapping:
             updated_at=now,
             advertised_icons=[{"src": "https://cdn.example.com/notion.png"}],
         )
-        response = _to_response(connector)
+        response = _to_response(connector, "en-US")
 
         assert response.oauth_reauthorization_required is True
         assert response.last_connect_failed is True

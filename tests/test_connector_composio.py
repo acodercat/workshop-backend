@@ -426,9 +426,9 @@ class TestTheEndpoints:
             )
 
     def test_authorized_means_holding_a_grant(self):
-        assert not endpoint._to_response(_with_timestamps(_connector())).authorized
+        assert not endpoint._to_response(_with_timestamps(_connector()), DEFAULT_LOCALE).authorized
         assert endpoint._to_response(
-            _with_timestamps(_connector(composio_account_id="ca_1"))
+            _with_timestamps(_connector(composio_account_id="ca_1")), DEFAULT_LOCALE
         ).authorized
 
 

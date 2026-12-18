@@ -1,0 +1,5798 @@
+{
+  "googlecalendar": {
+    "GOOGLECALENDAR_ACL_GET": {
+      "zh-CN": {
+        "title": "查看日历访问权限规则",
+        "description": "读取指定日历的单条访问权限规则，用于检查特定用户、群组或域名的权限。"
+      },
+      "zh-HK": {
+        "title": "查看日曆存取權限規則",
+        "description": "讀取指定日曆的單條存取權限規則，用於檢查特定使用者、群組或網域的權限。"
+      },
+      "en-US": {
+        "title": "Get calendar access rule",
+        "description": "Read a specific access control rule on a calendar for a user, group, or domain."
+      }
+    },
+    "GOOGLECALENDAR_CALENDAR_LIST_GET": {
+      "zh-CN": {
+        "title": "按 ID 查看单个日历",
+        "description": "按日历 ID 读取日历列表中单个日历的详细信息与显示设置。"
+      },
+      "zh-HK": {
+        "title": "按 ID 查看單個日曆",
+        "description": "按日曆 ID 讀取日曆清單中單個日曆的詳細資訊與顯示設定。"
+      },
+      "en-US": {
+        "title": "Get calendar from list by ID",
+        "description": "Read metadata and display settings for one calendar in your calendar list by ID."
+      }
+    },
+    "GOOGLECALENDAR_EVENTS_GET": {
+      "zh-CN": {
+        "title": "查看单个日程详情",
+        "description": "按日程 ID 读取单个日程的完整信息。"
+      },
+      "zh-HK": {
+        "title": "查看單個行程詳情",
+        "description": "按行程 ID 讀取單個行程的完整資訊。"
+      },
+      "en-US": {
+        "title": "Get event details",
+        "description": "Read full details for a single calendar event by its ID."
+      }
+    },
+    "GOOGLECALENDAR_EVENTS_INSTANCES": {
+      "zh-CN": {
+        "title": "查看重复日程的各次实例",
+        "description": "列出指定重复日程在某段时间内的各次具体安排。"
+      },
+      "zh-HK": {
+        "title": "查看重複行程的各次實例",
+        "description": "列出指定重複行程在某段時間內的各次具體安排。"
+      },
+      "en-US": {
+        "title": "List recurring event instances",
+        "description": "List individual occurrences of a recurring event within a time range."
+      }
+    },
+    "GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS": {
+      "zh-CN": {
+        "title": "跨日历列出全部日程",
+        "description": "在选定或全部日历中列出指定时间范围内的日程并自动去重。"
+      },
+      "zh-HK": {
+        "title": "跨日曆列出全部行程",
+        "description": "在選定或全部日曆中列出指定時間範圍內的行程並自動去重。"
+      },
+      "en-US": {
+        "title": "List events across calendars",
+        "description": "List and deduplicate events across selected or all calendars for a time range."
+      }
+    },
+    "GOOGLECALENDAR_FIND_EVENT": {
+      "zh-CN": {
+        "title": "搜索日历日程",
+        "description": "按关键词、时间范围或日程类型在日历中搜索日程。"
+      },
+      "zh-HK": {
+        "title": "搜尋日曆行程",
+        "description": "按關鍵字、時間範圍或行程類型在日曆中搜尋行程。"
+      },
+      "en-US": {
+        "title": "Search calendar events",
+        "description": "Find events in a calendar by text, time range, or event type."
+      }
+    },
+    "GOOGLECALENDAR_FREE_BUSY_QUERY": {
+      "zh-CN": {
+        "title": "查询日历忙碌时段",
+        "description": "查询一个或多个日历在指定时间范围内的忙碌时段。"
+      },
+      "zh-HK": {
+        "title": "查詢日曆忙碌時段",
+        "description": "查詢一個或多個日曆在指定時間範圍內的忙碌時段。"
+      },
+      "en-US": {
+        "title": "Query busy intervals",
+        "description": "Query busy time intervals across one or more calendars over a time range."
+      }
+    },
+    "GOOGLECALENDAR_GET_CALENDAR": {
+      "zh-CN": {
+        "title": "查看日历基本信息",
+        "description": "读取单个日历（默认为主日历）的标题、时区等基本元数据。"
+      },
+      "zh-HK": {
+        "title": "查看日曆基本資訊",
+        "description": "讀取單個日曆（預設為主日曆）的標題、時區等基本元數據。"
+      },
+      "en-US": {
+        "title": "Get calendar metadata",
+        "description": "Read core metadata such as summary and time zone for a calendar."
+      }
+    },
+    "GOOGLECALENDAR_ACL_LIST": {
+      "zh-CN": {
+        "title": "列出日历访问权限规则",
+        "description": "列出指定日历的全部访问权限规则，查看各用户与群组的权限。"
+      },
+      "zh-HK": {
+        "title": "列出日曆存取權限規則",
+        "description": "列出指定日曆的全部存取權限規則，查看各使用者與群組的權限。"
+      },
+      "en-US": {
+        "title": "List calendar access rules",
+        "description": "List all access control rules on a calendar to see user and group permissions."
+      }
+    },
+    "GOOGLECALENDAR_COLORS_GET": {
+      "zh-CN": {
+        "title": "查看日历与日程配色",
+        "description": "读取日历和日程可用的标准颜色定义。"
+      },
+      "zh-HK": {
+        "title": "查看日曆與行程配色",
+        "description": "讀取日曆和行程可用的標準顏色定義。"
+      },
+      "en-US": {
+        "title": "Get calendar and event colors",
+        "description": "Read the available color palette definitions for calendars and events."
+      }
+    },
+    "GOOGLECALENDAR_EVENTS_LIST": {
+      "zh-CN": {
+        "title": "列出单个日历的日程",
+        "description": "列出指定日历（默认为主日历）中的日程列表。"
+      },
+      "zh-HK": {
+        "title": "列出單個日曆的行程",
+        "description": "列出指定日曆（預設為主日曆）中的行程列表。"
+      },
+      "en-US": {
+        "title": "List calendar events",
+        "description": "List events from a single calendar, defaulting to your primary calendar."
+      }
+    },
+    "GOOGLECALENDAR_FIND_FREE_SLOTS": {
+      "zh-CN": {
+        "title": "查找空闲时段",
+        "description": "根据指定日历的忙碌记录计算可预约的空闲时段。"
+      },
+      "zh-HK": {
+        "title": "尋找空閒時段",
+        "description": "根據指定日曆的忙碌記錄計算可預約的空閒時段。"
+      },
+      "en-US": {
+        "title": "Find free time slots",
+        "description": "Calculate available free gaps across specified calendars."
+      }
+    },
+    "GOOGLECALENDAR_GET_CURRENT_DATE_TIME": {
+      "zh-CN": {
+        "title": "获取当前日期与时间",
+        "description": "按指定时区获取当前的日期与时间。"
+      },
+      "zh-HK": {
+        "title": "取得目前日期與時間",
+        "description": "按指定時區取得目前的日期與時間。"
+      },
+      "en-US": {
+        "title": "Get current date and time",
+        "description": "Get the current date and time with optional time zone offset."
+      }
+    },
+    "GOOGLECALENDAR_GET_CURRENT_USER": {
+      "zh-CN": {
+        "title": "查看当前日历账号",
+        "description": "通过主日历识别当前已连接的 Google 账号信息。"
+      },
+      "zh-HK": {
+        "title": "查看目前日曆帳號",
+        "description": "透過主日曆識別目前已連接的 Google 帳號資訊。"
+      },
+      "en-US": {
+        "title": "Get connected Calendar user",
+        "description": "Identify the connected Google Calendar account from its primary calendar."
+      }
+    },
+    "GOOGLECALENDAR_LIST_BUILDINGS": {
+      "zh-CN": {
+        "title": "列出组织办公楼宇",
+        "description": "列出 Google Workspace 组织内的办公楼宇、地址与楼层信息。"
+      },
+      "zh-HK": {
+        "title": "列出機構辦公大樓",
+        "description": "列出 Google Workspace 機構內的辦公大樓、地址與樓層資訊。"
+      },
+      "en-US": {
+        "title": "List workspace buildings",
+        "description": "List buildings, addresses, and floors in your Google Workspace organization."
+      }
+    },
+    "GOOGLECALENDAR_LIST_CALENDARS": {
+      "zh-CN": {
+        "title": "列出我的日历列表",
+        "description": "列出当前账号可访问的所有日历及其设置。"
+      },
+      "zh-HK": {
+        "title": "列出我的日曆清單",
+        "description": "列出目前帳號可存取的所有日曆及其設定。"
+      },
+      "en-US": {
+        "title": "List my calendars",
+        "description": "List all calendars in your calendar list with their IDs and settings."
+      }
+    },
+    "GOOGLECALENDAR_LIST_CALENDAR_RESOURCES": {
+      "zh-CN": {
+        "title": "列出会议室与日历资源",
+        "description": "列出组织域内的会议室及其他可预约日历资源。"
+      },
+      "zh-HK": {
+        "title": "列出會議室與日曆資源",
+        "description": "列出機構網域內的會議室及其他可預約日曆資源。"
+      },
+      "en-US": {
+        "title": "List rooms and calendar resources",
+        "description": "List conference rooms and other bookable resources in your organization."
+      }
+    },
+    "GOOGLECALENDAR_SETTINGS_GET": {
+      "zh-CN": {
+        "title": "查看单项日历偏好设置",
+        "description": "读取当前账号的单项日历偏好设置（如时区、语言或日期格式）。"
+      },
+      "zh-HK": {
+        "title": "查看單項日曆偏好設定",
+        "description": "讀取目前帳號的單項日曆偏好設定（如時區、語言或日期格式）。"
+      },
+      "en-US": {
+        "title": "Get calendar setting",
+        "description": "Read a single user preference setting for Google Calendar."
+      }
+    },
+    "GOOGLECALENDAR_SETTINGS_LIST": {
+      "zh-CN": {
+        "title": "列出全部日历偏好设置",
+        "description": "列出当前账号的所有日历个人偏好设置。"
+      },
+      "zh-HK": {
+        "title": "列出全部日曆偏好設定",
+        "description": "列出目前帳號的所有日曆個人偏好設定。"
+      },
+      "en-US": {
+        "title": "List calendar settings",
+        "description": "List all user preference settings for Google Calendar."
+      }
+    }
+  },
+  "googledrive": {
+    "GOOGLEDRIVE_BATCH_GET_SPREADSHEET_VALUES": {
+      "zh-CN": {
+        "title": "批量读取表格范围数值",
+        "description": "在单次请求中读取同一个 Google 表格的多个单元格范围。"
+      },
+      "zh-HK": {
+        "title": "批量讀取試算表範圍數值",
+        "description": "在單次請求中讀取同一個 Google 試算表的多個儲存格範圍。"
+      },
+      "en-US": {
+        "title": "Batch read spreadsheet ranges",
+        "description": "Read multiple cell ranges from a Google Spreadsheet in one request."
+      }
+    },
+    "GOOGLEDRIVE_DOWNLOAD_FILE": {
+      "zh-CN": {
+        "title": "下载云端硬盘文件",
+        "description": "下载 Google Drive 中文件的内容。"
+      },
+      "zh-HK": {
+        "title": "下載雲端硬碟檔案",
+        "description": "下載 Google Drive 中檔案的內容。"
+      },
+      "en-US": {
+        "title": "Download file from Drive",
+        "description": "Download the content of a file stored in Google Drive."
+      }
+    },
+    "GOOGLEDRIVE_DOWNLOAD_FILE_OPERATION": {
+      "zh-CN": {
+        "title": "执行长耗时文件下载或导出",
+        "description": "通过长任务下载大型云端硬盘文件或导出支持的 Google Workspace 文件。"
+      },
+      "zh-HK": {
+        "title": "執行長耗時檔案下載或匯出",
+        "description": "透過長任務下載大型雲端硬碟檔案或匯出支援的 Google Workspace 檔案。"
+      },
+      "en-US": {
+        "title": "Download or export file via operation",
+        "description": "Start a download or export operation for large Drive or Workspace files."
+      }
+    },
+    "GOOGLEDRIVE_DOWNLOAD_FILE_REVISION": {
+      "zh-CN": {
+        "title": "下载文件历史版本",
+        "description": "下载二进制文件指定历史版本的内容。"
+      },
+      "zh-HK": {
+        "title": "下載檔案歷史版本",
+        "description": "下載二進位檔案指定歷史版本的內容。"
+      },
+      "en-US": {
+        "title": "Download file revision",
+        "description": "Download the stored content of a specific file revision."
+      }
+    },
+    "GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE": {
+      "zh-CN": {
+        "title": "导出 Google Workspace 文档",
+        "description": "将 Google 文档、表格或幻灯片导出为指定的文件格式并读取内容。"
+      },
+      "zh-HK": {
+        "title": "匯出 Google Workspace 文件",
+        "description": "將 Google 文件、試算表或簡報匯出為指定的檔案格式並讀取內容。"
+      },
+      "en-US": {
+        "title": "Export Google Workspace file",
+        "description": "Export a Google Docs, Sheets, or Slides file to a requested format."
+      }
+    },
+    "GOOGLEDRIVE_FIND_FILE": {
+      "zh-CN": {
+        "title": "搜索云端硬盘文件",
+        "description": "按名称、内容或筛选条件搜索 Google Drive 中的文件与文件夹。"
+      },
+      "zh-HK": {
+        "title": "搜尋雲端硬碟檔案",
+        "description": "按名稱、內容或篩選條件搜尋 Google Drive 中的檔案與資料夾。"
+      },
+      "en-US": {
+        "title": "Search files in Drive",
+        "description": "Search files and folders in Google Drive by name, content, or filters."
+      }
+    },
+    "GOOGLEDRIVE_GET_ABOUT": {
+      "zh-CN": {
+        "title": "查看云端硬盘账号与容量信息",
+        "description": "读取当前用户、存储空间配额及 Google Drive 系统功能信息。"
+      },
+      "zh-HK": {
+        "title": "查看雲端硬碟帳號與容量資訊",
+        "description": "讀取目前使用者、儲存空間配額及 Google Drive 系統功能資訊。"
+      },
+      "en-US": {
+        "title": "Get Drive account and quota info",
+        "description": "Read user info, storage quota, and capabilities for Google Drive."
+      }
+    },
+    "GOOGLEDRIVE_GET_CHANGES_START_PAGE_TOKEN": {
+      "zh-CN": {
+        "title": "获取变更追踪起始令牌",
+        "description": "获取用于追踪后续云端硬盘变更记录的起始分页令牌。"
+      },
+      "zh-HK": {
+        "title": "取得變更追蹤起始權杖",
+        "description": "取得用於追蹤後續雲端硬碟變更記錄的起始分頁權杖。"
+      },
+      "en-US": {
+        "title": "Get changes start token",
+        "description": "Get the starting page token for tracking future changes in Drive."
+      }
+    },
+    "GOOGLEDRIVE_GET_COMMENT": {
+      "zh-CN": {
+        "title": "查看单条文件评论",
+        "description": "按评论 ID 读取 Google Drive 文件上的指定评论内容。"
+      },
+      "zh-HK": {
+        "title": "查看單條檔案評論",
+        "description": "按評論 ID 讀取 Google Drive 檔案上的指定評論內容。"
+      },
+      "en-US": {
+        "title": "Get file comment",
+        "description": "Read a specific comment on a Google Drive file by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_DRIVE": {
+      "zh-CN": {
+        "title": "查看共享云端硬盘信息",
+        "description": "按 ID 读取指定共享云端硬盘的详细信息。"
+      },
+      "zh-HK": {
+        "title": "查看共用雲端硬碟資訊",
+        "description": "按 ID 讀取指定共用雲端硬碟的詳細資訊。"
+      },
+      "en-US": {
+        "title": "Get shared drive details",
+        "description": "Read details about a specific shared drive by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_FILE_METADATA": {
+      "zh-CN": {
+        "title": "查看文件元数据",
+        "description": "按文件 ID 读取名称、大小、类型、修改时间等元数据。"
+      },
+      "zh-HK": {
+        "title": "查看檔案元數據",
+        "description": "按檔案 ID 讀取名稱、大小、類型、修改時間等元數據。"
+      },
+      "en-US": {
+        "title": "Get file metadata",
+        "description": "Read metadata fields such as name, size, and modified time for a file."
+      }
+    },
+    "GOOGLEDRIVE_GET_FILE_PROPERTY": {
+      "zh-CN": {
+        "title": "查看文件自定义属性",
+        "description": "按属性键读取 Google Drive 文件的单项自定义属性。"
+      },
+      "zh-HK": {
+        "title": "查看檔案自訂屬性",
+        "description": "按屬性鍵讀取 Google Drive 檔案的單項自訂屬性。"
+      },
+      "en-US": {
+        "title": "Get file custom property",
+        "description": "Read a custom key-value property on a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_GET_PERMISSION": {
+      "zh-CN": {
+        "title": "查看单项访问权限",
+        "description": "按权限 ID 读取文件或共享云端硬盘的单条权限详情。"
+      },
+      "zh-HK": {
+        "title": "查看單項存取權限",
+        "description": "按權限 ID 讀取檔案或共用雲端硬碟的單條權限詳情。"
+      },
+      "en-US": {
+        "title": "Get file permission",
+        "description": "Read details of a specific permission on a file or shared drive."
+      }
+    },
+    "GOOGLEDRIVE_GET_REPLY": {
+      "zh-CN": {
+        "title": "查看评论回复",
+        "description": "读取文件评论下的指定回复内容。"
+      },
+      "zh-HK": {
+        "title": "查看評論回覆",
+        "description": "讀取檔案評論下的指定回覆內容。"
+      },
+      "en-US": {
+        "title": "Get comment reply",
+        "description": "Read a specific reply to a comment on a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_GET_REVISION": {
+      "zh-CN": {
+        "title": "查看文件历史版本信息",
+        "description": "按版本 ID 读取文件特定历史版本的修改时间等元数据。"
+      },
+      "zh-HK": {
+        "title": "查看檔案歷史版本資訊",
+        "description": "按版本 ID 讀取檔案特定歷史版本的修改時間等元數據。"
+      },
+      "en-US": {
+        "title": "Get file revision metadata",
+        "description": "Read metadata such as modified time for a specific file revision."
+      }
+    },
+    "GOOGLEDRIVE_LIST_ACCESS_PROPOSALS": {
+      "zh-CN": {
+        "title": "列出待处理访问权限申请",
+        "description": "列出指定 Google Drive 文件上待审批的访问权限申请。"
+      },
+      "zh-HK": {
+        "title": "列出待處理存取權限申請",
+        "description": "列出指定 Google Drive 檔案上待審批的存取權限申請。"
+      },
+      "en-US": {
+        "title": "List pending access requests",
+        "description": "List pending access proposals on a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_APPROVALS": {
+      "zh-CN": {
+        "title": "列出文件审批记录",
+        "description": "分页列出与指定 Google Drive 文件关联的审批记录。"
+      },
+      "zh-HK": {
+        "title": "列出檔案審批記錄",
+        "description": "分頁列出與指定 Google Drive 檔案關聯的審批記錄。"
+      },
+      "en-US": {
+        "title": "List file approvals",
+        "description": "List approval records associated with a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_CHANGES": {
+      "zh-CN": {
+        "title": "列出云端硬盘变更记录",
+        "description": "分页列出用户云端硬盘或共享云端硬盘的文件变更记录。"
+      },
+      "zh-HK": {
+        "title": "列出雲端硬碟變更記錄",
+        "description": "分頁列出使用者雲端硬碟或共用雲端硬碟的檔案變更記錄。"
+      },
+      "en-US": {
+        "title": "List Drive changes",
+        "description": "List file change entries for your Drive or a shared drive."
+      }
+    },
+    "GOOGLEDRIVE_LIST_COMMENTS": {
+      "zh-CN": {
+        "title": "列出文件评论",
+        "description": "分页列出指定 Google Drive 文件上的全部评论。"
+      },
+      "zh-HK": {
+        "title": "列出檔案評論",
+        "description": "分頁列出指定 Google Drive 檔案上的全部評論。"
+      },
+      "en-US": {
+        "title": "List file comments",
+        "description": "List comments on a Google Drive file with pagination."
+      }
+    },
+    "GOOGLEDRIVE_LIST_FILE_LABELS": {
+      "zh-CN": {
+        "title": "列出文件标签",
+        "description": "列出应用在指定 Google Drive 文件上的分类标签。"
+      },
+      "zh-HK": {
+        "title": "列出檔案標籤",
+        "description": "列出套用在指定 Google Drive 檔案上的分類標籤。"
+      },
+      "en-US": {
+        "title": "List file labels",
+        "description": "List classification labels applied to a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_PERMISSIONS": {
+      "zh-CN": {
+        "title": "列出文件访问权限",
+        "description": "分页列出文件或共享云端硬盘的所有共享与访问权限。"
+      },
+      "zh-HK": {
+        "title": "列出檔案存取權限",
+        "description": "分頁列出檔案或共用雲端硬碟的所有共用與存取權限。"
+      },
+      "en-US": {
+        "title": "List file permissions",
+        "description": "List sharing and access permissions on a file or shared drive."
+      }
+    },
+    "GOOGLEDRIVE_LIST_REPLIES": {
+      "zh-CN": {
+        "title": "列出评论的所有回复",
+        "description": "分页列出指定文件评论下的全部回复内容。"
+      },
+      "zh-HK": {
+        "title": "列出評論的所有回覆",
+        "description": "分頁列出指定檔案評論下的全部回覆內容。"
+      },
+      "en-US": {
+        "title": "List replies to comment",
+        "description": "List replies on a specific comment of a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_REVISIONS": {
+      "zh-CN": {
+        "title": "列出文件历史版本列表",
+        "description": "列出指定 Google Drive 文件的历史版本元数据列表。"
+      },
+      "zh-HK": {
+        "title": "列出檔案歷史版本清單",
+        "description": "列出指定 Google Drive 檔案的歷史版本元數據清單。"
+      },
+      "en-US": {
+        "title": "List file revisions",
+        "description": "List revision metadata entries for a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_SHARED_DRIVES": {
+      "zh-CN": {
+        "title": "列出共享云端硬盘",
+        "description": "列出当前账号可访问的所有共享云端硬盘。"
+      },
+      "zh-HK": {
+        "title": "列出共用雲端硬碟",
+        "description": "列出目前帳號可存取的所有共用雲端硬碟。"
+      },
+      "en-US": {
+        "title": "List shared drives",
+        "description": "List all shared drives accessible to the connected account."
+      }
+    },
+    "GOOGLEDRIVE_READ_SPREADSHEET_VALUES": {
+      "zh-CN": {
+        "title": "读取表格多个范围数值",
+        "description": "读取 Google 表格中一个或多个范围的单元格数值。"
+      },
+      "zh-HK": {
+        "title": "讀取試算表多個範圍數值",
+        "description": "讀取 Google 試算表中一個或多個範圍的儲存格數值。"
+      },
+      "en-US": {
+        "title": "Read spreadsheet values",
+        "description": "Read cell values from one or more ranges in a Google Spreadsheet."
+      }
+    },
+    "GOOGLEDRIVE_FIND_FOLDER": {
+      "zh-CN": {
+        "title": "搜索文件夹",
+        "description": "按名称与父级目录在 Google Drive 中查找文件夹。"
+      },
+      "zh-HK": {
+        "title": "搜尋資料夾",
+        "description": "按名稱與上層目錄在 Google Drive 中尋找資料夾。"
+      },
+      "en-US": {
+        "title": "Find folders in Drive",
+        "description": "Find folders in Google Drive by name and optional parent folder."
+      }
+    },
+    "GOOGLEDRIVE_GET_APP": {
+      "zh-CN": {
+        "title": "查看云端硬盘关联应用",
+        "description": "按应用 ID 读取与 Google Drive 关联的第三方应用信息。"
+      },
+      "zh-HK": {
+        "title": "查看雲端硬碟關聯應用程式",
+        "description": "按應用程式 ID 讀取與 Google Drive 關聯的第三方應用程式資訊。"
+      },
+      "en-US": {
+        "title": "Get connected Drive app",
+        "description": "Read details about a specific Drive-connected app by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_CHILD": {
+      "zh-CN": {
+        "title": "查看文件夹子项引用",
+        "description": "检查并读取指定文件夹下单个子项的引用信息。"
+      },
+      "zh-HK": {
+        "title": "查看資料夾子項參照",
+        "description": "檢查並讀取指定資料夾下單個子項目的參照資訊。"
+      },
+      "en-US": {
+        "title": "Get folder child reference",
+        "description": "Read a specific child reference inside a Drive folder."
+      }
+    },
+    "GOOGLEDRIVE_GET_DOCUMENT": {
+      "zh-CN": {
+        "title": "读取 Google 文档结构内容",
+        "description": "按文档 ID 读取原生 Google Docs 文档的结构化内容与元数据。"
+      },
+      "zh-HK": {
+        "title": "讀取 Google 文件結構內容",
+        "description": "按文件 ID 讀取原生 Google Docs 文件的結構化內容與元數據。"
+      },
+      "en-US": {
+        "title": "Get Google Doc content",
+        "description": "Read structured content and metadata of a Google Docs document by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_FORM": {
+      "zh-CN": {
+        "title": "查看 Google 表单结构",
+        "description": "按 ID 读取 Google 表单的题目定义、设置与发布状态。"
+      },
+      "zh-HK": {
+        "title": "查看 Google 表單結構",
+        "description": "按 ID 讀取 Google 表單的題目定義、設定與發佈狀態。"
+      },
+      "en-US": {
+        "title": "Get Google Form structure",
+        "description": "Read a Google Form's questions, settings, and publishing state by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_PARENT": {
+      "zh-CN": {
+        "title": "查看文件父级文件夹引用",
+        "description": "读取指定文件特定父级文件夹的引用信息。"
+      },
+      "zh-HK": {
+        "title": "查看檔案上層資料夾參照",
+        "description": "讀取指定檔案特定上層資料夾的參照資訊。"
+      },
+      "en-US": {
+        "title": "Get file parent reference",
+        "description": "Read a specific parent folder reference for a Drive file."
+      }
+    },
+    "GOOGLEDRIVE_GET_PERMISSION_ID_FOR_EMAIL": {
+      "zh-CN": {
+        "title": "按邮箱查询权限 ID",
+        "description": "将指定邮箱地址转换为对应的 Google Drive 权限 ID。"
+      },
+      "zh-HK": {
+        "title": "按電郵查詢權限 ID",
+        "description": "將指定電郵地址轉換為對應的 Google Drive 權限 ID。"
+      },
+      "en-US": {
+        "title": "Get permission ID for email",
+        "description": "Look up the Google Drive permission ID corresponding to an email address."
+      }
+    },
+    "GOOGLEDRIVE_GET_PRESENTATION": {
+      "zh-CN": {
+        "title": "读取 Google 幻灯片结构",
+        "description": "按 ID 读取 Google 幻灯片及其各页的页面结构信息。"
+      },
+      "zh-HK": {
+        "title": "讀取 Google 簡報結構",
+        "description": "按 ID 讀取 Google 簡報及其各頁投影片的結構資訊。"
+      },
+      "en-US": {
+        "title": "Get Google Slides presentation",
+        "description": "Read a Google Slides presentation and its slide structures by ID."
+      }
+    },
+    "GOOGLEDRIVE_GET_PRESENTATION_PAGE_THUMBNAIL": {
+      "zh-CN": {
+        "title": "获取幻灯片页面缩略图",
+        "description": "生成指定 Google 幻灯片页面的临时预览缩略图链接。"
+      },
+      "zh-HK": {
+        "title": "取得簡報頁面縮圖",
+        "description": "產生指定 Google 簡報投影片頁面的臨時預覽縮圖連結。"
+      },
+      "en-US": {
+        "title": "Get slide page thumbnail",
+        "description": "Generate a short-lived thumbnail image URL for a Google Slides page."
+      }
+    },
+    "GOOGLEDRIVE_GET_SPREADSHEET": {
+      "zh-CN": {
+        "title": "读取表格结构与元数据",
+        "description": "按 ID 读取 Google 表格的工作表结构、元数据与指定网格数据。"
+      },
+      "zh-HK": {
+        "title": "讀取試算表結構與元數據",
+        "description": "按 ID 讀取 Google 試算表的工作表結構、元數據與指定網格資料。"
+      },
+      "en-US": {
+        "title": "Get Google Spreadsheet",
+        "description": "Read structure, metadata, and selected grid data of a Google Spreadsheet."
+      }
+    },
+    "GOOGLEDRIVE_GET_SPREADSHEET_VALUES": {
+      "zh-CN": {
+        "title": "读取表格单一范围数值",
+        "description": "读取 Google 表格中单个指定单元格范围的数值。"
+      },
+      "zh-HK": {
+        "title": "讀取試算表單一範圍數值",
+        "description": "讀取 Google 試算表中單個指定儲存格範圍的數值。"
+      },
+      "en-US": {
+        "title": "Get spreadsheet range values",
+        "description": "Read cell values from a single range in a Google Spreadsheet."
+      }
+    },
+    "GOOGLEDRIVE_LIST_CHILDREN_V2": {
+      "zh-CN": {
+        "title": "列出文件夹子项",
+        "description": "分页列出指定 Google Drive 文件夹内的子文件与子文件夹引用。"
+      },
+      "zh-HK": {
+        "title": "列出資料夾子項目",
+        "description": "分頁列出指定 Google Drive 資料夾內的子檔案與子資料夾參照。"
+      },
+      "en-US": {
+        "title": "List folder children",
+        "description": "List child item references inside a Google Drive folder."
+      }
+    },
+    "GOOGLEDRIVE_LIST_FILE_PROPERTIES": {
+      "zh-CN": {
+        "title": "列出文件自定义属性",
+        "description": "列出附加在指定 Google Drive 文件上的所有自定义键值属性。"
+      },
+      "zh-HK": {
+        "title": "列出檔案自訂屬性",
+        "description": "列出附加在指定 Google Drive 檔案上的所有自訂鍵值屬性。"
+      },
+      "en-US": {
+        "title": "List file custom properties",
+        "description": "List custom key-value properties attached to a Google Drive file."
+      }
+    },
+    "GOOGLEDRIVE_LIST_FORM_RESPONSES": {
+      "zh-CN": {
+        "title": "列出 Google 表单提交回复",
+        "description": "分页读取指定 Google 表单收到的填表回复记录。"
+      },
+      "zh-HK": {
+        "title": "列出 Google 表單提交回覆",
+        "description": "分頁讀取指定 Google 表單收到的填表回覆記錄。"
+      },
+      "en-US": {
+        "title": "List Google Form responses",
+        "description": "List submitted responses for a Google Form with pagination."
+      }
+    },
+    "GOOGLEDRIVE_LIST_LABEL_DEFINITIONS": {
+      "zh-CN": {
+        "title": "列出可用的文件标签定义",
+        "description": "列出组织内可用的 Google Drive 标签 ID 与显示名称。"
+      },
+      "zh-HK": {
+        "title": "列出可用的檔案標籤定義",
+        "description": "列出機構內可用的 Google Drive 標籤 ID 與顯示名稱。"
+      },
+      "en-US": {
+        "title": "List available Drive labels",
+        "description": "List available Google Drive label definitions and their display names."
+      }
+    }
+  },
+  "googledocs": {
+    "GOOGLEDOCS_EXPORT_DOCUMENT_AS_PDF": {
+      "zh-CN": {
+        "title": "将 Google 文档导出为 PDF",
+        "description": "将指定的 Google Docs 文档导出为 PDF 文件。"
+      },
+      "zh-HK": {
+        "title": "將 Google 文件匯出為 PDF",
+        "description": "將指定的 Google Docs 文件匯出為 PDF 檔案。"
+      },
+      "en-US": {
+        "title": "Export document as PDF",
+        "description": "Export a Google Docs document as a PDF file."
+      }
+    },
+    "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT": {
+      "zh-CN": {
+        "title": "读取文档纯文本内容",
+        "description": "按 ID 读取 Google Docs 文档并转换为纯文本内容。"
+      },
+      "zh-HK": {
+        "title": "讀取文件純文字內容",
+        "description": "按 ID 讀取 Google Docs 文件並轉換為純文字內容。"
+      },
+      "en-US": {
+        "title": "Get document plain text",
+        "description": "Read a Google Docs document by ID and extract its plain-text content."
+      }
+    },
+    "GOOGLEDOCS_LIST_SPREADSHEET_CHARTS": {
+      "zh-CN": {
+        "title": "列出表格中的图表",
+        "description": "读取指定 Google 表格中的所有图表列表。"
+      },
+      "zh-HK": {
+        "title": "列出試算表中的圖表",
+        "description": "讀取指定 Google 試算表中的所有圖表清單。"
+      },
+      "en-US": {
+        "title": "List charts in spreadsheet",
+        "description": "List all charts contained in a specified Google Sheets spreadsheet."
+      }
+    },
+    "GOOGLEDOCS_GET_DOCS_DRIVE_FILE_METADATA": {
+      "zh-CN": {
+        "title": "查看云端硬盘文件元数据",
+        "description": "按 ID 读取单个 Google Drive 文件的指定元数据字段。"
+      },
+      "zh-HK": {
+        "title": "查看雲端硬碟檔案元數據",
+        "description": "按 ID 讀取單個 Google Drive 檔案的指定元數據欄位。"
+      },
+      "en-US": {
+        "title": "Get Drive file metadata",
+        "description": "Read selected metadata fields for a Google Drive file by ID."
+      }
+    },
+    "GOOGLEDOCS_GET_DOCS_SPREADSHEET_VALUES": {
+      "zh-CN": {
+        "title": "读取关联表格单元格数值",
+        "description": "读取 Google 表格指定范围内的单元格数值。"
+      },
+      "zh-HK": {
+        "title": "讀取關聯試算表儲存格數值",
+        "description": "讀取 Google 試算表指定範圍內的儲存格數值。"
+      },
+      "en-US": {
+        "title": "Read spreadsheet cell values",
+        "description": "Read cell values from a range in a Google Sheets spreadsheet."
+      }
+    },
+    "GOOGLEDOCS_GET_DOCUMENT_BY_ID": {
+      "zh-CN": {
+        "title": "按 ID 读取完整文档",
+        "description": "按文档 ID 读取现有 Google Docs 文档的完整结构与内容。"
+      },
+      "zh-HK": {
+        "title": "按 ID 讀取完整文件",
+        "description": "按文件 ID 讀取現有 Google Docs 文件的完整結構與內容。"
+      },
+      "en-US": {
+        "title": "Get document by ID",
+        "description": "Read the full structure and content of a Google Document by ID."
+      }
+    },
+    "GOOGLEDOCS_GET_DOCUMENT_END_INDEX": {
+      "zh-CN": {
+        "title": "查看文档末尾索引与段落结构",
+        "description": "读取 Google Docs 文档或指定区段的末尾位置索引及段落结构。"
+      },
+      "zh-HK": {
+        "title": "查看文件結尾索引與段落結構",
+        "description": "讀取 Google Docs 文件或指定區段的結尾位置索引及段落結構。"
+      },
+      "en-US": {
+        "title": "Get document end index",
+        "description": "Read the end index and paragraph structure of a Google Document."
+      }
+    },
+    "GOOGLEDOCS_LIST_DRIVE_ITEM_PERMISSIONS": {
+      "zh-CN": {
+        "title": "列出文件或文件夹权限",
+        "description": "列出 Google Drive 文件、文件夹或共享云端硬盘的访问权限。"
+      },
+      "zh-HK": {
+        "title": "列出檔案或資料夾權限",
+        "description": "列出 Google Drive 檔案、資料夾或共用雲端硬碟的存取權限。"
+      },
+      "en-US": {
+        "title": "List Drive item permissions",
+        "description": "List permissions for a Google Drive file, folder, or shared drive."
+      }
+    },
+    "GOOGLEDOCS_SEARCH_DOCUMENTS": {
+      "zh-CN": {
+        "title": "搜索 Google 文档",
+        "description": "按名称、内容或修改日期等条件搜索 Google Docs 文档。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Google 文件",
+        "description": "按名稱、內容或修改日期等條件搜尋 Google Docs 文件。"
+      },
+      "en-US": {
+        "title": "Search Google Docs",
+        "description": "Search Google Documents by name, content, date range, and other filters."
+      }
+    }
+  },
+  "googlesheets": {
+    "GOOGLESHEETS_BATCH_GET": {
+      "zh-CN": {
+        "title": "批量读取单元格范围",
+        "description": "一次读取 Google 表格中多个指定单元格范围的数值。"
+      },
+      "zh-HK": {
+        "title": "批量讀取儲存格範圍",
+        "description": "一次讀取 Google 試算表中多個指定儲存格範圍的數值。"
+      },
+      "en-US": {
+        "title": "Batch read cell ranges",
+        "description": "Read values from multiple cell ranges in a Google Spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_EXPORT_DRIVE_FILE": {
+      "zh-CN": {
+        "title": "导出整份表格文件",
+        "description": "将原生 Google 表格导出为 XLSX、ODS、PDF、CSV 或 TSV 格式。"
+      },
+      "zh-HK": {
+        "title": "匯出整份試算表檔案",
+        "description": "將原生 Google 試算表匯出為 XLSX、ODS、PDF、CSV 或 TSV 格式。"
+      },
+      "en-US": {
+        "title": "Export spreadsheet file",
+        "description": "Export an entire Google Spreadsheet as XLSX, ODS, PDF, CSV, or TSV."
+      }
+    },
+    "GOOGLESHEETS_EXPORT_SHEET_AS_PDF": {
+      "zh-CN": {
+        "title": "将单张工作表导出为 PDF",
+        "description": "按纸张方向、边距等排版设置将单张工作表或指定范围导出为 PDF。"
+      },
+      "zh-HK": {
+        "title": "將單張工作表匯出為 PDF",
+        "description": "按紙張方向、邊距等排版設定將單張工作表或指定範圍匯出為 PDF。"
+      },
+      "en-US": {
+        "title": "Export sheet tab as PDF",
+        "description": "Render a single worksheet tab or cell range as PDF with page layout options."
+      }
+    },
+    "GOOGLESHEETS_GET_DRIVE_FILE_METADATA": {
+      "zh-CN": {
+        "title": "查看表格文件元数据",
+        "description": "在不下载内容的情况下读取云端硬盘文件的元数据信息。"
+      },
+      "zh-HK": {
+        "title": "查看試算表檔案元數據",
+        "description": "在不下載內容的情況下讀取雲端硬碟檔案的元數據資訊。"
+      },
+      "en-US": {
+        "title": "Get spreadsheet file metadata",
+        "description": "Read Drive metadata for a spreadsheet file without downloading content."
+      }
+    },
+    "GOOGLESHEETS_GET_SHEET_NAMES": {
+      "zh-CN": {
+        "title": "列出所有工作表名称",
+        "description": "列出指定 Google 表格内的全部工作表标签页名称。"
+      },
+      "zh-HK": {
+        "title": "列出所有工作表名稱",
+        "description": "列出指定 Google 試算表內的全部工作表分頁名稱。"
+      },
+      "en-US": {
+        "title": "List worksheet names",
+        "description": "List all worksheet tab names in a Google Spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_GET_SPREADSHEET_BY_DATA_FILTER": {
+      "zh-CN": {
+        "title": "按数据筛选器读取表格",
+        "description": "根据指定的数据筛选器读取 Google 表格的匹配内容。"
+      },
+      "zh-HK": {
+        "title": "按資料篩選器讀取試算表",
+        "description": "根據指定的資料篩選器讀取 Google 試算表的匹配內容。"
+      },
+      "en-US": {
+        "title": "Get spreadsheet by data filter",
+        "description": "Read subsets of a Google Spreadsheet matching specified data filters."
+      }
+    },
+    "GOOGLESHEETS_GET_SPREADSHEET_INFO": {
+      "zh-CN": {
+        "title": "查看表格基本信息",
+        "description": "按 ID 读取表格的标题、语言区域、工作表列表等基本元数据。"
+      },
+      "zh-HK": {
+        "title": "查看試算表基本資訊",
+        "description": "按 ID 讀取試算表的標題、語言地區、工作表清單等基本元數據。"
+      },
+      "en-US": {
+        "title": "Get spreadsheet info",
+        "description": "Read core metadata such as title, locale, and sheets for a spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_LIST_CHARTS": {
+      "zh-CN": {
+        "title": "列出表格全部图表",
+        "description": "列出 Google 表格各工作表中的所有图表及其类型设置。"
+      },
+      "zh-HK": {
+        "title": "列出試算表全部圖表",
+        "description": "列出 Google 試算表各工作表中的所有圖表及其類型設定。"
+      },
+      "en-US": {
+        "title": "List all spreadsheet charts",
+        "description": "List all charts across worksheets in a Google Spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_LIST_DRIVE_CHANGES": {
+      "zh-CN": {
+        "title": "列出云端硬盘变更记录",
+        "description": "查看或接续读取 Google Drive 文件的变更记录分页。"
+      },
+      "zh-HK": {
+        "title": "列出雲端硬碟變更記錄",
+        "description": "查看或接續讀取 Google Drive 檔案的變更記錄分頁。"
+      },
+      "en-US": {
+        "title": "List Drive changes",
+        "description": "List a page of Google Drive change events after a page token."
+      }
+    },
+    "GOOGLESHEETS_SEARCH_DEVELOPER_METADATA": {
+      "zh-CN": {
+        "title": "搜索开发者元数据",
+        "description": "在表格中按条件搜索附加的开发者元数据条目。"
+      },
+      "zh-HK": {
+        "title": "搜尋開發者元數據",
+        "description": "在試算表中按條件搜尋附加的開發者元數據項目。"
+      },
+      "en-US": {
+        "title": "Search developer metadata",
+        "description": "Search developer metadata entries attached to a spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_SEARCH_SPREADSHEETS": {
+      "zh-CN": {
+        "title": "搜索 Google 表格",
+        "description": "按名称、内容、日期或星标等条件搜索可访问的 Google 表格。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Google 試算表",
+        "description": "按名稱、內容、日期或星號標記等條件搜尋可存取的 Google 試算表。"
+      },
+      "en-US": {
+        "title": "Search Google Spreadsheets",
+        "description": "Search accessible Google Spreadsheets by name, content, or date filters."
+      }
+    },
+    "GOOGLESHEETS_SPREADSHEETS_VALUES_BATCH_GET_BY_DATA_FILTER": {
+      "zh-CN": {
+        "title": "按数据筛选器批量读取数值",
+        "description": "使用数据筛选器一次读取表格中的多个单元格范围数值。"
+      },
+      "zh-HK": {
+        "title": "按資料篩選器批量讀取數值",
+        "description": "使用資料篩選器一次讀取試算表中的多個儲存格範圍數值。"
+      },
+      "en-US": {
+        "title": "Batch read values by data filter",
+        "description": "Read multiple ranges of spreadsheet values matched by data filters."
+      }
+    },
+    "GOOGLESHEETS_VALUES_GET": {
+      "zh-CN": {
+        "title": "读取单元格范围数值",
+        "description": "读取指定工作表或单元格范围内的数值内容。"
+      },
+      "zh-HK": {
+        "title": "讀取儲存格範圍數值",
+        "description": "讀取指定工作表或儲存格範圍內的數值內容。"
+      },
+      "en-US": {
+        "title": "Read cell range values",
+        "description": "Read values from a specified range of cells in a spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_AGGREGATE_COLUMN_DATA": {
+      "zh-CN": {
+        "title": "汇总表格列数据",
+        "description": "对指定列的全部或符合条件的行执行统计与汇总计算。"
+      },
+      "zh-HK": {
+        "title": "彙總試算表欄位數據",
+        "description": "對指定欄位的全部或符合條件的列執行統計與彙總計算。"
+      },
+      "en-US": {
+        "title": "Aggregate column data",
+        "description": "Aggregate values in a spreadsheet column across all or filtered rows."
+      }
+    },
+    "GOOGLESHEETS_GET_CONDITIONAL_FORMAT_RULES": {
+      "zh-CN": {
+        "title": "查看条件格式规则",
+        "description": "列出表格或指定工作表中设置的条件格式规则。"
+      },
+      "zh-HK": {
+        "title": "查看條件格式規則",
+        "description": "列出試算表或指定工作表中設定的條件格式規則。"
+      },
+      "en-US": {
+        "title": "Get conditional formatting rules",
+        "description": "List conditional formatting rules defined on a spreadsheet or sheet."
+      }
+    },
+    "GOOGLESHEETS_GET_DATA_VALIDATION_RULES": {
+      "zh-CN": {
+        "title": "查看数据验证规则",
+        "description": "提取表格中的下拉选项、数值限制等数据验证规则。"
+      },
+      "zh-HK": {
+        "title": "查看資料驗證規則",
+        "description": "提取試算表中的下拉選單、數值限制等資料驗證規則。"
+      },
+      "en-US": {
+        "title": "Get data validation rules",
+        "description": "Read dropdown and input validation rules configured in a spreadsheet."
+      }
+    },
+    "GOOGLESHEETS_LOOKUP_SPREADSHEET_ROW": {
+      "zh-CN": {
+        "title": "按关键词查找表格数据行",
+        "description": "在指定范围或工作表中查找首个与查询文本匹配的数据行。"
+      },
+      "zh-HK": {
+        "title": "按關鍵字查找試算表資料列",
+        "description": "在指定範圍或工作表中查找首個與查詢文字匹配的資料列。"
+      },
+      "en-US": {
+        "title": "Look up matching spreadsheet row",
+        "description": "Find the first row in a sheet or range where a cell matches a query."
+      }
+    }
+  },
+  "googleslides": {
+    "GOOGLESLIDES_PRESENTATIONS_GET": {
+      "zh-CN": {
+        "title": "读取幻灯片内容与结构",
+        "description": "按 ID 或名称读取最新版本的 Google 幻灯片及其完整结构。"
+      },
+      "zh-HK": {
+        "title": "讀取簡報內容與結構",
+        "description": "按 ID 或名稱讀取最新版本的 Google 簡報及其完整結構。"
+      },
+      "en-US": {
+        "title": "Get presentation details",
+        "description": "Read the latest version and slide structure of a presentation."
+      }
+    },
+    "GOOGLESLIDES_PRESENTATIONS_PAGES_GET": {
+      "zh-CN": {
+        "title": "读取单页幻灯片详情",
+        "description": "读取演示文稿中指定幻灯片、版式或母版页面的最新内容。"
+      },
+      "zh-HK": {
+        "title": "讀取單頁投影片詳情",
+        "description": "讀取簡報中指定投影片、版面配置或母片頁面的最新內容。"
+      },
+      "en-US": {
+        "title": "Get presentation slide page",
+        "description": "Read the latest content and layout of a specific page in a presentation."
+      }
+    },
+    "GOOGLESLIDES_GET_PAGE_THUMBNAIL2": {
+      "zh-CN": {
+        "title": "获取幻灯片缩略图",
+        "description": "生成演示文稿中指定幻灯片页面的最新预览缩略图链接。"
+      },
+      "zh-HK": {
+        "title": "取得投影片縮圖",
+        "description": "產生簡報中指定投影片頁面的最新預覽縮圖連結。"
+      },
+      "en-US": {
+        "title": "Get slide page thumbnail",
+        "description": "Generate a preview thumbnail image URL for a specific presentation page."
+      }
+    }
+  },
+  "googletasks": {
+    "GOOGLETASKS_GET_TASK": {
+      "zh-CN": {
+        "title": "查看单项任务详情",
+        "description": "按任务列表 ID 与任务 ID 读取单项任务的详细内容与状态。"
+      },
+      "zh-HK": {
+        "title": "查看單項工作詳情",
+        "description": "按工作清單 ID 與工作 ID 讀取單項工作的詳細內容與狀態。"
+      },
+      "en-US": {
+        "title": "Get task details",
+        "description": "Read full details of a specific task by its task list ID and task ID."
+      }
+    },
+    "GOOGLETASKS_GET_TASK_LIST": {
+      "zh-CN": {
+        "title": "查看单个任务列表",
+        "description": "按任务列表 ID 读取指定 Google Tasks 任务列表的信息。"
+      },
+      "zh-HK": {
+        "title": "查看單個工作清單",
+        "description": "按工作清單 ID 讀取指定 Google Tasks 工作清單的資訊。"
+      },
+      "en-US": {
+        "title": "Get task list details",
+        "description": "Read metadata for a specific Google Tasks list by ID."
+      }
+    },
+    "GOOGLETASKS_LIST_ALL_TASKS": {
+      "zh-CN": {
+        "title": "跨列表列出全部任务",
+        "description": "汇总列出当前账号所有任务列表中的任务项，支持条件筛选。"
+      },
+      "zh-HK": {
+        "title": "跨清單列出全部工作",
+        "description": "匯總列出目前帳號所有工作清單中的工作項目，支援條件篩選。"
+      },
+      "en-US": {
+        "title": "List tasks across all lists",
+        "description": "List tasks across all of your Google Tasks lists with optional filters."
+      }
+    },
+    "GOOGLETASKS_LIST_TASKS": {
+      "zh-CN": {
+        "title": "列出列表内的任务",
+        "description": "按日期、完成状态等筛选条件列出单个任务列表中的任务。"
+      },
+      "zh-HK": {
+        "title": "列出清單內的工作",
+        "description": "按日期、完成狀態等篩選條件列出單個工作清單中的工作。"
+      },
+      "en-US": {
+        "title": "List tasks in task list",
+        "description": "List tasks in a specific Google Tasks list with date and status filters."
+      }
+    },
+    "GOOGLETASKS_LIST_TASK_LISTS": {
+      "zh-CN": {
+        "title": "列出所有任务列表",
+        "description": "列出当前账号在 Google Tasks 中的全部任务列表。"
+      },
+      "zh-HK": {
+        "title": "列出所有工作清單",
+        "description": "列出目前帳號在 Google Tasks 中的全部工作清單。"
+      },
+      "en-US": {
+        "title": "List task lists",
+        "description": "List all task lists belonging to the connected Google Tasks account."
+      }
+    }
+  },
+  "confluence": {
+    "CONFLUENCE_DOWNLOAD_ATTACHMENT": {
+      "zh-CN": {
+        "title": "下载页面附件",
+        "description": "从 Confluence 页面下载指定的附件文件。"
+      },
+      "zh-HK": {
+        "title": "下載頁面附件",
+        "description": "從 Confluence 頁面下載指定的附件檔案。"
+      },
+      "en-US": {
+        "title": "Download page attachment",
+        "description": "Download an attachment file from a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_ATTACHMENTS": {
+      "zh-CN": {
+        "title": "列出页面附件",
+        "description": "按页面 ID 列出 Confluence 页面上的全部附件。"
+      },
+      "zh-HK": {
+        "title": "列出頁面附件",
+        "description": "按頁面 ID 列出 Confluence 頁面上的全部附件。"
+      },
+      "en-US": {
+        "title": "List page attachments",
+        "description": "List attachments attached to a Confluence page by page ID."
+      }
+    },
+    "CONFLUENCE_GET_ATTACHMENT_LABELS": {
+      "zh-CN": {
+        "title": "查看附件标签",
+        "description": "列出指定 Confluence 附件上的分类标签。"
+      },
+      "zh-HK": {
+        "title": "查看附件標籤",
+        "description": "列出指定 Confluence 附件上的分類標籤。"
+      },
+      "en-US": {
+        "title": "List attachment labels",
+        "description": "List labels applied to a Confluence attachment."
+      }
+    },
+    "CONFLUENCE_GET_AUDIT_LOGS": {
+      "zh-CN": {
+        "title": "查看审计日志",
+        "description": "查询并筛选 Confluence 站点的审计记录。"
+      },
+      "zh-HK": {
+        "title": "查看稽核日誌",
+        "description": "查詢並篩選 Confluence 站台的稽核記錄。"
+      },
+      "en-US": {
+        "title": "Get Confluence audit logs",
+        "description": "Retrieve and filter Confluence audit log records."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_BY_ID": {
+      "zh-CN": {
+        "title": "按 ID 读取博客文章",
+        "description": "按文章 ID 读取单篇 Confluence 博客文章的详细内容。"
+      },
+      "zh-HK": {
+        "title": "按 ID 讀取網誌文章",
+        "description": "按文章 ID 讀取單篇 Confluence 網誌文章的詳細內容。"
+      },
+      "en-US": {
+        "title": "Get blog post by ID",
+        "description": "Read full details of a Confluence blog post by ID."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_LABELS": {
+      "zh-CN": {
+        "title": "查看博客文章标签",
+        "description": "列出指定 Confluence 博客文章上的标签。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章標籤",
+        "description": "列出指定 Confluence 網誌文章上的標籤。"
+      },
+      "en-US": {
+        "title": "List blog post labels",
+        "description": "List labels attached to a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_LIKE_COUNT": {
+      "zh-CN": {
+        "title": "查看博客文章点赞数",
+        "description": "读取指定 Confluence 博客文章的累计点赞数量。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章讚好數",
+        "description": "讀取指定 Confluence 網誌文章的累計讚好數量。"
+      },
+      "en-US": {
+        "title": "Get blog post like count",
+        "description": "Read the total like count for a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_VERSIONS": {
+      "zh-CN": {
+        "title": "列出博客文章历史版本",
+        "description": "分页列出指定 Confluence 博客文章的版本记录。"
+      },
+      "zh-HK": {
+        "title": "列出網誌文章歷史版本",
+        "description": "分頁列出指定 Confluence 網誌文章的版本記錄。"
+      },
+      "en-US": {
+        "title": "List blog post versions",
+        "description": "List historical versions of a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_VERSION_DETAILS": {
+      "zh-CN": {
+        "title": "查看博客文章指定版本详情",
+        "description": "按文章 ID 与版本号读取特定历史版本的详细信息。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章指定版本詳情",
+        "description": "按文章 ID 與版本號讀取特定歷史版本的詳細資訊。"
+      },
+      "en-US": {
+        "title": "Get blog post version details",
+        "description": "Read details for a specific version of a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_BLOG_POSTS": {
+      "zh-CN": {
+        "title": "列出博客文章",
+        "description": "分页读取 Confluence 中的博客文章列表。"
+      },
+      "zh-HK": {
+        "title": "列出網誌文章",
+        "description": "分頁讀取 Confluence 中的網誌文章清單。"
+      },
+      "en-US": {
+        "title": "List blog posts",
+        "description": "Retrieve a paginated list of Confluence blog posts."
+      }
+    },
+    "CONFLUENCE_GET_BLOG_POSTS_FOR_LABEL": {
+      "zh-CN": {
+        "title": "按标签列出博客文章",
+        "description": "列出带有指定标签 ID 的 Confluence 博客文章。"
+      },
+      "zh-HK": {
+        "title": "按標籤列出網誌文章",
+        "description": "列出帶有指定標籤 ID 的 Confluence 網誌文章。"
+      },
+      "en-US": {
+        "title": "List blog posts by label",
+        "description": "List Confluence blog posts associated with a label ID."
+      }
+    },
+    "CONFLUENCE_GET_CHILD_PAGES": {
+      "zh-CN": {
+        "title": "列出子页面",
+        "description": "列出指定 Confluence 父页面下的全部直接子页面。"
+      },
+      "zh-HK": {
+        "title": "列出子頁面",
+        "description": "列出指定 Confluence 上層頁面下的全部直接子頁面。"
+      },
+      "en-US": {
+        "title": "List child pages",
+        "description": "List direct child pages under a given Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_FOLDER_BY_ID": {
+      "zh-CN": {
+        "title": "按 ID 查看内容文件夹",
+        "description": "按数字 ID 读取 Confluence 内容树中的文件夹信息。"
+      },
+      "zh-HK": {
+        "title": "按 ID 查看內容資料夾",
+        "description": "按數字 ID 讀取 Confluence 內容樹中的資料夾資訊。"
+      },
+      "en-US": {
+        "title": "Get folder by ID",
+        "description": "Read a Confluence content-tree folder by its ID."
+      }
+    },
+    "CONFLUENCE_GET_LABELS": {
+      "zh-CN": {
+        "title": "列出全站标签",
+        "description": "分页列出 Confluence 站点中的所有标签。"
+      },
+      "zh-HK": {
+        "title": "列出全站標籤",
+        "description": "分頁列出 Confluence 站台中的所有標籤。"
+      },
+      "en-US": {
+        "title": "List site labels",
+        "description": "Retrieve labels defined across the Confluence site."
+      }
+    },
+    "CONFLUENCE_GET_LABELS_FOR_PAGE": {
+      "zh-CN": {
+        "title": "查看页面标签",
+        "description": "按页面 ID 列出单个 Confluence 页面的标签。"
+      },
+      "zh-HK": {
+        "title": "查看頁面標籤",
+        "description": "按頁面 ID 列出單個 Confluence 頁面的標籤。"
+      },
+      "en-US": {
+        "title": "List page labels",
+        "description": "List labels attached to a specific Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_LABELS_FOR_SPACE": {
+      "zh-CN": {
+        "title": "查看知识空间标签",
+        "description": "列出指定 Confluence 知识空间（Space）本身的标签。"
+      },
+      "zh-HK": {
+        "title": "查看知識空間標籤",
+        "description": "列出指定 Confluence 知識空間（Space）本身的標籤。"
+      },
+      "en-US": {
+        "title": "List space labels",
+        "description": "List labels applied to a Confluence space."
+      }
+    },
+    "CONFLUENCE_GET_LABELS_FOR_SPACE_CONTENT": {
+      "zh-CN": {
+        "title": "查看知识空间内容标签",
+        "description": "列出指定 Confluence 知识空间内所有内容使用的标签。"
+      },
+      "zh-HK": {
+        "title": "查看知識空間內容標籤",
+        "description": "列出指定 Confluence 知識空間內所有內容使用的標籤。"
+      },
+      "en-US": {
+        "title": "List labels on space content",
+        "description": "List labels applied to content items inside a Confluence space."
+      }
+    },
+    "CONFLUENCE_GET_PAGES": {
+      "zh-CN": {
+        "title": "列出 Confluence 页面",
+        "description": "分页列出当前账号有权访问的 Confluence 页面。"
+      },
+      "zh-HK": {
+        "title": "列出 Confluence 頁面",
+        "description": "分頁列出目前帳號有權存取的 Confluence 頁面。"
+      },
+      "en-US": {
+        "title": "List Confluence pages",
+        "description": "Retrieve a paginated list of accessible Confluence pages."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_BY_ID": {
+      "zh-CN": {
+        "title": "按 ID 读取页面内容",
+        "description": "按页面 ID 读取 Confluence 页面的元数据与正文内容。"
+      },
+      "zh-HK": {
+        "title": "按 ID 讀取頁面內容",
+        "description": "按頁面 ID 讀取 Confluence 頁面的元數據與正文內容。"
+      },
+      "en-US": {
+        "title": "Get page by ID",
+        "description": "Read metadata and content of a Confluence page by ID."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_LIKE_COUNT": {
+      "zh-CN": {
+        "title": "查看页面点赞数",
+        "description": "读取指定 Confluence 页面的累计点赞数量。"
+      },
+      "zh-HK": {
+        "title": "查看頁面讚好數",
+        "description": "讀取指定 Confluence 頁面的累計讚好數量。"
+      },
+      "en-US": {
+        "title": "Get page like count",
+        "description": "Read the total like count for a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_VERSIONS": {
+      "zh-CN": {
+        "title": "列出页面历史版本",
+        "description": "分页读取指定 Confluence 页面的版本修订记录。"
+      },
+      "zh-HK": {
+        "title": "列出頁面歷史版本",
+        "description": "分頁讀取指定 Confluence 頁面的版本修訂記錄。"
+      },
+      "en-US": {
+        "title": "List page versions",
+        "description": "Retrieve the paginated version history of a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_SPACES": {
+      "zh-CN": {
+        "title": "查询知识空间列表",
+        "description": "按筛选条件分页查询 Confluence 知识空间。"
+      },
+      "zh-HK": {
+        "title": "查詢知識空間清單",
+        "description": "按篩選條件分頁查詢 Confluence 知識空間。"
+      },
+      "en-US": {
+        "title": "Get Confluence spaces",
+        "description": "Retrieve Confluence spaces with optional filters and pagination."
+      }
+    },
+    "CONFLUENCE_GET_SPACE_BY_ID": {
+      "zh-CN": {
+        "title": "按 ID 查看知识空间详情",
+        "description": "按空间 ID 读取指定 Confluence 知识空间的详细元数据。"
+      },
+      "zh-HK": {
+        "title": "按 ID 查看知識空間詳情",
+        "description": "按空間 ID 讀取指定 Confluence 知識空間的詳細元數據。"
+      },
+      "en-US": {
+        "title": "Get space by ID",
+        "description": "Read detailed metadata for a Confluence space by ID."
+      }
+    },
+    "CONFLUENCE_GET_SPACE_CONTENTS": {
+      "zh-CN": {
+        "title": "列出知识空间内的内容",
+        "description": "按空间键值分页列出该知识空间内的页面与博客文章。"
+      },
+      "zh-HK": {
+        "title": "列出知識空間內的內容",
+        "description": "按空間鍵值分頁列出該知識空間內的頁面與網誌文章。"
+      },
+      "en-US": {
+        "title": "List space contents",
+        "description": "List pages and blog posts inside a Confluence space."
+      }
+    },
+    "CONFLUENCE_GET_TASKS": {
+      "zh-CN": {
+        "title": "列出待办任务",
+        "description": "按负责人、空间、页面或状态筛选列出 Confluence 待办任务。"
+      },
+      "zh-HK": {
+        "title": "列出待辦事項",
+        "description": "按負責人、空間、頁面或狀態篩選列出 Confluence 待辦事項。"
+      },
+      "en-US": {
+        "title": "List Confluence tasks",
+        "description": "List Confluence action items filtered by assignee, space, page, or status."
+      }
+    },
+    "CONFLUENCE_LIST_SPACES": {
+      "zh-CN": {
+        "title": "列出可见知识空间",
+        "description": "分页列出当前账号可见的全部 Confluence 知识空间。"
+      },
+      "zh-HK": {
+        "title": "列出可見知識空間",
+        "description": "分頁列出目前帳號可見的全部 Confluence 知識空間。"
+      },
+      "en-US": {
+        "title": "List visible spaces",
+        "description": "List Confluence spaces visible to the connected user."
+      }
+    },
+    "CONFLUENCE_SEARCH_PAGES": {
+      "zh-CN": {
+        "title": "搜索 Confluence 页面",
+        "description": "按标题、知识空间与状态搜索 Confluence 页面。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Confluence 頁面",
+        "description": "按標題、知識空間與狀態搜尋 Confluence 頁面。"
+      },
+      "en-US": {
+        "title": "Search Confluence pages",
+        "description": "Search Confluence pages by title, space, and status."
+      }
+    },
+    "CONFLUENCE_SEARCH_SPACES": {
+      "zh-CN": {
+        "title": "搜索知识空间",
+        "description": "按名称、空间键、类型或标签搜索 Confluence 知识空间。"
+      },
+      "zh-HK": {
+        "title": "搜尋知識空間",
+        "description": "按名稱、空間鍵、類型或標籤搜尋 Confluence 知識空間。"
+      },
+      "en-US": {
+        "title": "Search Confluence spaces",
+        "description": "Search Confluence spaces by name, key, type, status, or labels."
+      }
+    },
+    "CONFLUENCE_VALIDATE_CREDENTIAL": {
+      "zh-CN": {
+        "title": "验证 Confluence 授权凭证",
+        "description": "通过读取当前登录用户信息验证 Confluence 凭证是否有效。"
+      },
+      "zh-HK": {
+        "title": "驗證 Confluence 授權憑證",
+        "description": "透過讀取目前登入使用者資訊驗證 Confluence 憑證是否有效。"
+      },
+      "en-US": {
+        "title": "Validate Confluence credentials",
+        "description": "Verify Confluence credentials by checking the authenticated user."
+      }
+    },
+    "CONFLUENCE_WHO_AM_I": {
+      "zh-CN": {
+        "title": "查看当前连接账号信息",
+        "description": "读取当前连接的 Atlassian 账号身份与可访问站点信息。"
+      },
+      "zh-HK": {
+        "title": "查看目前連接帳號資訊",
+        "description": "讀取目前連接的 Atlassian 帳號身分與可存取站台資訊。"
+      },
+      "en-US": {
+        "title": "Get connected Confluence identity",
+        "description": "Read the connected Confluence account identity and accessible sites."
+      }
+    },
+    "CONFLUENCE_CQL_SEARCH": {
+      "zh-CN": {
+        "title": "使用 CQL 搜索内容",
+        "description": "通过 Confluence 查询语言（CQL）精确检索页面、附件与内容。"
+      },
+      "zh-HK": {
+        "title": "使用 CQL 搜尋內容",
+        "description": "透過 Confluence 查詢語言（CQL）精確檢索頁面、附件與內容。"
+      },
+      "en-US": {
+        "title": "Search with CQL",
+        "description": "Search Confluence content using Confluence Query Language (CQL)."
+      }
+    },
+    "CONFLUENCE_FIND_TEXT_SELECTIONS": {
+      "zh-CN": {
+        "title": "定位页面纯文本片段",
+        "description": "在页面提取的纯文本中定位指定字符串出现的位置。"
+      },
+      "zh-HK": {
+        "title": "定位頁面純文字片段",
+        "description": "在頁面提取的純文字中定位指定字串出現的位置。"
+      },
+      "en-US": {
+        "title": "Find text occurrences in page",
+        "description": "Locate text occurrences within a Confluence page's plain text."
+      }
+    },
+    "CONFLUENCE_GET_BLOGPOST_OPERATIONS": {
+      "zh-CN": {
+        "title": "查看博客文章允许操作",
+        "description": "查看当前账号对指定博客文章可执行的权限操作。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章允許操作",
+        "description": "查看目前帳號對指定網誌文章可執行的權限操作。"
+      },
+      "en-US": {
+        "title": "Get permitted blog post operations",
+        "description": "Read permitted operations for a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_CONTENT_PROPERTIES_FOR_BLOG_POST": {
+      "zh-CN": {
+        "title": "查看博客文章内容属性",
+        "description": "分页读取指定博客文章上的自定义内容属性。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章內容屬性",
+        "description": "分頁讀取指定網誌文章上的自訂內容屬性。"
+      },
+      "en-US": {
+        "title": "List blog post content properties",
+        "description": "List custom content properties on a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_CONTENT_PROPERTIES_FOR_PAGE": {
+      "zh-CN": {
+        "title": "查看页面内容属性",
+        "description": "分页读取指定 Confluence 页面上的自定义内容属性。"
+      },
+      "zh-HK": {
+        "title": "查看頁面內容屬性",
+        "description": "分頁讀取指定 Confluence 頁面上的自訂內容屬性。"
+      },
+      "en-US": {
+        "title": "List page content properties",
+        "description": "List custom content properties on a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_CONTENT_RESTRICTIONS": {
+      "zh-CN": {
+        "title": "查看内容访问限制",
+        "description": "读取页面或内容项的查看与编辑权限限制。"
+      },
+      "zh-HK": {
+        "title": "查看內容存取限制",
+        "description": "讀取頁面或內容項目的檢視與編輯權限限制。"
+      },
+      "en-US": {
+        "title": "Get content restrictions",
+        "description": "Read view and edit restrictions applied to a Confluence content item."
+      }
+    },
+    "CONFLUENCE_GET_CURRENT_USER": {
+      "zh-CN": {
+        "title": "查看当前登录用户",
+        "description": "读取当前已授权 Confluence 账号的用户信息。"
+      },
+      "zh-HK": {
+        "title": "查看目前登入使用者",
+        "description": "讀取目前已授權 Confluence 帳號的使用者資訊。"
+      },
+      "en-US": {
+        "title": "Get current Confluence user",
+        "description": "Read profile details of the currently authenticated Confluence user."
+      }
+    },
+    "CONFLUENCE_GET_INLINE_COMMENTS_FOR_BLOG_POST": {
+      "zh-CN": {
+        "title": "查看博客文章行内评论",
+        "description": "读取指定 Confluence 博客文章上的行内批注评论。"
+      },
+      "zh-HK": {
+        "title": "查看網誌文章行內評論",
+        "description": "讀取指定 Confluence 網誌文章上的行內批註評論。"
+      },
+      "en-US": {
+        "title": "List blog post inline comments",
+        "description": "Read inline comments on a Confluence blog post."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_ANCESTORS": {
+      "zh-CN": {
+        "title": "查看页面父级路径",
+        "description": "按页面 ID 读取其所有上级祖先页面链。"
+      },
+      "zh-HK": {
+        "title": "查看頁面上層路徑",
+        "description": "按頁面 ID 讀取其所有上層祖先頁面鏈。"
+      },
+      "en-US": {
+        "title": "Get page ancestors",
+        "description": "Retrieve the ancestor page hierarchy for a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_FOOTER_COMMENTS": {
+      "zh-CN": {
+        "title": "查看页面底部评论",
+        "description": "读取指定 Confluence 页面底部的讨论评论。"
+      },
+      "zh-HK": {
+        "title": "查看頁面底部評論",
+        "description": "讀取指定 Confluence 頁面底部的討論評論。"
+      },
+      "en-US": {
+        "title": "List page footer comments",
+        "description": "Read footer comments at the bottom of a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_PAGE_INLINE_COMMENTS": {
+      "zh-CN": {
+        "title": "查看页面行内评论",
+        "description": "读取指定 Confluence 页面正文中的行内批注评论。"
+      },
+      "zh-HK": {
+        "title": "查看頁面行內評論",
+        "description": "讀取指定 Confluence 頁面正文中的行內批註評論。"
+      },
+      "en-US": {
+        "title": "List page inline comments",
+        "description": "Read inline comments attached to text in a Confluence page."
+      }
+    },
+    "CONFLUENCE_GET_SPACE_PROPERTIES": {
+      "zh-CN": {
+        "title": "查看知识空间自定义属性",
+        "description": "读取保存在指定 Confluence 知识空间上的自定义元数据与设置。"
+      },
+      "zh-HK": {
+        "title": "查看知識空間自訂屬性",
+        "description": "讀取儲存在指定 Confluence 知識空間上的自訂元數據與設定。"
+      },
+      "en-US": {
+        "title": "Get space properties",
+        "description": "Read custom metadata properties stored on a Confluence space."
+      }
+    },
+    "CONFLUENCE_GET_USER_ANONYMOUS": {
+      "zh-CN": {
+        "title": "查看匿名访客设置",
+        "description": "读取 Confluence 站点对匿名访客账号的信息与权限设置。"
+      },
+      "zh-HK": {
+        "title": "查看匿名訪客設定",
+        "description": "讀取 Confluence 站台對匿名訪客帳號的資訊與權限設定。"
+      },
+      "en-US": {
+        "title": "Get anonymous user info",
+        "description": "Read anonymous guest user details on the Confluence site."
+      }
+    },
+    "CONFLUENCE_SEARCH_CONTENT": {
+      "zh-CN": {
+        "title": "按标题检索页面内容",
+        "description": "按页面标题快速检索并排序匹配的 Confluence 页面。"
+      },
+      "zh-HK": {
+        "title": "按標題檢索頁面內容",
+        "description": "按頁面標題快速檢索並排序匹配的 Confluence 頁面。"
+      },
+      "en-US": {
+        "title": "Search pages by title",
+        "description": "Search and rank Confluence pages matching a title query."
+      }
+    },
+    "CONFLUENCE_SEARCH_USERS": {
+      "zh-CN": {
+        "title": "搜索 Confluence 用户",
+        "description": "按关键词或账号 ID 搜索 Confluence 用户。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Confluence 使用者",
+        "description": "按關鍵字或帳號 ID 搜尋 Confluence 使用者。"
+      },
+      "en-US": {
+        "title": "Search Confluence users",
+        "description": "Search Confluence users with optional account filters."
+      }
+    }
+  },
+  "jira": {
+    "JIRA_FETCH_BULK_ISSUES": {
+      "zh-CN": {
+        "title": "批量读取多个事项",
+        "description": "按事项 ID 或键值一次批量读取最多 100 个 Jira 事项。"
+      },
+      "zh-HK": {
+        "title": "批量讀取多個議題",
+        "description": "按議題 ID 或鍵值一次批量讀取最多 100 個 Jira 議題。"
+      },
+      "en-US": {
+        "title": "Bulk fetch Jira issues",
+        "description": "Fetch up to 100 Jira issues in one call by ID or issue key."
+      }
+    },
+    "JIRA_GET_ALL_GROUPS": {
+      "zh-CN": {
+        "title": "列出所有用户群组",
+        "description": "分页列出 Jira 站点中的用户群组名称与 ID。"
+      },
+      "zh-HK": {
+        "title": "列出所有使用者群組",
+        "description": "分頁列出 Jira 站台中的使用者群組名稱與 ID。"
+      },
+      "en-US": {
+        "title": "List Jira groups",
+        "description": "Retrieve a paginated list of user groups in Jira."
+      }
+    },
+    "JIRA_GET_ALL_PROJECTS": {
+      "zh-CN": {
+        "title": "列出可见 Jira 项目",
+        "description": "分页列出当前账号可见的 Jira 项目并支持条件筛选。"
+      },
+      "zh-HK": {
+        "title": "列出可見 Jira 專案",
+        "description": "分頁列出目前帳號可見的 Jira 專案並支援條件篩選。"
+      },
+      "en-US": {
+        "title": "List Jira projects",
+        "description": "List visible Jira projects with server-side filtering and pagination."
+      }
+    },
+    "JIRA_GET_ALL_USERS": {
+      "zh-CN": {
+        "title": "列出所有 Jira 用户",
+        "description": "分页列出 Jira 站点中的用户与系统账号。"
+      },
+      "zh-HK": {
+        "title": "列出所有 Jira 使用者",
+        "description": "分頁列出 Jira 站台中的使用者與系統帳號。"
+      },
+      "en-US": {
+        "title": "List all Jira users",
+        "description": "Retrieve a paginated list of users in the Jira instance."
+      }
+    },
+    "JIRA_GET_ATTACHMENT": {
+      "zh-CN": {
+        "title": "下载事项附件",
+        "description": "按附件 ID 下载 Jira 事项上的附件文件内容。"
+      },
+      "zh-HK": {
+        "title": "下載議題附件",
+        "description": "按附件 ID 下載 Jira 議題上的附件檔案內容。"
+      },
+      "en-US": {
+        "title": "Download Jira attachment",
+        "description": "Download the binary content of a Jira issue attachment by ID."
+      }
+    },
+    "JIRA_GET_ATTACHMENT_META": {
+      "zh-CN": {
+        "title": "查看附件上传设置",
+        "description": "读取 Jira 站点的附件启用状态与大小限制等设置。"
+      },
+      "zh-HK": {
+        "title": "查看附件上傳設定",
+        "description": "讀取 Jira 站台的附件啟用狀態與大小限制等設定。"
+      },
+      "en-US": {
+        "title": "Get attachment settings",
+        "description": "Read global Jira attachment settings such as upload size limits."
+      }
+    },
+    "JIRA_GET_COMPONENTS": {
+      "zh-CN": {
+        "title": "查询项目组件",
+        "description": "列出或搜索 Jira 项目中的功能模块组件（Components）。"
+      },
+      "zh-HK": {
+        "title": "查詢專案元件",
+        "description": "列出或搜尋 Jira 專案中的功能模組元件（Components）。"
+      },
+      "en-US": {
+        "title": "List project components",
+        "description": "List and search components configured in Jira projects."
+      }
+    },
+    "JIRA_GET_CREATE_METADATA_ISSUE_TYPE_FIELDS": {
+      "zh-CN": {
+        "title": "查看创建事项所需字段定义",
+        "description": "读取指定项目与事项类型的必填字段及可选值元数据。"
+      },
+      "zh-HK": {
+        "title": "查看建立議題所需欄位定義",
+        "description": "讀取指定專案與議題類型的必填欄位及可選值元數據。"
+      },
+      "en-US": {
+        "title": "Get issue creation field metadata",
+        "description": "Read required fields and allowed values for creating an issue type."
+      }
+    },
+    "JIRA_GET_CURRENT_USER": {
+      "zh-CN": {
+        "title": "查看当前登录 Jira 用户",
+        "description": "读取当前已授权 Jira 账号的个人信息与账号 ID。"
+      },
+      "zh-HK": {
+        "title": "查看目前登入 Jira 使用者",
+        "description": "讀取目前已授權 Jira 帳號的個人資訊與帳號 ID。"
+      },
+      "en-US": {
+        "title": "Get current Jira user",
+        "description": "Read details and account ID of the authenticated Jira user."
+      }
+    },
+    "JIRA_GET_DASHBOARDS": {
+      "zh-CN": {
+        "title": "列出 Jira 仪表盘",
+        "description": "列出当前用户可见的 Jira 仪表盘列表。"
+      },
+      "zh-HK": {
+        "title": "列出 Jira 儀表板",
+        "description": "列出目前使用者可見的 Jira 儀表板清單。"
+      },
+      "en-US": {
+        "title": "List Jira dashboards",
+        "description": "List Jira dashboards visible to the current user."
+      }
+    },
+    "JIRA_GET_FAVORITE_FILTERS": {
+      "zh-CN": {
+        "title": "查看收藏的筛选器",
+        "description": "列出当前用户收藏的已保存筛选器。"
+      },
+      "zh-HK": {
+        "title": "查看已收藏篩選器",
+        "description": "列出目前使用者設為最愛的已儲存篩選器。"
+      },
+      "en-US": {
+        "title": "Get favorite Jira filters",
+        "description": "List saved Jira filters marked as favorites by the current user."
+      }
+    },
+    "JIRA_GET_FIELDS": {
+      "zh-CN": {
+        "title": "列出事项字段定义",
+        "description": "读取 Jira 系统字段与自定义字段的 ID、名称与结构定义。"
+      },
+      "zh-HK": {
+        "title": "列出議題欄位定義",
+        "description": "讀取 Jira 系統欄位與自訂欄位的 ID、名稱與結構定義。"
+      },
+      "en-US": {
+        "title": "List Jira issue fields",
+        "description": "Read system and custom issue field definitions in Jira."
+      }
+    },
+    "JIRA_GET_FIELDS_PAGINATED": {
+      "zh-CN": {
+        "title": "分页查询自定义与系统字段",
+        "description": "分页筛选并读取 Jira 中的自定义字段与系统字段。"
+      },
+      "zh-HK": {
+        "title": "分頁查詢自訂與系統欄位",
+        "description": "分頁篩選並讀取 Jira 中的自訂欄位與系統欄位。"
+      },
+      "en-US": {
+        "title": "List Jira fields (paginated)",
+        "description": "Filter and paginate through custom and system fields in Jira."
+      }
+    },
+    "JIRA_GET_FILTER": {
+      "zh-CN": {
+        "title": "查看单个已保存筛选器",
+        "description": "按 ID 读取指定 Jira 筛选器的 JQL 语句与共享设置。"
+      },
+      "zh-HK": {
+        "title": "查看單個已儲存篩選器",
+        "description": "按 ID 讀取指定 Jira 篩選器的 JQL 語句與共用設定。"
+      },
+      "en-US": {
+        "title": "Get saved Jira filter",
+        "description": "Read a saved Jira filter by ID, including its JQL and sharing details."
+      }
+    },
+    "JIRA_GET_GROUP": {
+      "zh-CN": {
+        "title": "查看单个用户群组",
+        "description": "按名称或 ID 读取指定 Jira 用户群组的详情。"
+      },
+      "zh-HK": {
+        "title": "查看單個使用者群組",
+        "description": "按名稱或 ID 讀取指定 Jira 使用者群組的詳情。"
+      },
+      "en-US": {
+        "title": "Get Jira group details",
+        "description": "Read details of a specific Jira user group by name or ID."
+      }
+    },
+    "JIRA_GET_ISSUE": {
+      "zh-CN": {
+        "title": "查看单个事项详情",
+        "description": "按事项 ID 或键值读取单个 Jira 事项的字段与扩展信息。"
+      },
+      "zh-HK": {
+        "title": "查看單個議題詳情",
+        "description": "按議題 ID 或鍵值讀取單個 Jira 議題的欄位與擴充資訊。"
+      },
+      "en-US": {
+        "title": "Get Jira issue details",
+        "description": "Read a Jira issue by ID or key with selected fields and expansions."
+      }
+    },
+    "JIRA_GET_ISSUE_EDIT_METADATA": {
+      "zh-CN": {
+        "title": "查看事项可编辑字段定义",
+        "description": "读取指定 Jira 事项当前允许修改的字段元数据。"
+      },
+      "zh-HK": {
+        "title": "查看議題可編輯欄位定義",
+        "description": "讀取指定 Jira 議題目前允許修改的欄位元數據。"
+      },
+      "en-US": {
+        "title": "Get issue editable field metadata",
+        "description": "Read metadata for fields editable on a specific Jira issue."
+      }
+    },
+    "JIRA_GET_ISSUE_PICKER_SUGGESTIONS": {
+      "zh-CN": {
+        "title": "获取事项自动补全建议",
+        "description": "按输入关键词快速获取匹配的 Jira 事项候选列表。"
+      },
+      "zh-HK": {
+        "title": "取得議題自動完成建議",
+        "description": "按輸入關鍵字快速取得匹配的 Jira 議題候選清單。"
+      },
+      "en-US": {
+        "title": "Get issue picker suggestions",
+        "description": "Search issues with autocomplete suggestions for picker queries."
+      }
+    },
+    "JIRA_GET_ISSUE_TYPES": {
+      "zh-CN": {
+        "title": "列出所有事项类型",
+        "description": "列出当前账号可用的全部 Jira 事项类型（如 Bug、Story、Task）。"
+      },
+      "zh-HK": {
+        "title": "列出所有議題類型",
+        "description": "列出目前帳號可用的全部 Jira 議題類型（如 Bug、Story、Task）。"
+      },
+      "en-US": {
+        "title": "List Jira issue types",
+        "description": "List all Jira issue types available to the current user."
+      }
+    },
+    "JIRA_GET_MY_PERMISSIONS": {
+      "zh-CN": {
+        "title": "查看我的 Jira 权限",
+        "description": "读取当前账号在全局或指定项目/事项上的操作权限。"
+      },
+      "zh-HK": {
+        "title": "查看我的 Jira 權限",
+        "description": "讀取目前帳號在全域或指定專案/議題上的操作權限。"
+      },
+      "en-US": {
+        "title": "Get my Jira permissions",
+        "description": "Read permissions granted to the authenticated user in Jira."
+      }
+    },
+    "JIRA_GET_PROJECT": {
+      "zh-CN": {
+        "title": "查看单个 Jira 项目详情",
+        "description": "按项目 ID 或键值读取 Jira 项目的详细配置与信息。"
+      },
+      "zh-HK": {
+        "title": "查看單個 Jira 專案詳情",
+        "description": "按專案 ID 或鍵值讀取 Jira 專案的詳細設定與資訊。"
+      },
+      "en-US": {
+        "title": "Get Jira project details",
+        "description": "Read details of a Jira project by ID or project key."
+      }
+    },
+    "JIRA_GET_PROJECT_ROLES": {
+      "zh-CN": {
+        "title": "查看项目角色列表",
+        "description": "列出指定 Jira 项目中定义的全部角色。"
+      },
+      "zh-HK": {
+        "title": "查看專案角色清單",
+        "description": "列出指定 Jira 專案中定義的全部角色。"
+      },
+      "en-US": {
+        "title": "List project roles",
+        "description": "List all roles configured for a specific Jira project."
+      }
+    },
+    "JIRA_GET_PROJECT_TEMPLATES": {
+      "zh-CN": {
+        "title": "列出项目模板",
+        "description": "按项目类型列出可用的 Jira 项目模板键值。"
+      },
+      "zh-HK": {
+        "title": "列出專案範本",
+        "description": "按專案類型列出可用的 Jira 專案範本鍵值。"
+      },
+      "en-US": {
+        "title": "List project templates",
+        "description": "List available Jira project templates, optionally filtered by type."
+      }
+    },
+    "JIRA_GET_RECENT_PROJECTS": {
+      "zh-CN": {
+        "title": "查看最近访问的项目",
+        "description": "列出当前账号最近浏览或操作过的 Jira 项目。"
+      },
+      "zh-HK": {
+        "title": "查看最近存取的專案",
+        "description": "列出目前帳號最近瀏覽或操作過的 Jira 專案。"
+      },
+      "en-US": {
+        "title": "List recent Jira projects",
+        "description": "Retrieve Jira projects recently accessed by the current user."
+      }
+    },
+    "JIRA_GET_SERVER_INFO": {
+      "zh-CN": {
+        "title": "查看 Jira 服务器信息",
+        "description": "读取 Jira 实例的版本、构建号与部署环境信息。"
+      },
+      "zh-HK": {
+        "title": "查看 Jira 伺服器資訊",
+        "description": "讀取 Jira 執行個體的版本、建置號與部署環境資訊。"
+      },
+      "en-US": {
+        "title": "Get Jira server info",
+        "description": "Read version, build, and deployment information for the Jira instance."
+      }
+    },
+    "JIRA_GET_SERVICE_DESK_REQUEST_TYPE_FIELDS": {
+      "zh-CN": {
+        "title": "查看服务台请求字段定义",
+        "description": "读取 Jira Service Management 请求类型的表单字段元数据。"
+      },
+      "zh-HK": {
+        "title": "查看服務台請求欄位定義",
+        "description": "讀取 Jira Service Management 請求類型的表單欄位元數據。"
+      },
+      "en-US": {
+        "title": "Get service desk request fields",
+        "description": "Read field metadata for a Jira Service Management request type."
+      }
+    },
+    "JIRA_GET_SPRINT": {
+      "zh-CN": {
+        "title": "查看单个迭代（Sprint）详情",
+        "description": "按 Sprint ID 读取指定敏捷迭代的状态与起止时间。"
+      },
+      "zh-HK": {
+        "title": "查看單個衝刺（Sprint）詳情",
+        "description": "按 Sprint ID 讀取指定敏捷衝刺的狀態與起止時間。"
+      },
+      "en-US": {
+        "title": "Get sprint details",
+        "description": "Read details and schedule for a specific Jira sprint by ID."
+      }
+    },
+    "JIRA_GET_TRANSITIONS": {
+      "zh-CN": {
+        "title": "查看事项可用状态流转",
+        "description": "列出指定 Jira 事项当前可执行的工作流状态转换。"
+      },
+      "zh-HK": {
+        "title": "查看議題可用狀態流轉",
+        "description": "列出指定 Jira 議題目前可執行的工作流程狀態轉換。"
+      },
+      "en-US": {
+        "title": "List available issue transitions",
+        "description": "Read available workflow status transitions for a Jira issue."
+      }
+    },
+    "JIRA_GET_USER_GROUPS": {
+      "zh-CN": {
+        "title": "查看用户所属群组",
+        "description": "按账号 ID 列出指定 Jira 用户所属的全部群组。"
+      },
+      "zh-HK": {
+        "title": "查看使用者所屬群組",
+        "description": "按帳號 ID 列出指定 Jira 使用者所屬的全部群組。"
+      },
+      "en-US": {
+        "title": "List groups for user",
+        "description": "Retrieve all Jira groups a specific user belongs to."
+      }
+    },
+    "JIRA_LIST_BOARDS": {
+      "zh-CN": {
+        "title": "列出敏捷看板",
+        "description": "分页列出并筛选 Jira 中的 Scrum 或 Kanban 看板。"
+      },
+      "zh-HK": {
+        "title": "列出敏捷看板",
+        "description": "分頁列出並篩選 Jira 中的 Scrum 或 Kanban 看板。"
+      },
+      "en-US": {
+        "title": "List Jira boards",
+        "description": "Retrieve paginated Scrum and Kanban boards with filters."
+      }
+    },
+    "JIRA_LIST_DASHBOARD_GADGETS": {
+      "zh-CN": {
+        "title": "列出仪表盘小组件",
+        "description": "列出指定 Jira 仪表盘上安装的图表与统计小组件。"
+      },
+      "zh-HK": {
+        "title": "列出儀表板小工具",
+        "description": "列出指定 Jira 儀表板上安裝的圖表與統計小工具。"
+      },
+      "en-US": {
+        "title": "List dashboard gadgets",
+        "description": "List gadgets configured on a Jira dashboard."
+      }
+    },
+    "JIRA_LIST_FILTERS": {
+      "zh-CN": {
+        "title": "搜索与列出已保存筛选器",
+        "description": "搜索并列出当前用户可见的 Jira 已保存筛选器。"
+      },
+      "zh-HK": {
+        "title": "搜尋與列出已儲存篩選器",
+        "description": "搜尋並列出目前使用者可見的 Jira 已儲存篩選器。"
+      },
+      "en-US": {
+        "title": "Search saved Jira filters",
+        "description": "Search and list saved Jira filters visible to the current user."
+      }
+    },
+    "JIRA_LIST_GROUPS_PICKER": {
+      "zh-CN": {
+        "title": "搜索用户群组候选",
+        "description": "按名称关键词快速查找匹配的 Jira 群组候选列表。"
+      },
+      "zh-HK": {
+        "title": "搜尋使用者群組候選",
+        "description": "按名稱關鍵字快速查找匹配的 Jira 群組候選清單。"
+      },
+      "en-US": {
+        "title": "Find groups for picker",
+        "description": "Search Jira user groups with autocomplete matching."
+      }
+    },
+    "JIRA_LIST_ISSUE_COMMENTS": {
+      "zh-CN": {
+        "title": "列出事项评论",
+        "description": "分页读取指定 Jira 事项下的全部评论内容。"
+      },
+      "zh-HK": {
+        "title": "列出議題評論",
+        "description": "分頁讀取指定 Jira 議題下的全部評論內容。"
+      },
+      "en-US": {
+        "title": "List issue comments",
+        "description": "Retrieve paginated comments on a Jira issue."
+      }
+    },
+    "JIRA_LIST_SPRINTS": {
+      "zh-CN": {
+        "title": "列出看板迭代（Sprints）",
+        "description": "按状态筛选并分页列出指定敏捷看板下的迭代。"
+      },
+      "zh-HK": {
+        "title": "列出看板衝刺（Sprints）",
+        "description": "按狀態篩選並分頁列出指定敏捷看板下的衝刺。"
+      },
+      "en-US": {
+        "title": "List board sprints",
+        "description": "Retrieve paginated sprints from a Jira board with state filters."
+      }
+    },
+    "JIRA_SEARCH_DASHBOARDS": {
+      "zh-CN": {
+        "title": "搜索 Jira 仪表盘",
+        "description": "按名称与筛选条件搜索 Jira 仪表盘。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Jira 儀表板",
+        "description": "按名稱與篩選條件搜尋 Jira 儀表板。"
+      },
+      "en-US": {
+        "title": "Search Jira dashboards",
+        "description": "Search Jira dashboards with filtering, sorting, and pagination."
+      }
+    },
+    "JIRA_SEARCH_FOR_ISSUES_USING_JQL_GET": {
+      "zh-CN": {
+        "title": "使用 JQL 查询事项（分页）",
+        "description": "通过 JQL 查询语句与游标分页检索 Jira 事项及指定字段。"
+      },
+      "zh-HK": {
+        "title": "使用 JQL 查詢議題（分頁）",
+        "description": "透過 JQL 查詢語句與游標分頁檢索 Jira 議題及指定欄位。"
+      },
+      "en-US": {
+        "title": "Search issues with JQL (cursor)",
+        "description": "Search Jira issues using JQL with token pagination and field selection."
+      }
+    },
+    "JIRA_SEARCH_ISSUES": {
+      "zh-CN": {
+        "title": "搜索 Jira 事项",
+        "description": "使用结构化筛选条件或 JQL 搜索 Jira 事项。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Jira 議題",
+        "description": "使用結構化篩選條件或 JQL 搜尋 Jira 議題。"
+      },
+      "en-US": {
+        "title": "Search Jira issues",
+        "description": "Search Jira issues using structured filters or JQL queries."
+      }
+    },
+    "JIRA_WHO_AM_I": {
+      "zh-CN": {
+        "title": "查看当前 Jira 连接身份",
+        "description": "读取当前 Jira 连接关联的账号身份与可访问站点。"
+      },
+      "zh-HK": {
+        "title": "查看目前 Jira 連接身分",
+        "description": "讀取目前 Jira 連接關聯的帳號身分與可存取站台。"
+      },
+      "en-US": {
+        "title": "Get connected Jira identity",
+        "description": "Read connection identity details and accessible Atlassian sites."
+      }
+    },
+    "JIRA_BULK_FETCH_ISSUE_CHANGELOGS": {
+      "zh-CN": {
+        "title": "批量读取事项变更记录",
+        "description": "一次批量读取多个 Jira 事项的字段变更历史记录。"
+      },
+      "zh-HK": {
+        "title": "批量讀取議題變更記錄",
+        "description": "一次批量讀取多個 Jira 議題的欄位變更歷史記錄。"
+      },
+      "en-US": {
+        "title": "Bulk fetch issue changelogs",
+        "description": "Fetch paginated change history logs across multiple Jira issues."
+      }
+    },
+    "JIRA_CHECK_PERMISSIONS": {
+      "zh-CN": {
+        "title": "检查用户操作权限",
+        "description": "验证用户是否具备指定的全局或项目级 Jira 操作权限。"
+      },
+      "zh-HK": {
+        "title": "檢查使用者操作權限",
+        "description": "驗證使用者是否具備指定的全域或專案級 Jira 操作權限。"
+      },
+      "en-US": {
+        "title": "Check user permissions",
+        "description": "Verify whether a user holds specific global or project permissions."
+      }
+    },
+    "JIRA_CREATE_JQL_AUTOCOMPLETEDATA": {
+      "zh-CN": {
+        "title": "读取 JQL 自动补全字典",
+        "description": "读取 JQL 查询可用的保留字、字段名称与函数列表。"
+      },
+      "zh-HK": {
+        "title": "讀取 JQL 自動完成字典",
+        "description": "讀取 JQL 查詢可用的保留字、欄位名稱與函數清單。"
+      },
+      "en-US": {
+        "title": "Get JQL autocomplete data",
+        "description": "Retrieve JQL reserved words, field names, and functions."
+      }
+    },
+    "JIRA_EVALUATE_JIRA_EXPRESSION": {
+      "zh-CN": {
+        "title": "计算 Jira 表达式",
+        "description": "基于事项数据执行只读的 Jira Expression 计算与转换。"
+      },
+      "zh-HK": {
+        "title": "計算 Jira 運算式",
+        "description": "基於議題資料執行唯讀的 Jira Expression 計算與轉換。"
+      },
+      "en-US": {
+        "title": "Evaluate Jira expression",
+        "description": "Evaluate a read-only Jira expression to extract or compute issue data."
+      }
+    },
+    "JIRA_FIND_USERS2": {
+      "zh-CN": {
+        "title": "搜索 Jira 用户",
+        "description": "按关键词、账号 ID 或属性搜索匹配的 Jira 用户。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Jira 使用者",
+        "description": "按關鍵字、帳號 ID 或屬性搜尋匹配的 Jira 使用者。"
+      },
+      "en-US": {
+        "title": "Search Jira users",
+        "description": "Search Jira users by query string, account ID, or user property."
+      }
+    },
+    "JIRA_FIND_USERS_FOR_PICKER": {
+      "zh-CN": {
+        "title": "搜索用户选择器候选",
+        "description": "按显示名称或邮箱搜索供选择器使用的用户候选名单。"
+      },
+      "zh-HK": {
+        "title": "搜尋使用者選擇器候選",
+        "description": "按顯示名稱或電郵搜尋供選擇器使用的使用者候選名單。"
+      },
+      "en-US": {
+        "title": "Find users for picker",
+        "description": "Find matching Jira users by display name or email for user pickers."
+      }
+    },
+    "JIRA_FIND_USERS_WITH_PERMISSIONS": {
+      "zh-CN": {
+        "title": "查找具备指定权限的用户",
+        "description": "查找在指定项目或事项上同时拥有全部目标权限的用户。"
+      },
+      "zh-HK": {
+        "title": "查找具備指定權限的使用者",
+        "description": "查找在指定專案或議題上同時擁有全部目標權限的使用者。"
+      },
+      "en-US": {
+        "title": "Find users with permissions",
+        "description": "Find users who hold all requested permissions on a project or issue."
+      }
+    },
+    "JIRA_GET_ALL_ISSUE_TYPE_SCHEMES": {
+      "zh-CN": {
+        "title": "列出事项类型方案",
+        "description": "分页列出 Jira 中的全部事项类型配置方案。"
+      },
+      "zh-HK": {
+        "title": "列出議題類型方案",
+        "description": "分頁列出 Jira 中的全部議題類型配置方案。"
+      },
+      "en-US": {
+        "title": "List issue type schemes",
+        "description": "Retrieve Jira issue type schemes with filtering and pagination."
+      }
+    },
+    "JIRA_GET_ALL_STATUSES": {
+      "zh-CN": {
+        "title": "列出所有工作流状态",
+        "description": "列出 Jira 工作流中定义的全部事项状态。"
+      },
+      "zh-HK": {
+        "title": "列出所有工作流程狀態",
+        "description": "列出 Jira 工作流程中定義的全部議題狀態。"
+      },
+      "en-US": {
+        "title": "List workflow statuses",
+        "description": "Retrieve all issue statuses associated with Jira workflows."
+      }
+    },
+    "JIRA_GET_BOARD": {
+      "zh-CN": {
+        "title": "查看单个敏捷看板详情",
+        "description": "按看板 ID 读取看板类型、所属项目与可见性设置。"
+      },
+      "zh-HK": {
+        "title": "查看單個敏捷看板詳情",
+        "description": "按看板 ID 讀取看板類型、所屬專案與可見性設定。"
+      },
+      "en-US": {
+        "title": "Get Jira board details",
+        "description": "Read identity, type, location, and visibility of a Jira board."
+      }
+    },
+    "JIRA_GET_BOARD_CONFIGURATION": {
+      "zh-CN": {
+        "title": "查看敏捷看板配置",
+        "description": "读取指定看板的列映射、筛选器与排序规则设置。"
+      },
+      "zh-HK": {
+        "title": "查看敏捷看板配置",
+        "description": "讀取指定看板的欄位映射、篩選器與排序規則設定。"
+      },
+      "en-US": {
+        "title": "Get board configuration",
+        "description": "Read columns, filter, ranking, and settings for a Jira board."
+      }
+    },
+    "JIRA_GET_BULK_OPERATION_STATUS": {
+      "zh-CN": {
+        "title": "查询批量操作进度",
+        "description": "读取单个异步 Jira 批量任务的执行进度与状态。"
+      },
+      "zh-HK": {
+        "title": "查詢批量操作進度",
+        "description": "讀取單個非同步 Jira 批量任務的執行進度與狀態。"
+      },
+      "en-US": {
+        "title": "Get bulk operation status",
+        "description": "Check status and progress of an asynchronous Jira bulk operation."
+      }
+    },
+    "JIRA_GET_COMMENT": {
+      "zh-CN": {
+        "title": "查看单条事项评论",
+        "description": "按评论 ID 读取 Jira 事项上的指定评论详情。"
+      },
+      "zh-HK": {
+        "title": "查看單條議題評論",
+        "description": "按評論 ID 讀取 Jira 議題上的指定評論詳情。"
+      },
+      "en-US": {
+        "title": "Get issue comment",
+        "description": "Read a specific comment on a Jira issue by comment ID."
+      }
+    },
+    "JIRA_GET_DASHBOARD_ITEM_PROPERTIES": {
+      "zh-CN": {
+        "title": "查看仪表盘项属性",
+        "description": "列出仪表盘小组件的属性键或读取指定属性值。"
+      },
+      "zh-HK": {
+        "title": "查看儀表板項目屬性",
+        "description": "列出儀表板小工具的屬性鍵或讀取指定屬性值。"
+      },
+      "en-US": {
+        "title": "Get dashboard item properties",
+        "description": "List property keys or read a property value on a dashboard item."
+      }
+    },
+    "JIRA_GET_INFO": {
+      "zh-CN": {
+        "title": "查看服务管理实例信息",
+        "description": "读取 Jira Service Management 的版本与运行环境信息。"
+      },
+      "zh-HK": {
+        "title": "查看服務管理執行個體資訊",
+        "description": "讀取 Jira Service Management 的版本與執行環境資訊。"
+      },
+      "en-US": {
+        "title": "Get Service Management info",
+        "description": "Read runtime version details for Jira Service Management."
+      }
+    },
+    "JIRA_GET_ISSUE_CHANGELOGS": {
+      "zh-CN": {
+        "title": "查看单个事项变更历史",
+        "description": "分页读取指定 Jira 事项完整的字段变更历史。"
+      },
+      "zh-HK": {
+        "title": "查看單個議題變更歷史",
+        "description": "分頁讀取指定 Jira 議題完整的欄位變更歷史。"
+      },
+      "en-US": {
+        "title": "Get issue change history",
+        "description": "Retrieve paginated field change history for a Jira issue."
+      }
+    },
+    "JIRA_GET_ISSUE_FORM": {
+      "zh-CN": {
+        "title": "读取事项附加表单",
+        "description": "读取附加在指定 Jira 事项上的完整表单内容。"
+      },
+      "zh-HK": {
+        "title": "讀取議題附加表單",
+        "description": "讀取附加在指定 Jira 議題上的完整表單內容。"
+      },
+      "en-US": {
+        "title": "Get attached issue form",
+        "description": "Read a form attached to a Jira issue."
+      }
+    },
+    "JIRA_GET_ISSUE_LINK": {
+      "zh-CN": {
+        "title": "查看事项关联详情",
+        "description": "按关联 ID 读取两个 Jira 事项之间的链接关系。"
+      },
+      "zh-HK": {
+        "title": "查看議題關聯詳情",
+        "description": "按關聯 ID 讀取兩個 Jira 議題之間的連結關係。"
+      },
+      "en-US": {
+        "title": "Get issue link",
+        "description": "Read a specific relationship link between Jira issues by ID."
+      }
+    },
+    "JIRA_GET_ISSUE_LINK_TYPE": {
+      "zh-CN": {
+        "title": "查看单个事项关联类型",
+        "description": "按 ID 读取指定事项关联类型（如 Blocks、Relates）的定义。"
+      },
+      "zh-HK": {
+        "title": "查看單個議題關聯類型",
+        "description": "按 ID 讀取指定議題關聯類型（如 Blocks、Relates）的定義。"
+      },
+      "en-US": {
+        "title": "Get issue link type",
+        "description": "Read a configured Jira issue link type definition by ID."
+      }
+    },
+    "JIRA_GET_ISSUE_LINK_TYPES": {
+      "zh-CN": {
+        "title": "列出所有事项关联类型",
+        "description": "列出 Jira 中配置的全部事项关联关系类型。"
+      },
+      "zh-HK": {
+        "title": "列出所有議題關聯類型",
+        "description": "列出 Jira 中配置的全部議題關聯關係類型。"
+      },
+      "en-US": {
+        "title": "List issue link types",
+        "description": "List all configured issue link relationship types in Jira."
+      }
+    },
+    "JIRA_GET_ISSUE_PROPERTY": {
+      "zh-CN": {
+        "title": "查看事项自定义属性",
+        "description": "按属性键读取附加在 Jira 事项上的自定义属性值。"
+      },
+      "zh-HK": {
+        "title": "查看議題自訂屬性",
+        "description": "按屬性鍵讀取附加在 Jira 議題上的自訂屬性值。"
+      },
+      "en-US": {
+        "title": "Get issue custom property",
+        "description": "Read a custom property value from a Jira issue by key."
+      }
+    },
+    "JIRA_GET_ISSUE_RESOLUTIONS": {
+      "zh-CN": {
+        "title": "列出事项解决结果类型",
+        "description": "列出 Jira 中定义的事项解决状态（如 Done、Won't Do）。"
+      },
+      "zh-HK": {
+        "title": "列出議題解決結果類型",
+        "description": "列出 Jira 中定義的議題解決狀態（如 Done、Won't Do）。"
+      },
+      "en-US": {
+        "title": "List issue resolutions",
+        "description": "Retrieve configured Jira issue resolution types."
+      }
+    },
+    "JIRA_GET_ISSUE_TYPE": {
+      "zh-CN": {
+        "title": "查看单个事项类型详情",
+        "description": "按唯一 ID 读取单个 Jira 事项类型的定义。"
+      },
+      "zh-HK": {
+        "title": "查看單個議題類型詳情",
+        "description": "按唯一 ID 讀取單個 Jira 議題類型的定義。"
+      },
+      "en-US": {
+        "title": "Get issue type by ID",
+        "description": "Read details of a single Jira issue type by ID."
+      }
+    },
+    "JIRA_GET_ISSUE_WATCHERS": {
+      "zh-CN": {
+        "title": "查看事项关注者名单",
+        "description": "读取正在关注指定 Jira 事项的用户名单。"
+      },
+      "zh-HK": {
+        "title": "查看議題關注者名單",
+        "description": "讀取正在關注指定 Jira 議題的使用者名單。"
+      },
+      "en-US": {
+        "title": "Get issue watchers",
+        "description": "Read watcher count and users watching a Jira issue."
+      }
+    },
+    "JIRA_GET_JQL_AUTOCOMPLETEDATA": {
+      "zh-CN": {
+        "title": "读取 JQL 参考数据",
+        "description": "读取构建 JQL 查询所需的字段、函数与运算符参考数据。"
+      },
+      "zh-HK": {
+        "title": "讀取 JQL 參考資料",
+        "description": "讀取構建 JQL 查詢所需的欄位、函數與運算子參考資料。"
+      },
+      "en-US": {
+        "title": "Get JQL reference data",
+        "description": "Read available JQL fields, functions, and operators."
+      }
+    }
+  },
+  "slack": {
+    "SLACK_ADMIN_CONVERSATIONS_SEARCH": {
+      "zh-CN": {
+        "title": "搜索企业版频道",
+        "description": "在 Slack Enterprise 组织中搜索公开或私有频道。"
+      },
+      "zh-HK": {
+        "title": "搜尋企業版頻道",
+        "description": "在 Slack Enterprise 機構中搜尋公開或私人頻道。"
+      },
+      "en-US": {
+        "title": "Search Enterprise channels",
+        "description": "Search public or private channels in a Slack Enterprise organization."
+      }
+    },
+    "SLACK_ASSISTANT_SEARCH_CONTEXT": {
+      "zh-CN": {
+        "title": "实时搜索消息与内容",
+        "description": "跨频道实时搜索 Slack 消息、文件、频道与用户。"
+      },
+      "zh-HK": {
+        "title": "即時搜尋訊息與內容",
+        "description": "跨頻道即時搜尋 Slack 訊息、檔案、頻道與使用者。"
+      },
+      "en-US": {
+        "title": "Real-time Slack search",
+        "description": "Search Slack messages, files, channels, and users in real time."
+      }
+    },
+    "SLACK_DOWNLOAD_SLACK_FILE": {
+      "zh-CN": {
+        "title": "下载 Slack 文件并生成公开链接",
+        "description": "下载 Slack 文件并生成公开链接，任何获得链接的人都可以访问文件。"
+      },
+      "zh-HK": {
+        "title": "下載 Slack 檔案並產生公開連結",
+        "description": "下載 Slack 檔案並產生公開連結，任何取得連結的人都可以存取檔案。"
+      },
+      "en-US": {
+        "title": "Download Slack file and create a public link",
+        "description": "Download a Slack file and create a public link. Anyone with the link can access the file."
+      }
+    },
+    "SLACK_FETCH_CONVERSATION_HISTORY": {
+      "zh-CN": {
+        "title": "读取频道或对话历史消息",
+        "description": "按时间顺序读取指定 Slack 频道或对话中的消息记录。"
+      },
+      "zh-HK": {
+        "title": "讀取頻道或對話歷史訊息",
+        "description": "按時間順序讀取指定 Slack 頻道或對話中的訊息記錄。"
+      },
+      "en-US": {
+        "title": "Read conversation history",
+        "description": "Fetch chronological messages and events from a Slack conversation."
+      }
+    },
+    "SLACK_FIND_CHANNELS": {
+      "zh-CN": {
+        "title": "按名称或主题搜索频道",
+        "description": "按名称、主题或用途搜索当前账号可见的 Slack 频道。"
+      },
+      "zh-HK": {
+        "title": "按名稱或主題搜尋頻道",
+        "description": "按名稱、主題或用途搜尋目前帳號可見的 Slack 頻道。"
+      },
+      "en-US": {
+        "title": "Find Slack channels",
+        "description": "Find visible Slack channels by name, topic, or purpose."
+      }
+    },
+    "SLACK_FIND_USERS": {
+      "zh-CN": {
+        "title": "搜索 Slack 成员",
+        "description": "按姓名、显示名称、邮箱或 ID 查找工作区成员。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Slack 成員",
+        "description": "按姓名、顯示名稱、電郵或 ID 查找工作區成員。"
+      },
+      "en-US": {
+        "title": "Find Slack users",
+        "description": "Find Slack workspace users by name, display name, email, or ID."
+      }
+    },
+    "SLACK_GET_CANVAS_CONTENT": {
+      "zh-CN": {
+        "title": "读取 Slack Canvas 内容",
+        "description": "读取可见 Slack Canvas 文档的完整内容。"
+      },
+      "zh-HK": {
+        "title": "讀取 Slack Canvas 內容",
+        "description": "讀取可見 Slack Canvas 文件的完整內容。"
+      },
+      "en-US": {
+        "title": "Get Slack Canvas content",
+        "description": "Read the complete content of a viewable Slack Canvas."
+      }
+    },
+    "SLACK_GET_SLACK_LIST_ITEM": {
+      "zh-CN": {
+        "title": "查看 Slack 列表单项记录",
+        "description": "读取 Slack List 列表中单行记录的各字段内容。"
+      },
+      "zh-HK": {
+        "title": "查看 Slack 清單單筆項目",
+        "description": "讀取 Slack List 清單中單筆資料列的各欄位內容。"
+      },
+      "en-US": {
+        "title": "Get Slack List item",
+        "description": "Read a single row item and its fields from a Slack List."
+      }
+    },
+    "SLACK_GET_UNREAD_MESSAGES_FROM_USER": {
+      "zh-CN": {
+        "title": "查看来自指定成员的未读私信",
+        "description": "读取与指定成员私信对话中的未读消息。"
+      },
+      "zh-HK": {
+        "title": "查看來自指定成員的未讀私訊",
+        "description": "讀取與指定成員私訊對話中的未讀訊息。"
+      },
+      "en-US": {
+        "title": "Get unread DMs from user",
+        "description": "Read unread direct messages from a specific Slack user."
+      }
+    },
+    "SLACK_LIST_ALL_CHANNELS": {
+      "zh-CN": {
+        "title": "列出所有可见频道",
+        "description": "列出当前账号可访问的公开、私有频道及对话。"
+      },
+      "zh-HK": {
+        "title": "列出所有可見頻道",
+        "description": "列出目前帳號可存取的公開、私人頻道及對話。"
+      },
+      "en-US": {
+        "title": "List accessible channels",
+        "description": "List Slack channels and conversations accessible to your account."
+      }
+    },
+    "SLACK_LIST_ALL_USERS": {
+      "zh-CN": {
+        "title": "列出工作区全部成员",
+        "description": "分页列出 Slack 工作区内所有成员的个人资料与状态。"
+      },
+      "zh-HK": {
+        "title": "列出工作區全部成員",
+        "description": "分頁列出 Slack 工作區內所有成員的個人檔案與狀態。"
+      },
+      "en-US": {
+        "title": "List workspace users",
+        "description": "Retrieve a paginated list of all users in a Slack workspace."
+      }
+    },
+    "SLACK_LIST_AVAILABLE_WORKSPACES": {
+      "zh-CN": {
+        "title": "列出已授权工作区",
+        "description": "列出当前连接可访问的 Slack 工作区列表。"
+      },
+      "zh-HK": {
+        "title": "列出已授權工作區",
+        "description": "列出目前連接可存取的 Slack 工作區清單。"
+      },
+      "en-US": {
+        "title": "List available workspaces",
+        "description": "List Slack workspaces authorized for this connection."
+      }
+    },
+    "SLACK_LIST_ENTERPRISE_TEAMS": {
+      "zh-CN": {
+        "title": "列出企业版全部工作区",
+        "description": "分页列出 Slack Enterprise Grid 组织下的所有工作区团队。"
+      },
+      "zh-HK": {
+        "title": "列出企業版全部工作區",
+        "description": "分頁列出 Slack Enterprise Grid 機構下的所有工作區團隊。"
+      },
+      "en-US": {
+        "title": "List Enterprise workspaces",
+        "description": "List teams and workspaces in a Slack Enterprise Grid organization."
+      }
+    },
+    "SLACK_LIST_RESTRICTED_APPS": {
+      "zh-CN": {
+        "title": "列出受限制应用",
+        "description": "查看组织或工作区中被设为限制安装的应用列表。"
+      },
+      "zh-HK": {
+        "title": "列出受限制應用程式",
+        "description": "查看機構或工作區中被設為限制安裝的應用程式清單。"
+      },
+      "en-US": {
+        "title": "List restricted apps",
+        "description": "List apps restricted in a Slack workspace or organization."
+      }
+    },
+    "SLACK_LIST_SLACK_LIST_ITEMS": {
+      "zh-CN": {
+        "title": "列出 Slack 列表所有记录",
+        "description": "列出指定 Slack List 列表中的全部数据行。"
+      },
+      "zh-HK": {
+        "title": "列出 Slack 清單所有項目",
+        "description": "列出指定 Slack List 清單中的全部資料列。"
+      },
+      "en-US": {
+        "title": "List Slack List items",
+        "description": "List rows and typed field values in a Slack List."
+      }
+    },
+    "SLACK_LIST_UNREAD_CHANNEL_MESSAGES": {
+      "zh-CN": {
+        "title": "列出频道未读消息",
+        "description": "读取指定 Slack 频道中自上次阅读以来的未读主时间线消息。"
+      },
+      "zh-HK": {
+        "title": "列出頻道未讀訊息",
+        "description": "讀取指定 Slack 頻道中自上次閱讀以來的未讀主時間軸訊息。"
+      },
+      "en-US": {
+        "title": "List unread channel messages",
+        "description": "List unread main-timeline messages in a Slack channel."
+      }
+    },
+    "SLACK_LOOKUP_CANVAS_SECTIONS": {
+      "zh-CN": {
+        "title": "查找 Canvas 章节区块",
+        "description": "在 Slack Canvas 中查找各章节区块及其标识符。"
+      },
+      "zh-HK": {
+        "title": "查找 Canvas 章節區塊",
+        "description": "在 Slack Canvas 中查找各章節區塊及其識別碼。"
+      },
+      "en-US": {
+        "title": "Look up Canvas sections",
+        "description": "Look up section IDs and headings within a Slack Canvas."
+      }
+    },
+    "SLACK_READ_AUDIT_LOGS": {
+      "zh-CN": {
+        "title": "读取企业审计日志",
+        "description": "分页读取并筛选 Slack Enterprise 组织的审计记录。"
+      },
+      "zh-HK": {
+        "title": "讀取企業稽核日誌",
+        "description": "分頁讀取並篩選 Slack Enterprise 機構的稽核記錄。"
+      },
+      "en-US": {
+        "title": "Read Enterprise audit logs",
+        "description": "Read Slack Enterprise audit logs with filters and pagination."
+      }
+    },
+    "SLACK_SEARCH_ALL": {
+      "zh-CN": {
+        "title": "全局搜索消息与文件",
+        "description": "在工作区内同时搜索匹配的 Slack 消息与文件。"
+      },
+      "zh-HK": {
+        "title": "全域搜尋訊息與檔案",
+        "description": "在工作區內同時搜尋匹配的 Slack 訊息與檔案。"
+      },
+      "en-US": {
+        "title": "Search messages and files",
+        "description": "Run a unified search across Slack messages and files."
+      }
+    },
+    "SLACK_SEARCH_MESSAGES": {
+      "zh-CN": {
+        "title": "搜索 Slack 消息",
+        "description": "按关键词、频道、发送人或日期范围在工作区搜索消息。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Slack 訊息",
+        "description": "按關鍵字、頻道、發送者或日期範圍在工作區搜尋訊息。"
+      },
+      "en-US": {
+        "title": "Search Slack messages",
+        "description": "Search messages across the workspace using keywords and filters."
+      }
+    },
+    "SLACK_TEST_AUTH": {
+      "zh-CN": {
+        "title": "验证 Slack 授权状态",
+        "description": "检查当前 Slack 授权凭证是否有效并返回账号信息。"
+      },
+      "zh-HK": {
+        "title": "驗證 Slack 授權狀態",
+        "description": "檢查目前 Slack 授權憑證是否有效並回傳帳號資訊。"
+      },
+      "en-US": {
+        "title": "Verify Slack authentication",
+        "description": "Check Slack authentication status and return account details."
+      }
+    },
+    "SLACK_WHO_AM_I": {
+      "zh-CN": {
+        "title": "查看当前连接的 Slack 账号",
+        "description": "读取当前已连接 Slack 账号的用户与工作区身份。"
+      },
+      "zh-HK": {
+        "title": "查看目前連接的 Slack 帳號",
+        "description": "讀取目前已連接 Slack 帳號的使用者與工作區身分。"
+      },
+      "en-US": {
+        "title": "Get connected Slack user",
+        "description": "Read the user and workspace identity of the connected Slack account."
+      }
+    },
+    "SLACK_API_TEST": {
+      "zh-CN": {
+        "title": "测试 Slack API 连接",
+        "description": "测试与 Slack API 服务的网络连接状态。"
+      },
+      "zh-HK": {
+        "title": "測試 Slack API 連線",
+        "description": "測試與 Slack API 服務的網路連線狀態。"
+      },
+      "en-US": {
+        "title": "Test Slack API connectivity",
+        "description": "Check connectivity and response health of the Slack API."
+      }
+    },
+    "SLACK_ASSISTANT_SEARCH_INFO": {
+      "zh-CN": {
+        "title": "检查语义搜索支持状态",
+        "description": "检查当前 Slack 工作区是否支持自然语言 AI 搜索。"
+      },
+      "zh-HK": {
+        "title": "檢查語意搜尋支援狀態",
+        "description": "檢查目前 Slack 工作區是否支援自然語言 AI 搜尋。"
+      },
+      "en-US": {
+        "title": "Check AI search capability",
+        "description": "Check whether semantic search is available in the Slack workspace."
+      }
+    },
+    "SLACK_FETCH_ITEM_REACTIONS": {
+      "zh-CN": {
+        "title": "查看消息或文件表情回应",
+        "description": "读取指定 Slack 消息、文件或评论上的表情符号回应。"
+      },
+      "zh-HK": {
+        "title": "查看訊息或檔案表情回應",
+        "description": "讀取指定 Slack 訊息、檔案或評論上的表情符號回應。"
+      },
+      "en-US": {
+        "title": "Get item emoji reactions",
+        "description": "Fetch emoji reactions added to a Slack message, file, or comment."
+      }
+    },
+    "SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION": {
+      "zh-CN": {
+        "title": "读取话题讨论串全部回复",
+        "description": "读取指定频道主消息下的整串话题回复。"
+      },
+      "zh-HK": {
+        "title": "讀取討論串全部回覆",
+        "description": "讀取指定頻道主訊息下的整串討論回覆。"
+      },
+      "en-US": {
+        "title": "Read message thread replies",
+        "description": "Retrieve replies to a parent message thread in a Slack channel."
+      }
+    },
+    "SLACK_FETCH_TEAM_INFO": {
+      "zh-CN": {
+        "title": "查看工作区基本信息",
+        "description": "读取当前或指定 Slack 工作区的名称、域名与图标等元数据。"
+      },
+      "zh-HK": {
+        "title": "查看工作區基本資訊",
+        "description": "讀取目前或指定 Slack 工作區的名稱、網域與圖示等元數據。"
+      },
+      "en-US": {
+        "title": "Get workspace info",
+        "description": "Read metadata such as name and domain for a Slack workspace."
+      }
+    },
+    "SLACK_FIND_USER_BY_EMAIL_ADDRESS": {
+      "zh-CN": {
+        "title": "按邮箱查找成员",
+        "description": "通过注册邮箱地址查找对应的 Slack 成员。"
+      },
+      "zh-HK": {
+        "title": "按電郵查找成員",
+        "description": "透過註冊電郵地址查找對應的 Slack 成員。"
+      },
+      "en-US": {
+        "title": "Find user by email",
+        "description": "Look up an active Slack user by their email address."
+      }
+    },
+    "SLACK_GET_AUDIT_ACTION_TYPES": {
+      "zh-CN": {
+        "title": "查看审计日志操作类型",
+        "description": "读取 Slack 审计日志支持的全部事件操作类型。"
+      },
+      "zh-HK": {
+        "title": "查看稽核日誌操作類型",
+        "description": "讀取 Slack 稽核日誌支援的全部事件操作類型。"
+      },
+      "en-US": {
+        "title": "List audit action types",
+        "description": "Read action types available in the Slack Audit Logs API."
+      }
+    },
+    "SLACK_GET_AUDIT_SCHEMAS": {
+      "zh-CN": {
+        "title": "查看审计日志对象结构",
+        "description": "读取 Slack 审计日志返回对象的字段结构定义。"
+      },
+      "zh-HK": {
+        "title": "查看稽核日誌物件結構",
+        "description": "讀取 Slack 稽核日誌回傳物件的欄位結構定義。"
+      },
+      "en-US": {
+        "title": "Get audit log schemas",
+        "description": "Read object schema definitions for Slack Audit Logs."
+      }
+    },
+    "SLACK_GET_BOT_USER": {
+      "zh-CN": {
+        "title": "查看机器人账号信息",
+        "description": "读取指定 Slack 机器人账号（Bot User）的详细信息。"
+      },
+      "zh-HK": {
+        "title": "查看機器人帳號資訊",
+        "description": "讀取指定 Slack 機器人帳號（Bot User）的詳細資訊。"
+      },
+      "en-US": {
+        "title": "Get bot user info",
+        "description": "Read details for a specific Slack bot user."
+      }
+    },
+    "SLACK_GET_CALL_INFO": {
+      "zh-CN": {
+        "title": "查看 Slack 通话信息",
+        "description": "读取指定 Slack 通话的状态与参与信息快照。"
+      },
+      "zh-HK": {
+        "title": "查看 Slack 通話資訊",
+        "description": "讀取指定 Slack 通話的狀態與參與資訊快照。"
+      },
+      "en-US": {
+        "title": "Get Slack call info",
+        "description": "Retrieve details for a specific Slack call."
+      }
+    },
+    "SLACK_GET_CHANNEL_CONVERSATION_PREFERENCES": {
+      "zh-CN": {
+        "title": "查看频道发言与讨论串设置",
+        "description": "读取指定频道的发言权限、话题回复规则等偏好设置。"
+      },
+      "zh-HK": {
+        "title": "查看頻道發言與討論串設定",
+        "description": "讀取指定頻道的發言權限、討論串規則等偏好設定。"
+      },
+      "en-US": {
+        "title": "Get channel preferences",
+        "description": "Read posting and threading preferences configured on a channel."
+      }
+    },
+    "SLACK_GET_REMINDER": {
+      "zh-CN": {
+        "title": "查看单条提醒事项",
+        "description": "按 ID 读取单条 Slack 提醒事项的详细内容与时间。"
+      },
+      "zh-HK": {
+        "title": "查看單條提醒事項",
+        "description": "按 ID 讀取單條 Slack 提醒事項的詳細內容與時間。"
+      },
+      "en-US": {
+        "title": "Get Slack reminder",
+        "description": "Read details of a specific Slack reminder by ID."
+      }
+    },
+    "SLACK_GET_REMOTE_FILE": {
+      "zh-CN": {
+        "title": "查看远程链接文件信息",
+        "description": "读取通过外部链接添加到 Slack 的远程文件元数据。"
+      },
+      "zh-HK": {
+        "title": "查看遠端連結檔案資訊",
+        "description": "讀取透過外部連結加入 Slack 的遠端檔案元數據。"
+      },
+      "en-US": {
+        "title": "Get remote file info",
+        "description": "Read metadata about a remote file registered in Slack."
+      }
+    },
+    "SLACK_GET_TEAM_PROFILE": {
+      "zh-CN": {
+        "title": "查看成员个人资料字段定义",
+        "description": "读取 Slack 工作区配置的所有成员个人资料字段定义。"
+      },
+      "zh-HK": {
+        "title": "查看成員個人檔案欄位定義",
+        "description": "讀取 Slack 工作區設定的所有成員個人檔案欄位定義。"
+      },
+      "en-US": {
+        "title": "Get team profile fields",
+        "description": "Read custom profile field definitions for a Slack workspace."
+      }
+    },
+    "SLACK_GET_USER_DND_STATUS": {
+      "zh-CN": {
+        "title": "批量查看成员勿扰状态",
+        "description": "读取最多 50 位指定成员当前的勿扰模式（DND）状态。"
+      },
+      "zh-HK": {
+        "title": "批量查看成員勿擾狀態",
+        "description": "讀取最多 50 位指定成員目前的勿擾模式（DND）狀態。"
+      },
+      "en-US": {
+        "title": "Get users' Do Not Disturb status",
+        "description": "Read current Do Not Disturb status for specified Slack users."
+      }
+    },
+    "SLACK_GET_USER_PRESENCE": {
+      "zh-CN": {
+        "title": "查看成员在线状态",
+        "description": "读取指定 Slack 成员当前的实时在线或离开状态。"
+      },
+      "zh-HK": {
+        "title": "查看成員在線狀態",
+        "description": "讀取指定 Slack 成員目前的即時在線或離開狀態。"
+      },
+      "en-US": {
+        "title": "Get user presence",
+        "description": "Check whether a Slack user is currently active or away."
+      }
+    },
+    "SLACK_GET_WORKSPACE_CONNECTIONS_FOR_CHANNEL": {
+      "zh-CN": {
+        "title": "查看频道跨工作区连接",
+        "description": "查看企业版频道已连接的全部 Slack 工作区。"
+      },
+      "zh-HK": {
+        "title": "查看頻道跨工作區連接",
+        "description": "查看企業版頻道已連接的全部 Slack 工作區。"
+      },
+      "en-US": {
+        "title": "Get channel workspace connections",
+        "description": "List Enterprise workspaces connected to a shared Slack channel."
+      }
+    },
+    "SLACK_GET_WORKSPACE_SETTINGS": {
+      "zh-CN": {
+        "title": "查看工作区管理设置",
+        "description": "读取指定 Slack 工作区的管理与安全配置详情。"
+      },
+      "zh-HK": {
+        "title": "查看工作區管理設定",
+        "description": "讀取指定 Slack 工作區的管理與安全設定詳情。"
+      },
+      "en-US": {
+        "title": "Get workspace settings",
+        "description": "Read administrative settings for a Slack workspace."
+      }
+    },
+    "SLACK_LIST_ADMIN_APPS_APPROVED": {
+      "zh-CN": {
+        "title": "列出已批准应用",
+        "description": "列出企业组织或工作区中已获管理员批准的应用。"
+      },
+      "zh-HK": {
+        "title": "列出已核准應用程式",
+        "description": "列出企業機構或工作區中已獲管理員核准的應用程式。"
+      },
+      "en-US": {
+        "title": "List approved apps",
+        "description": "List apps approved for installation in the workspace or organization."
+      }
+    },
+    "SLACK_LIST_ADMIN_APPS_REQUESTS": {
+      "zh-CN": {
+        "title": "列出待审批应用申请",
+        "description": "列出成员提交但尚未审批的 Slack 应用安装申请。"
+      },
+      "zh-HK": {
+        "title": "列出待審批應用程式申請",
+        "description": "列出成員提交但尚未審批的 Slack 應用程式安裝申請。"
+      },
+      "en-US": {
+        "title": "List pending app requests",
+        "description": "List pending app installation requests in a Slack workspace."
+      }
+    },
+    "SLACK_LIST_ADMIN_EMOJI": {
+      "zh-CN": {
+        "title": "列出企业自定义表情",
+        "description": "列出企业版组织层级的所有自定义表情符号。"
+      },
+      "zh-HK": {
+        "title": "列出企業自訂表情符號",
+        "description": "列出企業版機構層級的所有自訂表情符號。"
+      },
+      "en-US": {
+        "title": "List Enterprise custom emoji",
+        "description": "List custom emoji across a Slack Enterprise organization."
+      }
+    },
+    "SLACK_LIST_APPROVED_WORKSPACE_INVITE_REQUESTS": {
+      "zh-CN": {
+        "title": "列出已批准的工作区邀请申请",
+        "description": "分页列出已获批准的 Slack 工作区加入邀请申请。"
+      },
+      "zh-HK": {
+        "title": "列出已核准的工作區邀請申請",
+        "description": "分頁列出已獲核准的 Slack 工作區加入邀請申請。"
+      },
+      "en-US": {
+        "title": "List approved invite requests",
+        "description": "List approved workspace invitation requests."
+      }
+    },
+    "SLACK_LIST_AUTH_TEAMS": {
+      "zh-CN": {
+        "title": "列出应用已授权团队",
+        "description": "分页列出组织级应用已获授权的工作区团队。"
+      },
+      "zh-HK": {
+        "title": "列出應用程式已授權團隊",
+        "description": "分頁列出組織級應用程式已獲授權的工作區團隊。"
+      },
+      "en-US": {
+        "title": "List authorized teams",
+        "description": "List Slack workspaces where the organization app is authorized."
+      }
+    },
+    "SLACK_LIST_CHANNEL_BOOKMARKS": {
+      "zh-CN": {
+        "title": "列出频道书签",
+        "description": "列出保存在指定 Slack 频道顶部的书签链接。"
+      },
+      "zh-HK": {
+        "title": "列出頻道書籤",
+        "description": "列出儲存在指定 Slack 頻道頂部的書籤連結。"
+      },
+      "en-US": {
+        "title": "List channel bookmarks",
+        "description": "List bookmarks saved in a Slack channel."
+      }
+    },
+    "SLACK_LIST_CONVERSATIONS": {
+      "zh-CN": {
+        "title": "列出成员参与的对话",
+        "description": "分页列出当前或指定成员参与的 Slack 对话与频道。"
+      },
+      "zh-HK": {
+        "title": "列出成員參與的對話",
+        "description": "分頁列出目前或指定成員參與的 Slack 對話與頻道。"
+      },
+      "en-US": {
+        "title": "List user conversations",
+        "description": "List Slack conversations for a user with type filters."
+      }
+    },
+    "SLACK_LIST_CUSTOM_EMOJIS": {
+      "zh-CN": {
+        "title": "列出工作区自定义表情",
+        "description": "列出当前 Slack 工作区中的全部自定义表情符号及图片链接。"
+      },
+      "zh-HK": {
+        "title": "列出工作區自訂表情符號",
+        "description": "列出目前 Slack 工作區中的全部自訂表情符號及圖片連結。"
+      },
+      "en-US": {
+        "title": "List workspace custom emoji",
+        "description": "List all custom emoji configured in the Slack workspace."
+      }
+    },
+    "SLACK_LIST_DENIED_WORKSPACE_INVITE_REQUESTS": {
+      "zh-CN": {
+        "title": "列出已拒绝的工作区邀请申请",
+        "description": "分页列出已被拒绝的 Slack 工作区加入邀请记录。"
+      },
+      "zh-HK": {
+        "title": "列出已拒絕的工作區邀請申請",
+        "description": "分頁列出已被拒絕的 Slack 工作區加入邀請記錄。"
+      },
+      "en-US": {
+        "title": "List denied invite requests",
+        "description": "List denied workspace invitation requests."
+      }
+    },
+    "SLACK_LIST_FILES_WITH_FILTERS_IN_SLACK": {
+      "zh-CN": {
+        "title": "按条件列出 Slack 文件",
+        "description": "按上传人、频道、时间或类型筛选列出工作区内的文件。"
+      },
+      "zh-HK": {
+        "title": "按條件列出 Slack 檔案",
+        "description": "按上傳者、頻道、時間或類型篩選列出工作區內的檔案。"
+      },
+      "en-US": {
+        "title": "List Slack files",
+        "description": "List files in a Slack workspace filtered by user, channel, date, or type."
+      }
+    },
+    "SLACK_LIST_IDP_GROUPS_LINKED_TO_CHANNEL": {
+      "zh-CN": {
+        "title": "查看频道关联的身份群组",
+        "description": "列出与私有 Slack 频道绑定的企业身份提供商（IdP）群组。"
+      },
+      "zh-HK": {
+        "title": "查看頻道關聯的身分群組",
+        "description": "列出與私人 Slack 頻道綁定的企業身分提供者（IdP）群組。"
+      },
+      "en-US": {
+        "title": "List IdP groups linked to channel",
+        "description": "List identity provider groups linked to a private Slack channel."
+      }
+    },
+    "SLACK_LIST_PENDING_WORKSPACE_INVITE_REQUESTS": {
+      "zh-CN": {
+        "title": "列出待处理的工作区邀请申请",
+        "description": "列出等待管理员审批的 Slack 工作区加入申请。"
+      },
+      "zh-HK": {
+        "title": "列出待處理的工作區邀請申請",
+        "description": "列出等待管理員審批的 Slack 工作區加入申請。"
+      },
+      "en-US": {
+        "title": "List pending invite requests",
+        "description": "List pending workspace invitation requests."
+      }
+    },
+    "SLACK_LIST_PINNED_ITEMS": {
+      "zh-CN": {
+        "title": "列出频道置顶内容",
+        "description": "读取指定 Slack 频道中已置顶（Pinned）的所有消息与文件。"
+      },
+      "zh-HK": {
+        "title": "列出頻道釘選內容",
+        "description": "讀取指定 Slack 頻道中已釘選（Pinned）的所有訊息與檔案。"
+      },
+      "en-US": {
+        "title": "List pinned items in channel",
+        "description": "Retrieve messages and files pinned to a Slack channel."
+      }
+    },
+    "SLACK_LIST_REMINDERS": {
+      "zh-CN": {
+        "title": "列出全部提醒事项",
+        "description": "列出当前 Slack 账号设置的所有提醒事项。"
+      },
+      "zh-HK": {
+        "title": "列出全部提醒事項",
+        "description": "列出目前 Slack 帳號設定的所有提醒事項。"
+      },
+      "en-US": {
+        "title": "List Slack reminders",
+        "description": "List all reminders created for the authenticated Slack user."
+      }
+    },
+    "SLACK_LIST_REMOTE_FILES": {
+      "zh-CN": {
+        "title": "列出远程链接文件",
+        "description": "列出工作区内登记的外部远程文件列表。"
+      },
+      "zh-HK": {
+        "title": "列出遠端連結檔案",
+        "description": "列出工作區內登記的外部遠端檔案清單。"
+      },
+      "en-US": {
+        "title": "List remote files",
+        "description": "List remote files registered in the Slack workspace."
+      }
+    },
+    "SLACK_LIST_SCHEDULED_MESSAGES": {
+      "zh-CN": {
+        "title": "列出定时待发送消息",
+        "description": "列出指定频道或整个账号中尚未发送的定时消息。"
+      },
+      "zh-HK": {
+        "title": "列出排程待發送訊息",
+        "description": "列出指定頻道或整個帳號中尚未發送的排程訊息。"
+      },
+      "en-US": {
+        "title": "List scheduled messages",
+        "description": "List pending scheduled messages in a channel or across the workspace."
+      }
+    },
+    "SLACK_LIST_STARRED_ITEMS": {
+      "zh-CN": {
+        "title": "列出已加星标项目",
+        "description": "列出用户标记星标的 Slack 消息或文件。"
+      },
+      "zh-HK": {
+        "title": "列出已加星號項目",
+        "description": "列出使用者標記星號的 Slack 訊息或檔案。"
+      },
+      "en-US": {
+        "title": "List starred items",
+        "description": "List items starred by the authenticated Slack user."
+      }
+    },
+    "SLACK_LIST_USER_GROUPS": {
+      "zh-CN": {
+        "title": "列出工作区用户组",
+        "description": "列出 Slack 工作区中的用户提及群组（User Groups）。"
+      },
+      "zh-HK": {
+        "title": "列出工作區成員群組",
+        "description": "列出 Slack 工作區中的成員提及群組（User Groups）。"
+      },
+      "en-US": {
+        "title": "List Slack user groups",
+        "description": "List user groups defined in a Slack workspace."
+      }
+    },
+    "SLACK_LIST_USER_GROUP_MEMBERS": {
+      "zh-CN": {
+        "title": "列出用户组内的所有成员",
+        "description": "读取指定 Slack 用户组内包含的全部成员 ID。"
+      },
+      "zh-HK": {
+        "title": "列出成員群組內的所有成員",
+        "description": "讀取指定 Slack 成員群組內包含的全部成員 ID。"
+      },
+      "en-US": {
+        "title": "List members in user group",
+        "description": "List all user IDs belonging to a Slack user group."
+      }
+    },
+    "SLACK_LIST_USER_REACTIONS": {
+      "zh-CN": {
+        "title": "列出成员发出的表情回应",
+        "description": "列出指定成员在消息或文件上留下的表情符号回应。"
+      },
+      "zh-HK": {
+        "title": "列出成員發出的表情回應",
+        "description": "列出指定成員在訊息或檔案上留下的表情符號回應。"
+      },
+      "en-US": {
+        "title": "List user's emoji reactions",
+        "description": "List emoji reactions added by a user across messages and files."
+      }
+    },
+    "SLACK_LIST_WORKSPACE_ADMINS": {
+      "zh-CN": {
+        "title": "列出工作区管理员",
+        "description": "列出指定 Slack 工作区的所有管理员名单。"
+      },
+      "zh-HK": {
+        "title": "列出工作區管理員",
+        "description": "列出指定 Slack 工作區的所有管理員名單。"
+      },
+      "en-US": {
+        "title": "List workspace admins",
+        "description": "List all administrators of a Slack workspace."
+      }
+    },
+    "SLACK_LIST_WORKSPACE_OWNERS": {
+      "zh-CN": {
+        "title": "列出工作区所有者",
+        "description": "列出指定 Slack 工作区的所有所有者名单。"
+      },
+      "zh-HK": {
+        "title": "列出工作區擁有者",
+        "description": "列出指定 Slack 工作區的所有擁有者名單。"
+      },
+      "en-US": {
+        "title": "List workspace owners",
+        "description": "List all owners of a Slack workspace."
+      }
+    },
+    "SLACK_LIST_WORKSPACE_USERS": {
+      "zh-CN": {
+        "title": "列出企业组织成员",
+        "description": "分页列出企业版 Slack 组织或指定工作区内的成员。"
+      },
+      "zh-HK": {
+        "title": "列出企業組織成員",
+        "description": "分頁列出企業版 Slack 組織或指定工作區內的成員。"
+      },
+      "en-US": {
+        "title": "List Enterprise organization users",
+        "description": "List users in an Enterprise Slack organization or workspace."
+      }
+    },
+    "SLACK_RETRIEVE_A_USER_S_IDENTITY_DETAILS": {
+      "zh-CN": {
+        "title": "读取授权用户身份详情",
+        "description": "根据 OAuth 授权范围读取当前用户与所属团队的身份信息。"
+      },
+      "zh-HK": {
+        "title": "讀取授權使用者身分詳情",
+        "description": "根據 OAuth 授權範圍讀取目前使用者與所屬團隊的身分資訊。"
+      },
+      "en-US": {
+        "title": "Get user identity details",
+        "description": "Read the authenticated Slack user's and team's identity details."
+      }
+    },
+    "SLACK_RETRIEVE_CONVERSATION_INFORMATION": {
+      "zh-CN": {
+        "title": "查看频道或对话详细信息",
+        "description": "按 ID 读取 Slack 对话的名称、用途、创建时间与人数等元数据。"
+      },
+      "zh-HK": {
+        "title": "查看頻道或對話詳細資訊",
+        "description": "按 ID 讀取 Slack 對話的名稱、用途、建立時間與人數等元數據。"
+      },
+      "en-US": {
+        "title": "Get conversation details",
+        "description": "Read metadata such as name, purpose, and member count for a conversation."
+      }
+    },
+    "SLACK_RETRIEVE_CONVERSATION_MEMBERS_LIST": {
+      "zh-CN": {
+        "title": "列出频道或对话成员名单",
+        "description": "分页列出指定 Slack 频道或对话中的成员 ID 列表。"
+      },
+      "zh-HK": {
+        "title": "列出頻道或對話成員名單",
+        "description": "分頁列出指定 Slack 頻道或對話中的成員 ID 清單。"
+      },
+      "en-US": {
+        "title": "List conversation members",
+        "description": "Retrieve paginated member IDs in a Slack channel or conversation."
+      }
+    },
+    "SLACK_RETRIEVE_CURRENT_USER_DND_STATUS": {
+      "zh-CN": {
+        "title": "查看单个成员勿扰状态",
+        "description": "读取当前或指定 Slack 成员的勿扰模式（DND）设置。"
+      },
+      "zh-HK": {
+        "title": "查看單個成員勿擾狀態",
+        "description": "讀取目前或指定 Slack 成員的勿擾模式（DND）設定。"
+      },
+      "en-US": {
+        "title": "Get user Do Not Disturb status",
+        "description": "Read current Do Not Disturb status for a Slack user."
+      }
+    },
+    "SLACK_RETRIEVE_DETAILED_INFORMATION_ABOUT_A_FILE": {
+      "zh-CN": {
+        "title": "查看 Slack 文件详细信息",
+        "description": "按文件 ID 读取文件元数据与分页评论（不下载文件本体）。"
+      },
+      "zh-HK": {
+        "title": "查看 Slack 檔案詳細資訊",
+        "description": "按檔案 ID 讀取檔案元數據與分頁評論（不下載檔案本體）。"
+      },
+      "en-US": {
+        "title": "Get Slack file metadata",
+        "description": "Read detailed metadata and comments for a Slack file by ID."
+      }
+    },
+    "SLACK_RETRIEVE_DETAILED_USER_INFORMATION": {
+      "zh-CN": {
+        "title": "查看成员详细账号信息",
+        "description": "按成员 ID 读取指定 Slack 成员的完整账号与时区等信息。"
+      },
+      "zh-HK": {
+        "title": "查看成員詳細帳號資訊",
+        "description": "按成員 ID 讀取指定 Slack 成員的完整帳號與時區等資訊。"
+      },
+      "en-US": {
+        "title": "Get detailed user info",
+        "description": "Read comprehensive account information for a Slack user by ID."
+      }
+    },
+    "SLACK_RETRIEVE_MESSAGE_PERMALINK_URL": {
+      "zh-CN": {
+        "title": "获取消息永久链接",
+        "description": "生成指定频道消息的 Slack 永久分享链接。"
+      },
+      "zh-HK": {
+        "title": "取得訊息永久連結",
+        "description": "產生指定頻道訊息的 Slack 永久分享連結。"
+      },
+      "en-US": {
+        "title": "Get message permalink",
+        "description": "Retrieve the permalink URL for a specific Slack message."
+      }
+    },
+    "SLACK_RETRIEVE_USER_PROFILE_INFORMATION": {
+      "zh-CN": {
+        "title": "查看成员个人资料内容",
+        "description": "读取指定成员（默认为当前用户）的职位、头像等个人资料字段。"
+      },
+      "zh-HK": {
+        "title": "查看成員個人檔案內容",
+        "description": "讀取指定成員（預設為目前使用者）的職稱、頭像等個人檔案欄位。"
+      },
+      "en-US": {
+        "title": "Get user profile",
+        "description": "Read profile information such as title and avatar for a Slack user."
+      }
+    },
+    "SLACK_SCIM_GET_CONFIG": {
+      "zh-CN": {
+        "title": "查看 SCIM 服务配置",
+        "description": "读取 Slack 的 SCIM 目录同步功能与支持参数配置。"
+      },
+      "zh-HK": {
+        "title": "查看 SCIM 服務配置",
+        "description": "讀取 Slack 的 SCIM 目錄同步功能與支援參數配置。"
+      },
+      "en-US": {
+        "title": "Get SCIM provider configuration",
+        "description": "Read Slack's SCIM service provider capabilities and configuration."
+      }
+    },
+    "SLACK_SEARCH_FILES": {
+      "zh-CN": {
+        "title": "搜索 Slack 文件",
+        "description": "按关键词与筛选条件搜索当前账号可见的 Slack 文件。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Slack 檔案",
+        "description": "按關鍵字與篩選條件搜尋目前帳號可見的 Slack 檔案。"
+      },
+      "en-US": {
+        "title": "Search Slack files",
+        "description": "Search files visible to the connected Slack user by query and filters."
+      }
+    }
+  },
+  "github": {
+    "GITHUB_CHECK_IF_PULL_REQUEST_MERGED": {
+      "zh-CN": {
+        "title": "检查 Pull Request 是否已合并",
+        "description": "检查指定的 GitHub Pull Request 是否已完成合并。"
+      },
+      "zh-HK": {
+        "title": "檢查 Pull Request 是否已合併",
+        "description": "檢查指定的 GitHub Pull Request 是否已完成合併。"
+      },
+      "en-US": {
+        "title": "Check if pull request is merged",
+        "description": "Check whether a GitHub pull request has been merged."
+      }
+    },
+    "GITHUB_COMPARE_TWO_COMMITS": {
+      "zh-CN": {
+        "title": "比较两个提交或分支差异",
+        "description": "比较同仓库或跨 Fork 的两个分支、标签或 Commit 差异。"
+      },
+      "zh-HK": {
+        "title": "比較兩個提交或分支差異",
+        "description": "比較同儲存庫或跨 Fork 的兩個分支、標籤或 Commit 差異。"
+      },
+      "en-US": {
+        "title": "Compare two commits or refs",
+        "description": "Compare two commits, branches, or tags in a GitHub repository."
+      }
+    },
+    "GITHUB_FIND_PULL_REQUESTS": {
+      "zh-CN": {
+        "title": "搜索 Pull Requests",
+        "description": "按仓库、作者、状态、标签或合并状态搜索 Pull Requests。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Pull Requests",
+        "description": "按儲存庫、作者、狀態、標籤或合併狀態搜尋 Pull Requests。"
+      },
+      "en-US": {
+        "title": "Search pull requests",
+        "description": "Search GitHub pull requests by repository, author, state, or labels."
+      }
+    },
+    "GITHUB_FIND_REPOSITORIES": {
+      "zh-CN": {
+        "title": "搜索 GitHub 仓库",
+        "description": "按关键词、编程语言、星标数或主题搜索 GitHub 仓库。"
+      },
+      "zh-HK": {
+        "title": "搜尋 GitHub 儲存庫",
+        "description": "按關鍵字、程式語言、星標數或主題搜尋 GitHub 儲存庫。"
+      },
+      "en-US": {
+        "title": "Search GitHub repositories",
+        "description": "Search GitHub repositories by keywords, language, stars, or topics."
+      }
+    },
+    "GITHUB_GET_A_PULL_REQUEST": {
+      "zh-CN": {
+        "title": "查看单个 Pull Request 详情",
+        "description": "按仓库与编号读取单个 GitHub Pull Request 的完整详情。"
+      },
+      "zh-HK": {
+        "title": "查看單個 Pull Request 詳情",
+        "description": "按儲存庫與編號讀取單個 GitHub Pull Request 的完整詳情。"
+      },
+      "en-US": {
+        "title": "Get pull request details",
+        "description": "Read full details of a GitHub pull request by number."
+      }
+    },
+    "GITHUB_GET_A_REFERENCE": {
+      "zh-CN": {
+        "title": "查看 Git 分支或标签引用",
+        "description": "读取仓库中指定的 Git 引用（如分支或标签指向的 Commit）。"
+      },
+      "zh-HK": {
+        "title": "查看 Git 分支或標籤參照",
+        "description": "讀取儲存庫中指定的 Git 參照（如分支或標籤指向的 Commit）。"
+      },
+      "en-US": {
+        "title": "Get Git reference",
+        "description": "Read a specific Git branch or tag reference in a repository."
+      }
+    },
+    "GITHUB_GET_A_TREE": {
+      "zh-CN": {
+        "title": "浏览仓库文件目录树",
+        "description": "列出指定分支、标签或 Commit 下的仓库文件与目录结构。"
+      },
+      "zh-HK": {
+        "title": "瀏覽儲存庫檔案目錄樹",
+        "description": "列出指定分支、標籤或 Commit 下的儲存庫檔案與目錄結構。"
+      },
+      "en-US": {
+        "title": "Browse repository file tree",
+        "description": "List files and directories in a repository at a branch, tag, or commit."
+      }
+    },
+    "GITHUB_GET_CHECK_RUN": {
+      "zh-CN": {
+        "title": "查看单项 CI 检查运行结果",
+        "description": "读取仓库中单次 GitHub Check Run 的运行状态与结论。"
+      },
+      "zh-HK": {
+        "title": "查看單項 CI 檢查執行結果",
+        "description": "讀取儲存庫中單次 GitHub Check Run 的執行狀態與結論。"
+      },
+      "en-US": {
+        "title": "Get CI check run details",
+        "description": "Read status and output details for a specific GitHub check run."
+      }
+    },
+    "GITHUB_GET_ISSUE_COMMENTS": {
+      "zh-CN": {
+        "title": "读取 Issue 评论",
+        "description": "分页读取指定 GitHub Issue 下的讨论评论。"
+      },
+      "zh-HK": {
+        "title": "讀取 Issue 評論",
+        "description": "分頁讀取指定 GitHub Issue 下的討論評論。"
+      },
+      "en-US": {
+        "title": "List issue comments",
+        "description": "Retrieve comments on a specific GitHub issue."
+      }
+    },
+    "GITHUB_GET_ORGANIZATION_TEAMS": {
+      "zh-CN": {
+        "title": "列出组织下的团队",
+        "description": "列出指定 GitHub 组织（Organization）内的全部团队。"
+      },
+      "zh-HK": {
+        "title": "列出組織下的團隊",
+        "description": "列出指定 GitHub 組織（Organization）內的全部團隊。"
+      },
+      "en-US": {
+        "title": "List organization teams",
+        "description": "List teams belonging to a GitHub organization."
+      }
+    },
+    "GITHUB_GET_PULL_REQUESTS": {
+      "zh-CN": {
+        "title": "查询仓库 Pull Requests",
+        "description": "按状态与目标分支分页查询仓库中的 Pull Requests。"
+      },
+      "zh-HK": {
+        "title": "查詢儲存庫 Pull Requests",
+        "description": "按狀態與目標分支分頁查詢儲存庫中的 Pull Requests。"
+      },
+      "en-US": {
+        "title": "Get repository pull requests",
+        "description": "Retrieve pull requests in a repository filtered by state or branch."
+      }
+    },
+    "GITHUB_GET_REPOSITORY_CONTENT": {
+      "zh-CN": {
+        "title": "读取仓库文件或目录内容",
+        "description": "读取 GitHub 仓库中指定路径的文件内容或目录列表。"
+      },
+      "zh-HK": {
+        "title": "讀取儲存庫檔案或目錄內容",
+        "description": "讀取 GitHub 儲存庫中指定路徑的檔案內容或目錄清單。"
+      },
+      "en-US": {
+        "title": "Get repository file or directory",
+        "description": "Read a file's content or list entries in a repository directory."
+      }
+    },
+    "GITHUB_GET_REPOSITORY_STAR_HISTORY": {
+      "zh-CN": {
+        "title": "查看仓库星标增长记录",
+        "description": "按周分页读取仓库的 Star 数量历史变化。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫星標增長記錄",
+        "description": "按週分頁讀取儲存庫的 Star 數量歷史變化。"
+      },
+      "en-US": {
+        "title": "Get repository star history",
+        "description": "Read weekly star-count history records for a repository."
+      }
+    },
+    "GITHUB_GET_TEAM_MEMBERS": {
+      "zh-CN": {
+        "title": "列出组织团队成员",
+        "description": "分页列出 GitHub 组织指定团队内的成员名单。"
+      },
+      "zh-HK": {
+        "title": "列出組織團隊成員",
+        "description": "分頁列出 GitHub 組織指定團隊內的成員名單。"
+      },
+      "en-US": {
+        "title": "List team members",
+        "description": "Retrieve members of a team within a GitHub organization."
+      }
+    },
+    "GITHUB_LIST_BRANCHES": {
+      "zh-CN": {
+        "title": "列出仓库分支",
+        "description": "分页列出指定 GitHub 仓库中的分支及受保护状态。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫分支",
+        "description": "分頁列出指定 GitHub 儲存庫中的分支及受保護狀態。"
+      },
+      "en-US": {
+        "title": "List repository branches",
+        "description": "List branches in a GitHub repository with protection details."
+      }
+    },
+    "GITHUB_LIST_CHECK_RUNS_FOR_A_REF": {
+      "zh-CN": {
+        "title": "列出分支或提交的 CI 检查",
+        "description": "列出指定 Commit、分支或标签关联的全部 CI 检查运行状态。"
+      },
+      "zh-HK": {
+        "title": "列出分支或提交的 CI 檢查",
+        "description": "列出指定 Commit、分支或標籤關聯的全部 CI 檢查執行狀態。"
+      },
+      "en-US": {
+        "title": "List CI check runs for ref",
+        "description": "List GitHub check runs for a commit SHA, branch, or tag."
+      }
+    },
+    "GITHUB_LIST_DEPLOYMENTS": {
+      "zh-CN": {
+        "title": "列出仓库部署记录",
+        "description": "分页列出指定 GitHub 仓库的部署（Deployments）记录。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫部署記錄",
+        "description": "分頁列出指定 GitHub 儲存庫的部署（Deployments）記錄。"
+      },
+      "en-US": {
+        "title": "List repository deployments",
+        "description": "List deployment records for a GitHub repository."
+      }
+    },
+    "GITHUB_LIST_EVENTS_FOR_USER": {
+      "zh-CN": {
+        "title": "查看用户动态事件",
+        "description": "按时间倒序列出指定 GitHub 用户的公开或授权动态事件。"
+      },
+      "zh-HK": {
+        "title": "查看使用者動態事件",
+        "description": "按時間倒序列出指定 GitHub 使用者的公開或授權動態事件。"
+      },
+      "en-US": {
+        "title": "List user activity events",
+        "description": "List recent GitHub events performed by a user."
+      }
+    },
+    "GITHUB_LIST_FOLLOWERS_OF_A_USER": {
+      "zh-CN": {
+        "title": "列出用户关注者名单",
+        "description": "分页列出关注指定 GitHub 用户的粉丝名单。"
+      },
+      "zh-HK": {
+        "title": "列出使用者追蹤者名單",
+        "description": "分頁列出追蹤指定 GitHub 使用者的粉絲名單。"
+      },
+      "en-US": {
+        "title": "List user followers",
+        "description": "List GitHub users following a specified user."
+      }
+    },
+    "GITHUB_LIST_NOTIFICATIONS": {
+      "zh-CN": {
+        "title": "列出当前账号通知",
+        "description": "列出当前已连接 GitHub 账号的通知讨论串。"
+      },
+      "zh-HK": {
+        "title": "列出目前帳號通知",
+        "description": "列出目前已連接 GitHub 帳號的通知討論串。"
+      },
+      "en-US": {
+        "title": "List GitHub notifications",
+        "description": "List notification threads for the connected GitHub account."
+      }
+    },
+    "GITHUB_LIST_ORGANIZATIONS_FOR_A_USER": {
+      "zh-CN": {
+        "title": "查看用户公开所属组织",
+        "description": "列出指定 GitHub 用户公开加入的组织列表。"
+      },
+      "zh-HK": {
+        "title": "查看使用者公開所屬組織",
+        "description": "列出指定 GitHub 使用者公開加入的組織清單。"
+      },
+      "en-US": {
+        "title": "List public organizations for user",
+        "description": "List public GitHub organizations a specified user belongs to."
+      }
+    },
+    "GITHUB_LIST_ORGANIZATIONS_FOR_THE_AUTHENTICATED_USER": {
+      "zh-CN": {
+        "title": "列出我所属的 GitHub 组织",
+        "description": "列出当前已授权 GitHub 账号所属的全部组织。"
+      },
+      "zh-HK": {
+        "title": "列出我所屬的 GitHub 組織",
+        "description": "列出目前已授權 GitHub 帳號所屬的全部組織。"
+      },
+      "en-US": {
+        "title": "List my GitHub organizations",
+        "description": "List GitHub organizations the connected user is a member of."
+      }
+    },
+    "GITHUB_LIST_ORGANIZATIONS_FOR_USER": {
+      "zh-CN": {
+        "title": "分页列出用户所属组织",
+        "description": "分页列出指定 GitHub 用户的公开组织成员身份。"
+      },
+      "zh-HK": {
+        "title": "分頁列出使用者所屬組織",
+        "description": "分頁列出指定 GitHub 使用者的公開組織成員身分。"
+      },
+      "en-US": {
+        "title": "List user organizations (paginated)",
+        "description": "List public organization memberships for a GitHub user."
+      }
+    },
+    "GITHUB_LIST_ORGANIZATION_MEMBERS": {
+      "zh-CN": {
+        "title": "列出组织成员名单",
+        "description": "按角色或双重认证状态分页列出 GitHub 组织成员。"
+      },
+      "zh-HK": {
+        "title": "列出組織成員名單",
+        "description": "按角色或雙重認證狀態分頁列出 GitHub 組織成員。"
+      },
+      "en-US": {
+        "title": "List organization members",
+        "description": "List members of a GitHub organization with optional role filters."
+      }
+    },
+    "GITHUB_LIST_PULL_REQUESTS": {
+      "zh-CN": {
+        "title": "列出仓库 Pull Requests",
+        "description": "列出指定 GitHub 仓库中的 Pull Requests 列表。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫 Pull Requests",
+        "description": "列出指定 GitHub 儲存庫中的 Pull Requests 清單。"
+      },
+      "en-US": {
+        "title": "List repository pull requests",
+        "description": "List pull requests for a specified GitHub repository."
+      }
+    },
+    "GITHUB_LIST_PULL_REQUESTS_FILES": {
+      "zh-CN": {
+        "title": "列出 Pull Request 变更文件",
+        "description": "分页列出指定 Pull Request 中新增、修改或删除的文件。"
+      },
+      "zh-HK": {
+        "title": "列出 Pull Request 變更檔案",
+        "description": "分頁列出指定 Pull Request 中新增、修改或刪除的檔案。"
+      },
+      "en-US": {
+        "title": "List pull request changed files",
+        "description": "List files added, modified, or removed in a pull request."
+      }
+    },
+    "GITHUB_LIST_RELEASES": {
+      "zh-CN": {
+        "title": "列出仓库版本发布（Releases）",
+        "description": "分页列出指定仓库已发布及可见的版本记录。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫版本發佈（Releases）",
+        "description": "分頁列出指定儲存庫已發佈及可見的版本記錄。"
+      },
+      "en-US": {
+        "title": "List repository releases",
+        "description": "Retrieve releases published in a GitHub repository."
+      }
+    },
+    "GITHUB_LIST_REPOSITORIES": {
+      "zh-CN": {
+        "title": "列出可访问仓库",
+        "description": "按可见性与成员身份列出当前账号可访问的 GitHub 仓库。"
+      },
+      "zh-HK": {
+        "title": "列出可存取儲存庫",
+        "description": "按可見性與成員身分列出目前帳號可存取的 GitHub 儲存庫。"
+      },
+      "en-US": {
+        "title": "List accessible repositories",
+        "description": "List GitHub repositories accessible to the connected account."
+      }
+    },
+    "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER": {
+      "zh-CN": {
+        "title": "列出我的 GitHub 仓库",
+        "description": "分页列出当前已授权账号拥有或参与的 GitHub 仓库。"
+      },
+      "zh-HK": {
+        "title": "列出我的 GitHub 儲存庫",
+        "description": "分頁列出目前已授權帳號擁有或參與的 GitHub 儲存庫。"
+      },
+      "en-US": {
+        "title": "List my repositories",
+        "description": "List repositories owned by or affiliated with the connected user."
+      }
+    },
+    "GITHUB_LIST_REPOSITORIES_STARRED_BY_THE_AUTHENTICATED_USER": {
+      "zh-CN": {
+        "title": "列出我加星标的仓库",
+        "description": "分页列出当前已授权账号标记 Star 的 GitHub 仓库。"
+      },
+      "zh-HK": {
+        "title": "列出我加星標的儲存庫",
+        "description": "分頁列出目前已授權帳號標記 Star 的 GitHub 儲存庫。"
+      },
+      "en-US": {
+        "title": "List my starred repositories",
+        "description": "List repositories starred by the connected GitHub account."
+      }
+    },
+    "GITHUB_LIST_REPOSITORY_CONTRIBUTORS": {
+      "zh-CN": {
+        "title": "列出仓库贡献者",
+        "description": "按贡献提交数排序列出指定 GitHub 仓库的贡献者。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫貢獻者",
+        "description": "按貢獻提交數排序列出指定 GitHub 儲存庫的貢獻者。"
+      },
+      "en-US": {
+        "title": "List repository contributors",
+        "description": "List contributors to a GitHub repository sorted by contributions."
+      }
+    },
+    "GITHUB_LIST_REPOSITORY_ISSUES": {
+      "zh-CN": {
+        "title": "列出仓库 Issues",
+        "description": "分页列出指定 GitHub 仓库中的 Issues 列表。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫 Issues",
+        "description": "分頁列出指定 GitHub 儲存庫中的 Issues 清單。"
+      },
+      "en-US": {
+        "title": "List repository issues",
+        "description": "List issues in a specified GitHub repository."
+      }
+    },
+    "GITHUB_LIST_REPOSITORY_WORKFLOWS": {
+      "zh-CN": {
+        "title": "列出 GitHub Actions 工作流",
+        "description": "分页列出指定仓库配置的 GitHub Actions 工作流。"
+      },
+      "zh-HK": {
+        "title": "列出 GitHub Actions 工作流程",
+        "description": "分頁列出指定儲存庫配置的 GitHub Actions 工作流程。"
+      },
+      "en-US": {
+        "title": "List repository Actions workflows",
+        "description": "List GitHub Actions workflows defined in a repository."
+      }
+    },
+    "GITHUB_LIST_SECRET_SCANNING_ALERTS_FOR_A_REPOSITORY": {
+      "zh-CN": {
+        "title": "列出密钥扫描安全告警",
+        "description": "列出指定仓库中由 GitHub Secret Scanning 检测到的泄露告警。"
+      },
+      "zh-HK": {
+        "title": "列出機密掃描安全警示",
+        "description": "列出指定儲存庫中由 GitHub Secret Scanning 偵測到的洩漏警示。"
+      },
+      "en-US": {
+        "title": "List secret scanning alerts",
+        "description": "List secret scanning security alerts detected in a repository."
+      }
+    },
+    "GITHUB_LIST_STARGAZERS": {
+      "zh-CN": {
+        "title": "列出仓库加星标用户",
+        "description": "分页列出为指定 GitHub 仓库点击 Star 的用户。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫加星標使用者",
+        "description": "分頁列出為指定 GitHub 儲存庫點選 Star 的使用者。"
+      },
+      "en-US": {
+        "title": "List repository stargazers",
+        "description": "List users who have starred a GitHub repository."
+      }
+    },
+    "GITHUB_LIST_STARRED_REPOSITORIES_FOR_USER": {
+      "zh-CN": {
+        "title": "查看指定用户加星标的仓库",
+        "description": "分页列出指定 GitHub 用户公开标记 Star 的仓库。"
+      },
+      "zh-HK": {
+        "title": "查看指定使用者加星標的儲存庫",
+        "description": "分頁列出指定 GitHub 使用者公開標記 Star 的儲存庫。"
+      },
+      "en-US": {
+        "title": "List user's starred repositories",
+        "description": "List public repositories starred by a specified GitHub user."
+      }
+    },
+    "GITHUB_SEARCH_ISSUES": {
+      "zh-CN": {
+        "title": "搜索 Issues 与 Pull Requests",
+        "description": "按关键词与筛选语法跨仓库搜索 GitHub Issues 与 PR。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Issues 與 Pull Requests",
+        "description": "按關鍵字與篩選語法跨儲存庫搜尋 GitHub Issues 與 PR。"
+      },
+      "en-US": {
+        "title": "Search issues and pull requests",
+        "description": "Search GitHub issues and pull requests using keywords and qualifiers."
+      }
+    },
+    "GITHUB_VALIDATE_CREDENTIAL": {
+      "zh-CN": {
+        "title": "验证 GitHub 授权凭证",
+        "description": "检查当前 GitHub 授权凭证是否有效并返回账号名称。"
+      },
+      "zh-HK": {
+        "title": "驗證 GitHub 授權憑證",
+        "description": "檢查目前 GitHub 授權憑證是否有效並回傳帳號名稱。"
+      },
+      "en-US": {
+        "title": "Validate GitHub credentials",
+        "description": "Verify GitHub credentials and return the authenticated username."
+      }
+    },
+    "GITHUB_WHO_AM_I": {
+      "zh-CN": {
+        "title": "查看当前连接的 GitHub 账号",
+        "description": "读取当前已连接 GitHub 账号的用户名与显示名称。"
+      },
+      "zh-HK": {
+        "title": "查看目前連接的 GitHub 帳號",
+        "description": "讀取目前已連接 GitHub 帳號的使用者名稱與顯示名稱。"
+      },
+      "en-US": {
+        "title": "Get connected GitHub user",
+        "description": "Read the login handle and name of the connected GitHub account."
+      }
+    },
+    "GITHUB_ACTIONS_DOWNLOAD_STEP_LOGS_FOR_WORKFLOW_RUN_JOB": {
+      "zh-CN": {
+        "title": "下载工作流单步运行日志",
+        "description": "获取工作流任务中单个步骤纯文本日志的临时下载链接。"
+      },
+      "zh-HK": {
+        "title": "下載工作流程單步執行日誌",
+        "description": "取得工作流程任務中單個步驟純文字日誌的臨時下載連結。"
+      },
+      "en-US": {
+        "title": "Download workflow step logs",
+        "description": "Get a download URL for plain-text logs of a workflow job step."
+      }
+    },
+    "GITHUB_ACTIONS_DOWNLOAD_WORKFLOW_RUN_ATTEMPT_LOGS": {
+      "zh-CN": {
+        "title": "下载工作流运行日志压缩包",
+        "description": "获取指定 GitHub Actions 工作流运行尝试的完整日志下载链接。"
+      },
+      "zh-HK": {
+        "title": "下載工作流程執行日誌壓縮包",
+        "description": "取得指定 GitHub Actions 工作流程執行嘗試的完整日誌下載連結。"
+      },
+      "en-US": {
+        "title": "Download workflow run logs",
+        "description": "Get a download URL for the log archive of a workflow run attempt."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ACTIONS_CACHE_RETENTION_LIMIT_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织 Actions 缓存保留期限",
+        "description": "读取 GitHub 组织层级的 Actions 缓存最长保留天数设置。"
+      },
+      "zh-HK": {
+        "title": "查看組織 Actions 快取保留期限",
+        "description": "讀取 GitHub 組織層級的 Actions 快取最長保留天數設定。"
+      },
+      "en-US": {
+        "title": "Get org Actions cache retention limit",
+        "description": "Read the GitHub Actions cache retention limit for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ACTIONS_CACHE_RETENTION_LIMIT_FOR_REPO": {
+      "zh-CN": {
+        "title": "查看仓库 Actions 缓存保留期限",
+        "description": "读取指定仓库的 GitHub Actions 缓存保留天数设置。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫 Actions 快取保留期限",
+        "description": "讀取指定儲存庫的 GitHub Actions 快取保留天數設定。"
+      },
+      "en-US": {
+        "title": "Get repo Actions cache retention limit",
+        "description": "Read the GitHub Actions cache retention limit for a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ACTIONS_CACHE_STORAGE_LIMIT_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织 Actions 缓存容量上限",
+        "description": "读取 GitHub 组织层级的 Actions 缓存存储空间上限。"
+      },
+      "zh-HK": {
+        "title": "查看組織 Actions 快取容量上限",
+        "description": "讀取 GitHub 組織層級的 Actions 快取儲存空間上限。"
+      },
+      "en-US": {
+        "title": "Get org Actions cache storage limit",
+        "description": "Read the GitHub Actions cache storage limit for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ACTIONS_CACHE_STORAGE_LIMIT_FOR_REPO": {
+      "zh-CN": {
+        "title": "查看仓库 Actions 缓存容量上限",
+        "description": "读取指定仓库可使用的 GitHub Actions 缓存最大容量。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫 Actions 快取容量上限",
+        "description": "讀取指定儲存庫可使用的 GitHub Actions 快取最大容量。"
+      },
+      "en-US": {
+        "title": "Get repo Actions cache storage limit",
+        "description": "Read the maximum GitHub Actions cache storage size for a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ARTIFACT_AND_LOG_RETENTION_CONFIG_ORG": {
+      "zh-CN": {
+        "title": "查看组织产物与日志保留设置",
+        "description": "读取 GitHub 组织的构建产物（Artifacts）与运行日志保留期限。"
+      },
+      "zh-HK": {
+        "title": "查看組織產物與日誌保留設定",
+        "description": "讀取 GitHub 組織的建置產物（Artifacts）與執行日誌保留期限。"
+      },
+      "en-US": {
+        "title": "Get org artifact and log retention",
+        "description": "Read artifact and workflow log retention settings for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ARTIFACT_AND_LOG_RETENTION_CONFIG_REPO": {
+      "zh-CN": {
+        "title": "查看仓库产物与日志保留设置",
+        "description": "读取指定仓库的构建产物与工作流日志保留期限。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫產物與日誌保留設定",
+        "description": "讀取指定儲存庫的建置產物與工作流程日誌保留期限。"
+      },
+      "en-US": {
+        "title": "Get repo artifact and log retention",
+        "description": "Read artifact and workflow log retention settings for a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_CONCURRENCY_GROUP_FOR_REPOSITORY": {
+      "zh-CN": {
+        "title": "查看仓库并发控制组",
+        "description": "读取指定仓库 Actions 并发组（Concurrency Group）及队列实例。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫並行控制群組",
+        "description": "讀取指定儲存庫 Actions 並行群組（Concurrency Group）及佇列實例。"
+      },
+      "en-US": {
+        "title": "Get repository concurrency group",
+        "description": "Read a specific Actions concurrency group and its queued runs."
+      }
+    },
+    "GITHUB_ACTIONS_GET_CUSTOM_IMAGE_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织托管运行器自定义镜像",
+        "description": "读取组织为 GitHub 托管 Runner 配置的自定义系统镜像定义。"
+      },
+      "zh-HK": {
+        "title": "查看組織託管執行器自訂映像檔",
+        "description": "讀取組織為 GitHub 託管 Runner 配置的自訂系統映像檔定義。"
+      },
+      "en-US": {
+        "title": "Get org custom runner image",
+        "description": "Read a custom image definition for GitHub-hosted runners in an org."
+      }
+    },
+    "GITHUB_ACTIONS_GET_CUSTOM_IMAGE_VERSION_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看自定义运行器镜像版本详情",
+        "description": "读取组织托管 Runner 自定义镜像的特定版本信息。"
+      },
+      "zh-HK": {
+        "title": "查看自訂執行器映像檔版本詳情",
+        "description": "讀取組織託管 Runner 自訂映像檔的特定版本資訊。"
+      },
+      "en-US": {
+        "title": "Get org custom runner image version",
+        "description": "Read a specific version of a custom runner image in an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_FORK_PR_CONTRIB_APPROVE_PERMS_ORG": {
+      "zh-CN": {
+        "title": "查看组织外部 PR 工作流审批策略",
+        "description": "读取组织对外部 Fork Pull Request 运行工作流的审批要求。"
+      },
+      "zh-HK": {
+        "title": "查看組織外部 PR 工作流程審批策略",
+        "description": "讀取組織對外部 Fork Pull Request 執行工作流程的審批要求。"
+      },
+      "en-US": {
+        "title": "Get org fork PR approval policy",
+        "description": "Read fork PR workflow contributor approval policy for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_FORK_PR_CONTRIB_APPROVE_PERMS_REPO": {
+      "zh-CN": {
+        "title": "查看仓库外部 PR 工作流审批策略",
+        "description": "读取仓库对外部 Fork Pull Request 运行工作流的审批要求。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫外部 PR 工作流程審批策略",
+        "description": "讀取儲存庫對外部 Fork Pull Request 執行工作流程的審批要求。"
+      },
+      "en-US": {
+        "title": "Get repo fork PR approval policy",
+        "description": "Read fork PR workflow contributor approval policy for a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_HOSTED_RUNNERS_LIMITS_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织托管运行器配额上限",
+        "description": "读取 GitHub 组织的托管 Runner 并发与资源配额上限。"
+      },
+      "zh-HK": {
+        "title": "查看組織託管執行器配額上限",
+        "description": "讀取 GitHub 組織的託管 Runner 並行與資源配額上限。"
+      },
+      "en-US": {
+        "title": "Get org hosted runner limits",
+        "description": "Read GitHub-hosted runner limits for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_HOSTED_RUNNERS_MACHINE_SPECS_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织可用运行器硬件规格",
+        "description": "列出组织托管 Runner 可选用的机器 CPU 与内存规格。"
+      },
+      "zh-HK": {
+        "title": "查看組織可用執行器硬體規格",
+        "description": "列出組織託管 Runner 可選用的機器 CPU 與記憶體規格。"
+      },
+      "en-US": {
+        "title": "List org hosted runner machine specs",
+        "description": "List available machine specs for GitHub-hosted runners in an org."
+      }
+    },
+    "GITHUB_ACTIONS_GET_HOSTED_RUNNERS_PARTNER_IMAGES_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织可用合作伙伴镜像",
+        "description": "列出组织托管 Runner 可用的官方合作伙伴系统镜像。"
+      },
+      "zh-HK": {
+        "title": "查看組織可用合作夥伴映像檔",
+        "description": "列出組織託管 Runner 可用的官方合作夥伴系統映像檔。"
+      },
+      "en-US": {
+        "title": "List org partner runner images",
+        "description": "List partner images available for GitHub-hosted runners in an org."
+      }
+    },
+    "GITHUB_ACTIONS_GET_HOSTED_RUNNERS_PLATFORMS_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看组织托管运行器支持操作系统",
+        "description": "列出组织托管 Runner 可用的操作系统平台。"
+      },
+      "zh-HK": {
+        "title": "查看組織託管執行器支援作業系統",
+        "description": "列出組織託管 Runner 可用的作業系統平台。"
+      },
+      "en-US": {
+        "title": "List org hosted runner platforms",
+        "description": "List operating system platforms available for hosted runners in an org."
+      }
+    },
+    "GITHUB_ACTIONS_GET_HOSTED_RUNNER_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看单个组织托管运行器详情",
+        "description": "读取组织中配置的单个大型 GitHub 托管 Runner 详情。"
+      },
+      "zh-HK": {
+        "title": "查看單個組織託管執行器詳情",
+        "description": "讀取組織中配置的單個大型 GitHub 託管 Runner 詳情。"
+      },
+      "en-US": {
+        "title": "Get org hosted runner details",
+        "description": "Read details of a GitHub-hosted runner configured in an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ORG_ACTIONS_POLICIES": {
+      "zh-CN": {
+        "title": "列出组织 Actions 安全策略",
+        "description": "分页列出 GitHub 组织配置的全部 Actions 使用策略。"
+      },
+      "zh-HK": {
+        "title": "列出組織 Actions 安全策略",
+        "description": "分頁列出 GitHub 組織配置的全部 Actions 使用策略。"
+      },
+      "en-US": {
+        "title": "List organization Actions policies",
+        "description": "List all GitHub Actions policies configured for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_ORG_ACTIONS_POLICY": {
+      "zh-CN": {
+        "title": "查看单项组织 Actions 策略",
+        "description": "读取 GitHub 组织中单项指定 Actions 策略的配置。"
+      },
+      "zh-HK": {
+        "title": "查看單項組織 Actions 策略",
+        "description": "讀取 GitHub 組織中單項指定 Actions 策略的配置。"
+      },
+      "en-US": {
+        "title": "Get organization Actions policy",
+        "description": "Read a specific GitHub Actions policy for an organization."
+      }
+    },
+    "GITHUB_ACTIONS_GET_PRIVATE_REPO_FORK_PR_FLOWS_CONFIG_ORG": {
+      "zh-CN": {
+        "title": "查看组织私有库 Fork PR 运行设置",
+        "description": "读取组织内私有仓库是否允许运行来自 Fork PR 的工作流设置。"
+      },
+      "zh-HK": {
+        "title": "查看組織私有庫 Fork PR 執行設定",
+        "description": "讀取組織內私有儲存庫是否允許執行來自 Fork PR 的工作流程設定。"
+      },
+      "en-US": {
+        "title": "Get org private fork PR workflow settings",
+        "description": "Read settings governing fork PR workflows on private org repositories."
+      }
+    },
+    "GITHUB_ACTIONS_GET_PRIVATE_REPO_FORK_PR_FLOWS_CONFIG_REPO": {
+      "zh-CN": {
+        "title": "查看私有仓库 Fork PR 运行设置",
+        "description": "读取单个私有仓库是否允许运行来自 Fork PR 的工作流设置。"
+      },
+      "zh-HK": {
+        "title": "查看私有儲存庫 Fork PR 執行設定",
+        "description": "讀取單個私有儲存庫是否允許執行來自 Fork PR 的工作流程設定。"
+      },
+      "en-US": {
+        "title": "Get repo private fork PR workflow settings",
+        "description": "Read settings governing fork PR workflows on a private repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_REPO_ACTIONS_POLICIES": {
+      "zh-CN": {
+        "title": "列出仓库 Actions 策略",
+        "description": "分页列出指定仓库配置的全部 GitHub Actions 策略。"
+      },
+      "zh-HK": {
+        "title": "列出儲存庫 Actions 策略",
+        "description": "分頁列出指定儲存庫配置的全部 GitHub Actions 策略。"
+      },
+      "en-US": {
+        "title": "List repository Actions policies",
+        "description": "List all GitHub Actions policies configured on a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_REPO_ACTIONS_POLICY": {
+      "zh-CN": {
+        "title": "查看单项仓库 Actions 策略",
+        "description": "读取指定仓库中单项 GitHub Actions 策略的配置。"
+      },
+      "zh-HK": {
+        "title": "查看單項儲存庫 Actions 策略",
+        "description": "讀取指定儲存庫中單項 GitHub Actions 策略的配置。"
+      },
+      "en-US": {
+        "title": "Get repository Actions policy",
+        "description": "Read a specific GitHub Actions policy configured on a repository."
+      }
+    },
+    "GITHUB_ACTIONS_GET_RUNNER_VERSION_DEPRECATION_FOR_ORG": {
+      "zh-CN": {
+        "title": "查看运行器版本淘汰时间表",
+        "description": "查询组织内指定 GitHub Runner 版本的停止支持时间表。"
+      },
+      "zh-HK": {
+        "title": "查看執行器版本淘汰時間表",
+        "description": "查詢組織內指定 GitHub Runner 版本的停止支援時間表。"
+      },
+      "en-US": {
+        "title": "Get runner version deprecation schedule",
+        "description": "Read the end-of-life schedule for a runner version in an organization."
+      }
+    }
+  },
+  "https://learn.microsoft.com/api/mcp": {
+    "microsoft_docs_search": {
+      "zh-CN": {
+        "title": "搜索 Microsoft 官方文档",
+        "description": "在 Microsoft 与 Azure 官方技术文档中搜索相关内容。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Microsoft 官方文件",
+        "description": "在 Microsoft 與 Azure 官方技術文件中搜尋相關內容。"
+      },
+      "en-US": {
+        "title": "Search Microsoft documentation",
+        "description": "Search official Microsoft and Azure documentation for relevant articles."
+      }
+    },
+    "microsoft_docs_fetch": {
+      "zh-CN": {
+        "title": "读取 Microsoft 文档全文",
+        "description": "抓取指定的 Microsoft Learn 文档网页并转换为 Markdown 全文。"
+      },
+      "zh-HK": {
+        "title": "讀取 Microsoft 文件全文",
+        "description": "抓取指定的 Microsoft Learn 文件網頁並轉換為 Markdown 全文。"
+      },
+      "en-US": {
+        "title": "Fetch Microsoft documentation page",
+        "description": "Fetch a Microsoft Learn documentation page and convert it to Markdown."
+      }
+    },
+    "microsoft_code_sample_search": {
+      "zh-CN": {
+        "title": "搜索 Microsoft 官方代码示例",
+        "description": "在 Microsoft Learn 官方文档中检索代码片段与实现示例。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Microsoft 官方程式碼範例",
+        "description": "在 Microsoft Learn 官方文件中檢索程式碼片段與實作範例。"
+      },
+      "en-US": {
+        "title": "Search Microsoft code samples",
+        "description": "Search official Microsoft Learn documentation for code snippets and examples."
+      }
+    }
+  },
+  "https://mcp.deepwiki.com/mcp": {
+    "ask_wiki_question": {
+      "zh-CN": {
+        "title": "向代码库提问",
+        "description": "针对公开 GitHub 仓库的架构与代码提问，获取基于 DeepWiki 的解答。"
+      },
+      "zh-HK": {
+        "title": "向程式碼庫提問",
+        "description": "針對公開 GitHub 儲存庫的架構與程式碼提問，取得基於 DeepWiki 的解答。"
+      },
+      "en-US": {
+        "title": "Ask repository question",
+        "description": "Ask questions about a public GitHub repository grounded in its DeepWiki."
+      }
+    },
+    "read_wiki_contents": {
+      "zh-CN": {
+        "title": "阅读仓库技术文档",
+        "description": "读取指定公开 GitHub 仓库在 DeepWiki 上的文档内容。"
+      },
+      "zh-HK": {
+        "title": "閱讀儲存庫技術文件",
+        "description": "讀取指定公開 GitHub 儲存庫在 DeepWiki 上的文件內容。"
+      },
+      "en-US": {
+        "title": "Read repository wiki contents",
+        "description": "Read DeepWiki documentation pages for a public GitHub repository."
+      }
+    },
+    "read_wiki_structure": {
+      "zh-CN": {
+        "title": "查看仓库文档目录结构",
+        "description": "获取指定公开 GitHub 仓库的 DeepWiki 文档章节目录。"
+      },
+      "zh-HK": {
+        "title": "查看儲存庫文件目錄結構",
+        "description": "取得指定公開 GitHub 儲存庫的 DeepWiki 文件章節目錄。"
+      },
+      "en-US": {
+        "title": "Read repository wiki structure",
+        "description": "Get the list of DeepWiki documentation topics for a GitHub repository."
+      }
+    }
+  },
+  "https://mcp.context7.com/mcp/oauth": {
+    "resolve-library-id": {
+      "zh-CN": {
+        "title": "解析代码库 ID",
+        "description": "按包名或框架名称检索对应的 Context7 库标识符。"
+      },
+      "zh-HK": {
+        "title": "解析程式庫 ID",
+        "description": "按套件或框架名稱檢索對應的 Context7 程式庫識別碼。"
+      },
+      "en-US": {
+        "title": "Resolve library ID",
+        "description": "Look up the Context7 library identifier matching a package or framework name."
+      }
+    },
+    "get-library-docs": {
+      "zh-CN": {
+        "title": "读取代码库最新文档",
+        "description": "按 Context7 库 ID 读取对应版本的官方 API 文档与示例。"
+      },
+      "zh-HK": {
+        "title": "讀取程式庫最新文件",
+        "description": "按 Context7 程式庫 ID 讀取對應版本的官方 API 文件與範例。"
+      },
+      "en-US": {
+        "title": "Get library documentation",
+        "description": "Fetch up-to-date documentation and code examples for a Context7 library ID."
+      }
+    },
+    "query-docs": {
+      "zh-CN": {
+        "title": "查询代码库技术文档",
+        "description": "按主题与问题检索指定库的最新文档与用法示例。"
+      },
+      "zh-HK": {
+        "title": "查詢程式庫技術文件",
+        "description": "按主題與問題檢索指定程式庫的最新文件與用法範例。"
+      },
+      "en-US": {
+        "title": "Query library documentation",
+        "description": "Query current documentation and usage examples for a specified library."
+      }
+    }
+  },
+  "https://mcp.notion.com/mcp": {
+    "notion-search": {
+      "zh-CN": {
+        "title": "搜索 Notion 页面与数据库",
+        "description": "在工作区内搜索 Notion 页面、数据库，或按姓名与邮箱查找成员。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Notion 頁面與資料庫",
+        "description": "在工作區內搜尋 Notion 頁面、資料庫，或按姓名與電郵查找成員。"
+      },
+      "en-US": {
+        "title": "Search Notion pages and databases",
+        "description": "Search pages, databases, or workspace users in Notion."
+      }
+    },
+    "notion-memory-search": {
+      "zh-CN": {
+        "title": "搜索 Notion 工作区记忆",
+        "description": "检索保存在 Notion 工作区中的上下文、偏好与决策记忆。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Notion 工作區記憶",
+        "description": "檢索儲存在 Notion 工作區中的背景脈絡、偏好與決策記憶。"
+      },
+      "en-US": {
+        "title": "Search Notion workspace memories",
+        "description": "Search saved context, preferences, and decisions in your Notion workspace."
+      }
+    },
+    "notion-get-tool-access": {
+      "zh-CN": {
+        "title": "检查 Notion 工具与权限状态",
+        "description": "查看当前连接可用的工具列表、参数限制及授权恢复链接。"
+      },
+      "zh-HK": {
+        "title": "檢查 Notion 工具與權限狀態",
+        "description": "查看目前連接可用的工具清單、參數限制及授權恢復連結。"
+      },
+      "en-US": {
+        "title": "Check Notion tool access",
+        "description": "Inspect available Notion tools, parameter limits, and recovery links."
+      }
+    },
+    "notion-fetch": {
+      "zh-CN": {
+        "title": "读取 Notion 页面或数据库详情",
+        "description": "按 URL 或 ID 读取 Notion 页面、数据库、数据源或视图的详细内容。"
+      },
+      "zh-HK": {
+        "title": "讀取 Notion 頁面或資料庫詳情",
+        "description": "按 URL 或 ID 讀取 Notion 頁面、資料庫、資料源或檢視表的詳細內容。"
+      },
+      "en-US": {
+        "title": "Fetch Notion page or database",
+        "description": "Retrieve details and content of a Notion page, database, or view by URL or ID."
+      }
+    },
+    "notion-create-attachment": {
+      "zh-CN": {
+        "title": "创建并上传文本附件",
+        "description": "创建小型文本附件并上传至 Notion。"
+      },
+      "zh-HK": {
+        "title": "建立並上傳文字附件",
+        "description": "建立小型文字附件並上傳至 Notion。"
+      },
+      "en-US": {
+        "title": "Create text attachment",
+        "description": "Create and upload a small text attachment to Notion."
+      }
+    },
+    "notion-create-file-upload": {
+      "zh-CN": {
+        "title": "创建文件上传链接",
+        "description": "生成用于将本地文件直接上传至 Notion 的临时上传链接。"
+      },
+      "zh-HK": {
+        "title": "建立檔案上傳連結",
+        "description": "產生用於將本地檔案直接上傳至 Notion 的臨時上傳連結。"
+      },
+      "en-US": {
+        "title": "Create file upload URL",
+        "description": "Create a short-lived URL for uploading a file to Notion."
+      }
+    },
+    "notion-download-attachment": {
+      "zh-CN": {
+        "title": "下载 Notion 文本附件",
+        "description": "下载由 Notion MCP 创建的小型 UTF-8 文本附件内容。"
+      },
+      "zh-HK": {
+        "title": "下載 Notion 文字附件",
+        "description": "下載由 Notion MCP 建立的小型 UTF-8 文字附件內容。"
+      },
+      "en-US": {
+        "title": "Download text attachment",
+        "description": "Download the contents of a text attachment created via Notion MCP."
+      }
+    },
+    "notion-get-file-download-urls": {
+      "zh-CN": {
+        "title": "获取页面内文件下载链接",
+        "description": "为页面内容中引用的 Notion 文件块换取临时签名下载链接。"
+      },
+      "zh-HK": {
+        "title": "取得頁面內檔案下載連結",
+        "description": "為頁面內容中引用的 Notion 檔案區塊換取臨時簽名下載連結。"
+      },
+      "en-US": {
+        "title": "Get file download URLs",
+        "description": "Get signed download URLs for files referenced in Notion pages."
+      }
+    },
+    "notion-create-pages": {
+      "zh-CN": {
+        "title": "创建 Notion 页面",
+        "description": "按指定属性与正文内容创建一个或多个 Notion 页面。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 頁面",
+        "description": "按指定屬性與正文內容建立一個或多個 Notion 頁面。"
+      },
+      "en-US": {
+        "title": "Create Notion pages",
+        "description": "Create one or more Notion pages with specified properties and content."
+      }
+    },
+    "notion-update-page": {
+      "zh-CN": {
+        "title": "更新 Notion 页面",
+        "description": "修改现有 Notion 页面的属性、正文内容、图标或封面。"
+      },
+      "zh-HK": {
+        "title": "更新 Notion 頁面",
+        "description": "修改現有 Notion 頁面的屬性、正文內容、圖示或封面。"
+      },
+      "en-US": {
+        "title": "Update Notion page",
+        "description": "Update properties, content, icon, or cover of an existing Notion page."
+      }
+    },
+    "notion-delete-pages": {
+      "zh-CN": {
+        "title": "将 Notion 页面移至回收站",
+        "description": "将指定的 Notion 页面移至回收站（可从回收站恢复）。"
+      },
+      "zh-HK": {
+        "title": "將 Notion 頁面移至垃圾桶",
+        "description": "將指定的 Notion 頁面移至垃圾桶（可從垃圾桶還原）。"
+      },
+      "en-US": {
+        "title": "Move Notion pages to Trash",
+        "description": "Move Notion pages to Trash, where they can still be restored."
+      }
+    },
+    "notion-delete-databases": {
+      "zh-CN": {
+        "title": "将 Notion 数据库移至回收站",
+        "description": "将指定的 Notion 数据库移至回收站（可从回收站恢复）。"
+      },
+      "zh-HK": {
+        "title": "將 Notion 資料庫移至垃圾桶",
+        "description": "將指定的 Notion 資料庫移至垃圾桶（可從垃圾桶還原）。"
+      },
+      "en-US": {
+        "title": "Move Notion databases to Trash",
+        "description": "Move Notion databases to Trash, where they can still be restored."
+      }
+    },
+    "notion-restore-pages": {
+      "zh-CN": {
+        "title": "从回收站恢复页面或数据库",
+        "description": "将已删除的 Notion 页面或数据库从回收站恢复至原位置。"
+      },
+      "zh-HK": {
+        "title": "從垃圾桶還原頁面或資料庫",
+        "description": "將已刪除的 Notion 頁面或資料庫從垃圾桶還原至原位置。"
+      },
+      "en-US": {
+        "title": "Restore pages or databases from Trash",
+        "description": "Restore Notion pages or databases from Trash to their previous location."
+      }
+    },
+    "notion-convert-page-to-skill": {
+      "zh-CN": {
+        "title": "将页面标记为 Notion 技能",
+        "description": "在不改动内容的情况下将工作区内的现有页面标记为技能。"
+      },
+      "zh-HK": {
+        "title": "將頁面標記為 Notion 技能",
+        "description": "在不改動內容的情況下將工作區內的現有頁面標記為技能。"
+      },
+      "en-US": {
+        "title": "Convert page to Notion skill",
+        "description": "Mark an existing Notion page in the workspace as a skill."
+      }
+    },
+    "notion-upload-skill": {
+      "zh-CN": {
+        "title": "导入技能包至 Notion",
+        "description": "将符合规范的技能目录导入至 Notion 技能数据库页面。"
+      },
+      "zh-HK": {
+        "title": "匯入技能套件至 Notion",
+        "description": "將符合規範的技能目錄匯入至 Notion 技能資料庫頁面。"
+      },
+      "en-US": {
+        "title": "Import skill into Notion",
+        "description": "Import an Agent Skills directory into a page in a Notion Skills database."
+      }
+    },
+    "notion-download-skill": {
+      "zh-CN": {
+        "title": "下载 Notion 技能包",
+        "description": "将 Notion 技能下载为包含 SKILL.md 及附属文件的压缩包。"
+      },
+      "zh-HK": {
+        "title": "下載 Notion 技能套件",
+        "description": "將 Notion 技能下載為包含 SKILL.md 及附屬檔案的壓縮包。"
+      },
+      "en-US": {
+        "title": "Download Notion skill archive",
+        "description": "Download a Notion Skill as a tar.gz archive with SKILL.md and assets."
+      }
+    },
+    "notion-get-enabled-skills": {
+      "zh-CN": {
+        "title": "查看已启用的 Notion 技能",
+        "description": "列出当前用户已为外部 MCP 客户端启用的 Notion 技能列表。"
+      },
+      "zh-HK": {
+        "title": "查看已啟用的 Notion 技能",
+        "description": "列出目前使用者已為外部 MCP 客戶端啟用的 Notion 技能清單。"
+      },
+      "en-US": {
+        "title": "List enabled Notion skills",
+        "description": "View the Notion skills currently enabled for external MCP clients."
+      }
+    },
+    "notion-update-skill-settings": {
+      "zh-CN": {
+        "title": "更新 Notion 技能设置",
+        "description": "启用或停用单个 Notion 技能，或调整其自动使用设置。"
+      },
+      "zh-HK": {
+        "title": "更新 Notion 技能設定",
+        "description": "啟用或停用單個 Notion 技能，或調整其自動使用設定。"
+      },
+      "en-US": {
+        "title": "Update Notion skill settings",
+        "description": "Enable or disable a Notion Skill and configure its usage settings."
+      }
+    },
+    "notion-complete-mcp-setup": {
+      "zh-CN": {
+        "title": "记录完成 Notion MCP 设置引导",
+        "description": "在完成交互式设置引导流程时记录完成状态。"
+      },
+      "zh-HK": {
+        "title": "記錄完成 Notion MCP 設定引導",
+        "description": "在完成互動式設定引導流程時記錄完成狀態。"
+      },
+      "en-US": {
+        "title": "Complete Notion MCP setup flow",
+        "description": "Record completion of a guided Notion MCP setup flow."
+      }
+    },
+    "notion-move-pages": {
+      "zh-CN": {
+        "title": "移动页面或数据库位置",
+        "description": "移动 Notion 页面或数据库后，会继承新位置的权限，部分人可能因此获得或失去访问权限。"
+      },
+      "zh-HK": {
+        "title": "移動頁面或資料庫位置",
+        "description": "移動 Notion 頁面或資料庫後，會繼承新位置的權限，部分人可能因此取得或失去存取權。"
+      },
+      "en-US": {
+        "title": "Move Notion pages or databases",
+        "description": "Move Notion pages or databases. People may gain or lose access because permissions are inherited from the new parent."
+      }
+    },
+    "notion-duplicate-page": {
+      "zh-CN": {
+        "title": "创建 Notion 页面副本",
+        "description": "在当前工作区内复制指定的 Notion 页面。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 頁面副本",
+        "description": "在目前工作區內複製指定的 Notion 頁面。"
+      },
+      "en-US": {
+        "title": "Duplicate Notion page",
+        "description": "Create a duplicate copy of a Notion page in the workspace."
+      }
+    },
+    "notion-create-database": {
+      "zh-CN": {
+        "title": "创建 Notion 数据库",
+        "description": "创建新的自定义字段数据库，或创建任务、项目等标准数据库。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 資料庫",
+        "description": "建立新的自訂欄位資料庫，或建立工作、項目等標準資料庫。"
+      },
+      "en-US": {
+        "title": "Create Notion database",
+        "description": "Create a new custom or typed Notion database."
+      }
+    },
+    "notion-create-folder": {
+      "zh-CN": {
+        "title": "创建 Notion 文件夹",
+        "description": "在指定页面或父文件夹下创建新的空白 Notion 文件夹。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 資料夾",
+        "description": "在指定頁面或上層資料夾下建立新的空白 Notion 資料夾。"
+      },
+      "en-US": {
+        "title": "Create Notion folder",
+        "description": "Create an empty Notion folder under a page or parent folder."
+      }
+    },
+    "notion-update-folder": {
+      "zh-CN": {
+        "title": "更新 Notion 文件夹",
+        "description": "管理现有 Notion 文件夹中的文件或属性。"
+      },
+      "zh-HK": {
+        "title": "更新 Notion 資料夾",
+        "description": "管理現有 Notion 資料夾中的檔案或屬性。"
+      },
+      "en-US": {
+        "title": "Update Notion folder",
+        "description": "Update files or metadata in an existing Notion folder."
+      }
+    },
+    "notion-update-data-source": {
+      "zh-CN": {
+        "title": "更新数据库结构与字段",
+        "description": "修改 Notion 数据源的字段结构、标题、属性或页面布局。"
+      },
+      "zh-HK": {
+        "title": "更新資料庫結構與欄位",
+        "description": "修改 Notion 資料源的欄位結構、標題、屬性或頁面版面配置。"
+      },
+      "en-US": {
+        "title": "Update data source schema",
+        "description": "Update schema, title, attributes, or page layout of a Notion data source."
+      }
+    },
+    "notion-create-comment": {
+      "zh-CN": {
+        "title": "添加页面评论",
+        "description": "在 Notion 页面顶层或指定段落内容旁添加评论。"
+      },
+      "zh-HK": {
+        "title": "新增頁面評論",
+        "description": "在 Notion 頁面頂層或指定段落內容旁新增評論。"
+      },
+      "en-US": {
+        "title": "Add page comment",
+        "description": "Add a page-level or inline comment to a Notion page."
+      }
+    },
+    "notion-get-comments": {
+      "zh-CN": {
+        "title": "查看页面评论与讨论串",
+        "description": "读取指定 Notion 页面上的页面评论与行内讨论内容。"
+      },
+      "zh-HK": {
+        "title": "查看頁面評論與討論串",
+        "description": "讀取指定 Notion 頁面上的頁面評論與行內討論內容。"
+      },
+      "en-US": {
+        "title": "Get page comments",
+        "description": "Read page-level and inline comment discussions on a Notion page."
+      }
+    },
+    "notion-update-comment": {
+      "zh-CN": {
+        "title": "编辑已发表的评论",
+        "description": "修改你本人在 Notion 页面上发表的评论内容。"
+      },
+      "zh-HK": {
+        "title": "編輯已發表的評論",
+        "description": "修改你本人在 Notion 頁面上發表的評論文字。"
+      },
+      "en-US": {
+        "title": "Update your comment",
+        "description": "Replace the text of a Notion comment authored by you."
+      }
+    },
+    "notion-delete-comment": {
+      "zh-CN": {
+        "title": "删除已发表的评论",
+        "description": "删除你本人在 Notion 页面上发表的评论。"
+      },
+      "zh-HK": {
+        "title": "刪除已發表的評論",
+        "description": "刪除你本人在 Notion 頁面上發表的評論。"
+      },
+      "en-US": {
+        "title": "Delete your comment",
+        "description": "Delete a Notion comment authored by you."
+      }
+    },
+    "notion-set-discussion-resolved": {
+      "zh-CN": {
+        "title": "标记讨论为已解决或重新打开",
+        "description": "将 Notion 评论讨论串标记为已解决，或重新打开已解决的讨论。"
+      },
+      "zh-HK": {
+        "title": "標記討論為已解決或重新開啟",
+        "description": "將 Notion 評論討論串標記為已解決，或重新開啟已解決的討論。"
+      },
+      "en-US": {
+        "title": "Resolve or reopen discussion",
+        "description": "Resolve or reopen a comment discussion thread on a Notion page."
+      }
+    },
+    "notion-set-comment-reaction": {
+      "zh-CN": {
+        "title": "添加或移除评论表情回应",
+        "description": "在 Notion 评论上添加或取消你的表情符号回应。"
+      },
+      "zh-HK": {
+        "title": "新增或移除評論表情回應",
+        "description": "在 Notion 評論上新增或取消你的表情符號回應。"
+      },
+      "en-US": {
+        "title": "React to comment",
+        "description": "Add or remove your emoji reaction on a Notion comment."
+      }
+    },
+    "notion-create-suggested-edit": {
+      "zh-CN": {
+        "title": "提出页面修订建议",
+        "description": "在不直接改动已接受正文的前提下，对页面内容提出可审阅的修改建议。"
+      },
+      "zh-HK": {
+        "title": "提出頁面修訂建議",
+        "description": "在不直接改動已接受正文的前提下，對頁面內容提出可審閱的修改建議。"
+      },
+      "en-US": {
+        "title": "Create suggested edit",
+        "description": "Propose a reviewable edit on a Notion page without changing live content."
+      }
+    },
+    "notion-get-suggested-edit": {
+      "zh-CN": {
+        "title": "查看待处理修订建议差异",
+        "description": "读取单条待处理修订建议的修改前后对比及可执行操作。"
+      },
+      "zh-HK": {
+        "title": "查看待處理修訂建議差異",
+        "description": "讀取單條待處理修訂建議的修改前後對比及可執行操作。"
+      },
+      "en-US": {
+        "title": "Get suggested edit diff",
+        "description": "Read the before-and-after diff and allowed actions for a suggested edit."
+      }
+    },
+    "notion-resolve-suggested-edit": {
+      "zh-CN": {
+        "title": "接受或拒绝修订建议",
+        "description": "审阅并接受或拒绝页面上的待处理修订建议。"
+      },
+      "zh-HK": {
+        "title": "接受或拒絕修訂建議",
+        "description": "審閱並接受或拒絕頁面上的待處理修訂建議。"
+      },
+      "en-US": {
+        "title": "Accept or reject suggested edit",
+        "description": "Accept or reject a pending suggested edit on a Notion page."
+      }
+    },
+    "notion-get-async-task": {
+      "zh-CN": {
+        "title": "查询异步任务进度",
+        "description": "查询由其他 Notion 操作启动的异步后台任务执行状态。"
+      },
+      "zh-HK": {
+        "title": "查詢非同步任務進度",
+        "description": "查詢由其他 Notion 操作啟動的非同步背景任務執行狀態。"
+      },
+      "en-US": {
+        "title": "Get async task status",
+        "description": "Check the status of an asynchronous Notion task."
+      }
+    },
+    "notion-get-teams": {
+      "zh-CN": {
+        "title": "列出工作区团队空间",
+        "description": "列出当前 Notion 工作区中的团队空间（Teamspaces）及成员状态。"
+      },
+      "zh-HK": {
+        "title": "列出工作區團隊空間",
+        "description": "列出目前 Notion 工作區中的團隊空間（Teamspaces）及成員狀態。"
+      },
+      "en-US": {
+        "title": "List workspace teamspaces",
+        "description": "List teamspaces in the current Notion workspace and your membership status."
+      }
+    },
+    "notion-get-groups": {
+      "zh-CN": {
+        "title": "列出工作区权限群组",
+        "description": "列出当前工作区内可见的权限群组及其 ID 与名称。"
+      },
+      "zh-HK": {
+        "title": "列出工作區權限群組",
+        "description": "列出目前工作區內可見的權限群組及其 ID 與名稱。"
+      },
+      "en-US": {
+        "title": "List permission groups",
+        "description": "List visible permission groups in the current Notion workspace."
+      }
+    },
+    "notion-get-users": {
+      "zh-CN": {
+        "title": "列出工作区成员与访客",
+        "description": "列出当前 Notion 工作区内的成员与访客名单及基本信息。"
+      },
+      "zh-HK": {
+        "title": "列出工作區成員與訪客",
+        "description": "列出目前 Notion 工作區內的成員與訪客名單及基本資訊。"
+      },
+      "en-US": {
+        "title": "List workspace users",
+        "description": "List members and guests in the current Notion workspace."
+      }
+    },
+    "notion-query-data-sources": {
+      "zh-CN": {
+        "title": "查询数据库记录",
+        "description": "按条件、SQL 或已保存视图查询 Notion 数据源中的数据行。"
+      },
+      "zh-HK": {
+        "title": "查詢資料庫記錄",
+        "description": "按條件、SQL 或已儲存檢視表查詢 Notion 資料源中的資料列。"
+      },
+      "en-US": {
+        "title": "Query data source rows",
+        "description": "Query rows in a Notion data source using filters, SQL, or a saved view."
+      }
+    },
+    "notion-query-meeting-notes": {
+      "zh-CN": {
+        "title": "查询 Notion 会议记录",
+        "description": "在当前用户的会议记录数据源中按参会人、时间等条件检索笔记。"
+      },
+      "zh-HK": {
+        "title": "查詢 Notion 會議記錄",
+        "description": "在目前使用者的會議記錄資料源中按與會者、時間等條件檢索筆記。"
+      },
+      "en-US": {
+        "title": "Query Notion meeting notes",
+        "description": "Query your Notion meeting notes data source with filters."
+      }
+    },
+    "notion-list-pages": {
+      "zh-CN": {
+        "title": "列出最近浏览或侧栏页面",
+        "description": "列出最近浏览过的 Notion 页面或侧边栏分组中的页面。"
+      },
+      "zh-HK": {
+        "title": "列出最近瀏覽或側欄頁面",
+        "description": "列出最近瀏覽過的 Notion 頁面或側邊欄分組中的頁面。"
+      },
+      "en-US": {
+        "title": "List recent or sidebar pages",
+        "description": "List recently viewed Notion pages or pages in your sidebar sections."
+      }
+    },
+    "notion-create-view": {
+      "zh-CN": {
+        "title": "创建数据库视图",
+        "description": "在指定的 Notion 数据库上创建新的筛选或排序视图。"
+      },
+      "zh-HK": {
+        "title": "建立資料庫檢視表",
+        "description": "在指定的 Notion 資料庫上建立新的篩選或排序檢視表。"
+      },
+      "en-US": {
+        "title": "Create database view",
+        "description": "Create a new configured view on a Notion database."
+      }
+    },
+    "notion-update-view": {
+      "zh-CN": {
+        "title": "更新数据库视图设置",
+        "description": "修改现有 Notion 数据库视图的名称、筛选、排序或显示字段。"
+      },
+      "zh-HK": {
+        "title": "更新資料庫檢視表設定",
+        "description": "修改現有 Notion 資料庫檢視表的名稱、篩選、排序或顯示欄位。"
+      },
+      "en-US": {
+        "title": "Update database view",
+        "description": "Update name, filters, sorts, or display options of a database view."
+      }
+    },
+    "notion-get-version-changes": {
+      "zh-CN": {
+        "title": "查看页面历史版本变更摘要",
+        "description": "列出页面或数据库在两个时间点之间的修改内容与编辑者。"
+      },
+      "zh-HK": {
+        "title": "查看頁面歷史版本變更摘要",
+        "description": "列出頁面或資料庫在兩個時間點之間的修改內容與編輯者。"
+      },
+      "en-US": {
+        "title": "Get version change summary",
+        "description": "List what changed in a Notion page or database between two timestamps."
+      }
+    },
+    "notion-view-version": {
+      "zh-CN": {
+        "title": "浏览页面历史版本内容",
+        "description": "读取 Notion 页面或数据库在过去某个时间点的历史快照。"
+      },
+      "zh-HK": {
+        "title": "瀏覽頁面歷史版本內容",
+        "description": "讀取 Notion 頁面或資料庫在過去某個時間點的歷史快照。"
+      },
+      "en-US": {
+        "title": "View historical page version",
+        "description": "Read a Notion page or database as it looked at a past timestamp."
+      }
+    },
+    "notion-restore-version": {
+      "zh-CN": {
+        "title": "恢复页面至历史版本",
+        "description": "将整个 Notion 页面或数据库恢复至指定时间，撤销此后的所有更改。"
+      },
+      "zh-HK": {
+        "title": "還原頁面至歷史版本",
+        "description": "將整個 Notion 頁面或資料庫還原至指定時間，撤銷此後的所有變更。"
+      },
+      "en-US": {
+        "title": "Restore historical version",
+        "description": "Restore a Notion page or database to a previous point in time, undoing all later changes."
+      }
+    },
+    "notion-list-page-backlinks": {
+      "zh-CN": {
+        "title": "列出页面的反向链接",
+        "description": "列出同一工作区内引用或链接至指定 Notion 页面的其他页面。"
+      },
+      "zh-HK": {
+        "title": "列出頁面的反向連結",
+        "description": "列出同一工作區內引用或連結至指定 Notion 頁面的其他頁面。"
+      },
+      "en-US": {
+        "title": "List page backlinks",
+        "description": "List workspace pages that link to or mention a Notion page."
+      }
+    },
+    "notion-get-sidebar-tabs": {
+      "zh-CN": {
+        "title": "查看 Notion 侧栏标签配置",
+        "description": "读取当前用户的 Notion 侧边栏标签页顺序与可添加项。"
+      },
+      "zh-HK": {
+        "title": "查看 Notion 側欄分頁配置",
+        "description": "讀取目前使用者的 Notion 側邊欄分頁順序與可新增項目。"
+      },
+      "en-US": {
+        "title": "Get sidebar tabs",
+        "description": "Read your ordered Notion sidebar tabs and available sections."
+      }
+    },
+    "notion-update-sidebar-tabs": {
+      "zh-CN": {
+        "title": "调整 Notion 侧栏标签顺序",
+        "description": "更新并替换当前用户的 Notion 侧边栏标签页排列。"
+      },
+      "zh-HK": {
+        "title": "調整 Notion 側欄分頁順序",
+        "description": "更新並替換目前使用者的 Notion 側邊欄分頁排列。"
+      },
+      "en-US": {
+        "title": "Update sidebar tabs",
+        "description": "Update the ordered list of tabs in your Notion sidebar."
+      }
+    },
+    "notion-update-page-favorites": {
+      "zh-CN": {
+        "title": "收藏或取消收藏页面",
+        "description": "将 Notion 页面或数据库加入个人收藏或从收藏移除。"
+      },
+      "zh-HK": {
+        "title": "收藏或取消收藏頁面",
+        "description": "將 Notion 頁面或資料庫加入個人最愛或從最愛移除。"
+      },
+      "en-US": {
+        "title": "Update page favorites",
+        "description": "Favorite or unfavorite Notion pages or databases."
+      }
+    },
+    "notion-calendar-list-calendars": {
+      "zh-CN": {
+        "title": "列出已连接的 Notion 日历",
+        "description": "按已连接账号分组列出可用的 Notion Calendar 日历。"
+      },
+      "zh-HK": {
+        "title": "列出已連接的 Notion 日曆",
+        "description": "按已連接帳號分組列出可用的 Notion Calendar 日曆。"
+      },
+      "en-US": {
+        "title": "List Notion calendars",
+        "description": "List calendars grouped by connected Notion Calendar account."
+      }
+    },
+    "notion-calendar-list-events": {
+      "zh-CN": {
+        "title": "列出 Notion 日历日程",
+        "description": "列出指定时间范围内跨已连接日历的个人日程。"
+      },
+      "zh-HK": {
+        "title": "列出 Notion 日曆行程",
+        "description": "列出指定時間範圍內跨已連接日曆的個人行程。"
+      },
+      "en-US": {
+        "title": "List Notion calendar events",
+        "description": "List your events across connected Notion calendars for a time range."
+      }
+    },
+    "notion-calendar-list-coworkers-events": {
+      "zh-CN": {
+        "title": "查看同事日历日程",
+        "description": "查看你有权读取的同事日程详情，包括指定时段内的日程标题。"
+      },
+      "zh-HK": {
+        "title": "查看同事日曆行程",
+        "description": "查看你有權讀取的同事行程詳情，包括指定時段內的行程標題。"
+      },
+      "en-US": {
+        "title": "List coworkers' calendar events",
+        "description": "View event details you can access on coworkers’ calendars, including event titles, for a given time range."
+      }
+    },
+    "notion-calendar-list-calendar-resources": {
+      "zh-CN": {
+        "title": "列出可预约会议室资源",
+        "description": "查询指定时段内可用的会议室及其他日历资源。"
+      },
+      "zh-HK": {
+        "title": "列出可預約會議室資源",
+        "description": "查詢指定時段內可用的會議室及其他日曆資源。"
+      },
+      "en-US": {
+        "title": "List available calendar rooms",
+        "description": "List conference rooms and calendar resources available at a given time."
+      }
+    },
+    "notion-calendar-list-contacts": {
+      "zh-CN": {
+        "title": "搜索日历联系人",
+        "description": "在已连接的日历账号中按姓名或邮箱查找联系人。"
+      },
+      "zh-HK": {
+        "title": "搜尋日曆聯絡人",
+        "description": "在已連接的日曆帳號中按姓名或電郵查找聯絡人。"
+      },
+      "en-US": {
+        "title": "Search calendar contacts",
+        "description": "Find contacts by name or email across connected Calendar accounts."
+      }
+    },
+    "notion-calendar-create-events": {
+      "zh-CN": {
+        "title": "创建 Notion 日历日程",
+        "description": "在可写入的日历上创建一个或多个新日程。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 日曆行程",
+        "description": "在可寫入的日曆上建立一個或多個新行程。"
+      },
+      "en-US": {
+        "title": "Create Notion calendar events",
+        "description": "Create one or more events on writable Notion calendars."
+      }
+    },
+    "notion-calendar-update-events": {
+      "zh-CN": {
+        "title": "更新 Notion 日历日程",
+        "description": "修改已识别日程的时间、参会人、重复规则、会议室或出席状态。"
+      },
+      "zh-HK": {
+        "title": "更新 Notion 日曆行程",
+        "description": "修改已識別行程的時間、與會者、重複規則、會議室或出席狀態。"
+      },
+      "en-US": {
+        "title": "Update Notion calendar events",
+        "description": "Update timing, attendees, recurrence, rooms, or RSVP status of events."
+      }
+    },
+    "notion-calendar-cancel-events": {
+      "zh-CN": {
+        "title": "取消 Notion 日历日程",
+        "description": "取消你有权管理的日历日程，参会人可能会收到取消通知。"
+      },
+      "zh-HK": {
+        "title": "取消 Notion 日曆行程",
+        "description": "取消你有權管理的日曆行程，與會者可能會收到取消通知。"
+      },
+      "en-US": {
+        "title": "Cancel Notion calendar events",
+        "description": "Cancel calendar events you manage. Attendees may be notified."
+      }
+    },
+    "notion-get-self": {
+      "zh-CN": {
+        "title": "查看当前 Notion 账号与工作区",
+        "description": "读取当前连接所属的 Notion 工作区信息与已授权用户身份。"
+      },
+      "zh-HK": {
+        "title": "查看目前 Notion 帳號與工作區",
+        "description": "讀取目前連接所屬的 Notion 工作區資訊與已授權使用者身分。"
+      },
+      "en-US": {
+        "title": "Get connected Notion user",
+        "description": "Read the connected Notion workspace details and authenticated user."
+      }
+    },
+    "notion-link-meeting-note-to-calendar-event": {
+      "zh-CN": {
+        "title": "将会议笔记关联至日历日程",
+        "description": "将现有的 Notion 会议笔记页面与指定的日历日程建立关联。"
+      },
+      "zh-HK": {
+        "title": "將會議筆記關聯至日曆行程",
+        "description": "將現有的 Notion 會議筆記頁面與指定的日曆行程建立關聯。"
+      },
+      "en-US": {
+        "title": "Link meeting note to event",
+        "description": "Link an existing Notion meeting note page to a calendar event."
+      }
+    },
+    "notion-convert-to-meetings-database": {
+      "zh-CN": {
+        "title": "将数据库转换为会议数据库",
+        "description": "将普通 Notion 数据库转为会议专用数据库并保留现有记录。"
+      },
+      "zh-HK": {
+        "title": "將資料庫轉換為會議資料庫",
+        "description": "將一般 Notion 資料庫轉為會議專用資料庫並保留現有記錄。"
+      },
+      "en-US": {
+        "title": "Convert to Meetings database",
+        "description": "Convert a regular Notion database into a Meetings database."
+      }
+    },
+    "notion-create-meeting-note": {
+      "zh-CN": {
+        "title": "创建 Notion 会议笔记",
+        "description": "创建专用的 Notion 会议笔记页面并写入会议内容。"
+      },
+      "zh-HK": {
+        "title": "建立 Notion 會議筆記",
+        "description": "建立專用的 Notion 會議筆記頁面並寫入會議內容。"
+      },
+      "en-US": {
+        "title": "Create Notion meeting note",
+        "description": "Create a Notion meeting note page with structured content."
+      }
+    },
+    "notion-get-context": {
+      "zh-CN": {
+        "title": "读取任务相关的工作区上下文",
+        "description": "从 Notion 工作区中提取与当前任务相关的背景资料。"
+      },
+      "zh-HK": {
+        "title": "讀取任務相關的工作區脈絡",
+        "description": "從 Notion 工作區中提取與目前任務相關的背景資料。"
+      },
+      "en-US": {
+        "title": "Get Notion workspace context",
+        "description": "Retrieve relevant context from your Notion workspace for a task."
+      }
+    },
+    "notion-get-setup-guide": {
+      "zh-CN": {
+        "title": "读取 Notion 设置指南",
+        "description": "读取针对特定功能（如设置流程）的 Notion 官方操作说明。"
+      },
+      "zh-HK": {
+        "title": "讀取 Notion 設定指南",
+        "description": "讀取針對特定功能（如設定流程）的 Notion 官方操作說明。"
+      },
+      "en-US": {
+        "title": "Get Notion setup guide",
+        "description": "Read Notion's setup or usage guide for external integrations."
+      }
+    }
+  }
+}

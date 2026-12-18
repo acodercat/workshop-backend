@@ -95,6 +95,20 @@ class ConnectorIcon(BaseModel):
     theme: str | None = None
 
 
+class ConnectorTool(BaseModel):
+    """One tool of a Connector, as the connectors page lists it.
+
+    ``name`` is the server's own, the one ``disabled_tools`` holds.
+    ``title`` is set only for an official Connector's tool with display copy
+    (``services/connector/tool_copy.py``), and ``description`` is then that
+    copy's too; otherwise ``description`` is the server's.
+    """
+
+    name: str
+    title: str | None = None
+    description: str
+
+
 class ConnectorResponse(BaseModel):
     """A Connector as returned to the client. Never exposes the credential."""
 
@@ -109,7 +123,7 @@ class ConnectorResponse(BaseModel):
     composio_toolkit: str | None = None
     auth_type: str
     tool_count: int
-    tools_preview: list[dict[str, str]] | None
+    tools_preview: list[ConnectorTool] | None
     # The server's own ``serverInfo.description`` (MCP) from the last probe. What
     # the client shows for a custom Connector; it prefers a catalog entry's
     # curated description when there is one. None when the server advertised none.

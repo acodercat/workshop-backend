@@ -64,7 +64,7 @@ from app.schemas.mcp_server import (
     OAuthCallbackRequest,
 )
 from app.services import localized_text
-from app.services.connector import catalog, composio
+from app.services.connector import catalog, composio, tool_copy
 from app.services.crypto import encrypt_secret, open_secret
 from app.services.deferred import Defer
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale
@@ -238,7 +238,7 @@ async def create_connector(
     db.add(connector)
     await _commit_or_conflict(db, connector)
     await db.refresh(connector)
-    return _to_response(connector)
+    return _to_response(connector, normalize_locale(locale))
 
 
 @router.post("/connectors/{connector_id}/authorizations")
@@ -278,6 +278,7 @@ async def create_connector_composio_authorization(
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ) -> ConnectorResponse:
     """Finish authorizing a Composio app, once the user is back from its
     consent page: record the grant, connect the Connector, and list the
@@ -295,7 +296,7 @@ async def create_connector_composio_authorization(
         db, redis, connector, defer=background_tasks.add_task
     )
     await db.refresh(connector)
-    return _to_response(connector)
+    return _to_response(connector, normalize_locale(locale))
 
 
 @router.post("/connectors/oauth/callback")
@@ -331,6 +332,7 @@ async def oauth_callback(
 async def list_connectors(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ) -> list[ConnectorResponse]:
     """List the caller's Connectors, newest first."""
     stmt = (
@@ -339,7 +341,8 @@ async def list_connectors(
         .order_by(MCPServer.created_at.desc())
     )
     result = await db.execute(stmt)
-    return [_to_response(row) for row in result.scalars()]
+    resolved_locale = normalize_locale(locale)
+    return [_to_response(row, resolved_locale) for row in result.scalars()]
 
 
 @router.patch("/connectors/{connector_id}")
@@ -352,6 +355,7 @@ async def update_connector(
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ) -> ConnectorResponse:
     """Update a Connector; re-probe when a non-OAuth URL or auth changes.
 
@@ -457,7 +461,7 @@ async def update_connector(
 
     await _commit_or_conflict(db, connector)
     await db.refresh(connector)
-    return _to_response(connector)
+    return _to_response(connector, normalize_locale(locale))
 
 
 def _reject_connecting_without_a_grant(connector: MCPServer) -> None:
@@ -562,6 +566,7 @@ async def create_connector_tool_listing(
     connector_id: int,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
+    locale: str = Query(default=DEFAULT_LOCALE),
 ) -> ConnectorResponse:
     """Re-list a saved Connector's tools and refresh the cached preview.
 
@@ -589,7 +594,7 @@ async def create_connector_tool_listing(
         _apply_probe(connector, result)
     await db.commit()
     await db.refresh(connector)
-    return _to_response(connector)
+    return _to_response(connector, normalize_locale(locale))
 
 
 @router.delete("/connectors/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -708,9 +713,15 @@ async def _build_oauth_connector(
     )
 
 
-def _to_response(connector: MCPServer) -> ConnectorResponse:
+def _to_response(connector: MCPServer, locale: str) -> ConnectorResponse:
+    """The Connector as the client sees it, its tools titled in *locale*
+    where we have copy for them (``tool_copy``)."""
     response = ConnectorResponse.model_validate(connector)
     response.authorized = _is_authorized(connector)
+    for tool in response.tools_preview or []:
+        text = tool_copy.tool_text(connector, tool.name, locale)
+        if text is not None:
+            tool.title, tool.description = text.title, text.description
     return response
 
 
