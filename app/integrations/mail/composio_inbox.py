@@ -27,10 +27,9 @@ A body's embedded images are written into its HTML
 (:mod:`~app.integrations.mail.html_body`): at most :data:`_MAX_IMAGES`, each
 at most :data:`_MAX_IMAGE_BYTES`. One that cannot be had is left out, and
 the mail is shown without it. A message's other files — and an embedded
-image that could not be shown — are listed by name, with the provider's id
-so the page can fetch that one file later. Opening a message does not
-download its files. A fetch reads the message again and takes the file with
-that id, or with that filename when the id is not on this read.
+image that could not be shown — are listed with a message-local id so the
+page can fetch that one file later. A fetch reads the message again; a
+filename alone is only a fallback when it identifies exactly one file.
 
 The worker reads the same records for the agent
 (``agent_worker/infra/mail/``); the two are separate because the page and
@@ -43,8 +42,10 @@ message unread.
 import asyncio
 import base64
 import binascii
+import hashlib
 import logging
-from collections.abc import Iterator, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import Message
@@ -118,9 +119,10 @@ class _GmailImage:
 
 @dataclass(frozen=True)
 class _GmailFile:
-    """A part the page can fetch: its id, and its bytes when Gmail inlined
-    them (``data``, base64url)."""
+    """The page's stable selector is distinct from Gmail's current download id."""
 
+    cid: str
+    selector: str
     filename: str
     mime_type: str
     size_bytes: int | None
@@ -224,10 +226,7 @@ class ComposioMailInbox:
     async def _gmail_attachment(
         self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str
     ) -> AttachmentFile:
-        """The file ``attachment_id`` or ``filename`` names on a fresh read.
-        Its bytes are inline when Gmail put them on the part, and a download
-        otherwise — with the id this read carries, which is the one the
-        download accepts."""
+        """Resolve the listed part on a fresh read, then use its current bytes or id."""
         record = await self._run(
             mailbox, _GMAIL_READ, {"message_id": message_id, "format": "full"}, reading=True
         )
@@ -434,16 +433,11 @@ class _GmailContent:
 
 
 def gmail_content(payload: Any, listed: Any = None) -> _GmailContent:
-    """A Gmail payload's HTML body, embeddable images and files.
-
-    ``listed`` is the record's ``attachmentList``. A part that names no id
-    takes the one listed there for its filename.
-    """
+    """A Gmail payload's HTML body, embeddable images and files."""
     html = ""
     images: dict[str, _GmailImage] = {}
-    files: list[tuple[str, ReceivedAttachment]] = []
-    listed_ids = _gmail_listed_ids(listed)
-    for part in _gmail_parts(payload):
+    parts = list(_gmail_parts(payload))
+    for part in parts:
         headers = _gmail_headers(part)
         mime_type = _text(part.get("mimeType")).lower()
         body = part.get("body")
@@ -462,64 +456,133 @@ def gmail_content(payload: Any, listed: Any = None) -> _GmailContent:
                 attachment_id=attachment_id,
                 data=data,
             )
-        if filename:
-            size = body.get("size")
-            files.append(
-                (
-                    cid,
-                    ReceivedAttachment(
-                        filename=filename,
-                        mime_type=mime_type,
-                        size_bytes=size if isinstance(size, int) else None,
-                        id=attachment_id or listed_ids.get(filename, ""),
-                    ),
-                )
-            )
-    return _GmailContent(html=html, images=images, files=tuple(files))
+    files = tuple(
+        (
+            file.cid,
+            ReceivedAttachment(file.filename, file.mime_type, file.size_bytes, file.selector),
+        )
+        for file in _gmail_files(parts, listed)
+    )
+    return _GmailContent(html=html, images=images, files=files)
 
 
 def _gmail_file(record: dict[str, Any], attachment_id: str, filename: str) -> _GmailFile | None:
-    """The file to fetch from this read: the part with ``attachment_id``, or
-    the one named ``filename`` when this read's id is different or absent."""
-    listed = _gmail_listed_ids(record.get("attachmentList"))
-    named: _GmailFile | None = None
-    for part in _gmail_parts(record.get("payload")):
+    """Accept old provider ids too, but never substitute another part for a selector."""
+    files = _gmail_files(_gmail_parts(record.get("payload")), record.get("attachmentList"))
+    matches = [
+        file
+        for file in files
+        if attachment_id and attachment_id in (file.selector, file.attachment_id)
+    ]
+    if not matches and filename and not attachment_id.startswith(("part:", "mime:")):
+        matches = [file for file in files if file.filename == filename]
+    if len(matches) != 1:
+        return None
+    found = matches[0]
+    # Even a unique part cannot be downloaded by an id shared with a sibling.
+    if found.data is None and any(
+        file is not found and file.attachment_id == found.attachment_id for file in files
+    ):
+        return None
+    return found
+
+
+def _gmail_files(parts: Iterable[dict[str, Any]], listed: Any) -> list[_GmailFile]:
+    """Build the same index for listing and fetching, before hiding embedded images."""
+    files: list[_GmailFile] = []
+    missing: dict[str, list[int]] = defaultdict(list)
+    by_part: dict[str, list[str]] = defaultdict(list)
+    by_name: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
+    for item in _list(listed):
+        if not isinstance(item, dict) or not (download_id := _part_attachment_id(item)):
+            continue
+        name = _text(item.get("filename")) or _text(item.get("name"))
+        if part_id := _part_id(item):
+            # An id explicitly tied to one part cannot fill another part's gap.
+            by_part[part_id].append(download_id)
+        else:
+            by_name[name].append((download_id, item))
+    claimed: set[str] = set()
+    inline_copies: Counter[str] = Counter()
+    for part in parts:
         body = part.get("body")
         body = body if isinstance(body, dict) else {}
         name = _text(part.get("filename"))
         if not name:
             continue
+        part_id = _part_id(part)
+        download_id = _part_attachment_id(body)
+        if not download_id and len(by_part[part_id]) == 1:
+            download_id = by_part[part_id][0]
+        data = _text(body.get("data")) or None
+        selector = download_id
+        if part_id and (download_id or data):
+            selector = f"part:{part_id}"
+        elif data and not download_id:
+            # A partial read can reuse a MIME position for different bytes.
+            digest = hashlib.sha256(f"{name}\0{data}".encode()).hexdigest()
+            inline_copies[digest] += 1
+            selector = f"mime:{digest}:{inline_copies[digest]}"
+        if not selector:
+            missing[name].append(len(files))
+        if download_id:
+            claimed.add(download_id)
         size = body.get("size")
         mime_type = _text(part.get("mimeType")).split(";", 1)[0].strip().lower()
-        file = _GmailFile(
-            filename=name,
-            mime_type=mime_type or "application/octet-stream",
-            size_bytes=size if isinstance(size, int) else None,
-            data=_text(body.get("data")) or None,
-            attachment_id=_part_attachment_id(body) or listed.get(name, ""),
+        files.append(
+            _GmailFile(
+                cid=_gmail_headers(part).get("content-id", "").strip().strip("<>"),
+                selector=selector,
+                filename=name,
+                mime_type=mime_type or "application/octet-stream",
+                size_bytes=size if isinstance(size, int) else None,
+                data=data,
+                attachment_id=download_id,
+            )
         )
-        if attachment_id and file.attachment_id == attachment_id:
-            return file
-        if filename and name == filename and named is None and (file.attachment_id or file.data):
-            named = file
-    return named
+
+    # Without a shared partId, the MIME positions are display slots only.
+    # Each list entry supplies its own download id AND metadata.
+    for name, indices in missing.items():
+        entries = [(key, item) for key, item in by_name[name] if key not in claimed]
+        ids = {key for key, _ in entries}
+        if len(entries) != len(indices) or len(ids) != len(entries):
+            continue
+        claimed.update(ids)
+        group = [files[index] for index in indices]
+        for index, file in zip(indices, _gmail_list_files(group, entries), strict=True):
+            files[index] = file
+    return files
+
+
+def _gmail_list_files(
+    group: list[_GmailFile], entries: list[tuple[str, dict[str, Any]]]
+) -> Iterator[_GmailFile]:
+    """Only metadata common to all possible parts is safe to inherit."""
+    sizes = {part.size_bytes for part in group}
+    types = {part.mime_type for part in group}
+    common_size = sizes.pop() if len(sizes) == 1 else None
+    common_type = types.pop() if len(types) == 1 else "application/octet-stream"
+    for download_id, item in entries:
+        size = item.get("size")
+        mime_type = _text(item.get("mimeType")).split(";", 1)[0].strip().lower()
+        yield _GmailFile(
+            cid=group[0].cid if len(group) == 1 else "",
+            selector=download_id,
+            filename=group[0].filename,
+            mime_type=mime_type or common_type,
+            size_bytes=size if isinstance(size, int) else common_size,
+            data=None,
+            attachment_id=download_id,
+        )
+
+
+def _part_id(part: dict[str, Any]) -> str:
+    return _text(part.get("partId")) or _text(part.get("part_id"))
 
 
 def _part_attachment_id(body: dict[str, Any]) -> str:
     return _text(body.get("attachmentId")) or _text(body.get("attachment_id"))
-
-
-def _gmail_listed_ids(listed: Any) -> dict[str, str]:
-    """Filenames to the id ``attachmentList`` gives them."""
-    found: dict[str, str] = {}
-    for item in _list(listed):
-        if not isinstance(item, dict):
-            continue
-        filename = _text(item.get("filename")) or _text(item.get("name"))
-        attachment_id = _text(item.get("attachmentId")) or _text(item.get("attachment_id"))
-        if filename and attachment_id and filename not in found:
-            found[filename] = attachment_id
-    return found
 
 
 def _gmail_parts(part: Any) -> Iterator[dict[str, Any]]:
@@ -622,17 +685,14 @@ def _attachment_records(data: dict[str, Any]) -> list[dict[str, Any]]:
 def _outlook_match(
     records: list[dict[str, Any]], attachment_id: str, filename: str
 ) -> dict[str, Any] | None:
-    """The file to download: the one with ``attachment_id``, else the one
-    named ``filename``."""
+    """Prefer Graph's id; never pick the first of several namesakes."""
     files = [
         record for record in records if _outlook_file(record) and _outlook_attachment_id(record)
     ]
-    for record in files:
-        if _outlook_attachment_id(record) == attachment_id:
-            return record
-    if not filename:
-        return None
-    return next((record for record in files if _text(record.get("name")) == filename), None)
+    matches = [record for record in files if _outlook_attachment_id(record) == attachment_id]
+    if not matches and filename:
+        matches = [record for record in files if _text(record.get("name")) == filename]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _outlook_file(record: dict[str, Any]) -> bool:

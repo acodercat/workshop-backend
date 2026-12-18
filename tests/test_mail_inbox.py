@@ -703,3 +703,162 @@ async def test_a_different_filename_is_not_that_attachment() -> None:
         await inbox.read_attachment(GMAIL, "19b1", "nope", "other.pdf")
 
     assert [slug for slug, _ in tools.calls] == ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+
+
+@pytest.mark.parametrize("provider", [GMAIL, OUTLOOK])
+async def test_same_named_files_download_the_selected_bytes(provider, monkeypatch) -> None:
+    name = "报告.pdf"
+    parts = [
+        {"filename": name, "partId": str(i), "body": {"attachmentId": f"old{i}", "size": 4}}
+        for i in (1, 2)
+    ]
+    graph = [{"name": name, "id": f"new{i}", "size": 4} for i in (1, 2)]
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(
+                {**_GMAIL_RECORD, "payload": {"parts": parts}}
+            ),
+            "OUTLOOK_GET_MESSAGE": _ok({**_OUTLOOK_RESOURCE, "hasAttachments": True}),
+            "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": _ok({"value": graph}),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/file"}}),
+            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": _ok(
+                {"file": {"s3url": "https://composio.example/file"}}
+            ),
+        }
+    )
+
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        return {"new1": b"AAAA", "new2": b"BBBB"}[tools.calls[-1][1]["attachment_id"]]
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    first, second = (await inbox.read_message(provider, "m")).attachments
+    assert first.id != second.id
+    # Neither position nor the original Gmail download id is a reliable key.
+    for i, part in enumerate(parts, 1):
+        part["body"]["attachmentId"] = f"new{i}"
+    parts.reverse()
+    graph.reverse()
+    for file, expected in [(second, b"BBBB"), (first, b"AAAA")]:
+        result = await inbox.read_attachment(provider, "m", file.id, name)
+        assert (result.filename, result.content) == (name, expected)
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(provider, "m", "stale", name)
+
+
+async def test_inline_namesakes_follow_their_content_when_parts_move_or_disappear() -> None:
+    parts = [
+        {"filename": "a.txt", "body": {"data": _b64url(text), "size": 1}} for text in ("A", "B")
+    ]
+    record = {**_GMAIL_RECORD, "payload": {"parts": [{"parts": parts}]}}
+    inbox, _ = _inbox(_ok(record))
+    first, second = (await inbox.read_message(GMAIL, "m")).attachments
+    assert first.id and second.id and first.id != second.id
+    parts.reverse()
+    assert (await inbox.read_attachment(GMAIL, "m", second.id, "a.txt")).content == b"B"
+    assert (await inbox.read_attachment(GMAIL, "m", first.id, "a.txt")).content == b"A"
+    parts.pop()
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(GMAIL, "m", first.id, "a.txt")
+    assert (await inbox.read_attachment(GMAIL, "m", second.id)).content == b"B"
+
+
+async def test_identical_inline_files_remain_individually_accessible() -> None:
+    part = {"filename": "a.txt", "body": {"data": _b64url("A")}}
+    inbox, _ = _inbox(_ok({**_GMAIL_RECORD, "payload": {"parts": [part, part]}}))
+    first, second = (await inbox.read_message(GMAIL, "m")).attachments
+    assert first.id != second.id
+    for file in (first, second):
+        assert (await inbox.read_attachment(GMAIL, "m", file.id)).content == b"A"
+
+
+def _gmail_with_list(monkeypatch, parts, listed) -> ComposioMailInbox:
+    record = {**_GMAIL_RECORD, "payload": {"parts": parts}, "attachmentList": listed}
+    inbox, tools = _inbox_by_slug(
+        {
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": _ok(record),
+            "GMAIL_GET_ATTACHMENT": _ok({"file": {"s3url": "https://composio.example/file"}}),
+        }
+    )
+
+    async def download(http: httpx.AsyncClient, url: str) -> bytes:
+        return tools.calls[-1][1]["attachment_id"].encode()
+
+    monkeypatch.setattr(composio_inbox, "_read_https", download)
+    return inbox
+
+
+async def test_gmail_list_only_ids_are_not_reused_for_namesakes(monkeypatch) -> None:
+    parts = [{"filename": "a.pdf", "body": {"size": 1}} for _ in range(3)]
+    parts[1]["body"]["attachmentId"] = "b"
+    listed = [{"filename": "a.pdf", "attachmentId": key} for key in ("a", "b", "c")]
+    inbox = _gmail_with_list(monkeypatch, parts, listed)
+    files = (await inbox.read_message(GMAIL, "m")).attachments
+    assert [file.id for file in files] == ["a", "b", "c"]
+    listed.reverse()
+    for file in files:
+        result = await inbox.read_attachment(GMAIL, "m", file.id, file.filename)
+        assert result.content == file.id.encode()
+    listed.pop()
+    # A partial list cannot identify which of the two parts has an id.
+    assert [file.id for file in (await inbox.read_message(GMAIL, "m")).attachments] == ["", "b", ""]
+
+
+async def test_gmail_list_only_ids_keep_their_own_metadata_after_reordering(monkeypatch) -> None:
+    parts = [
+        {"filename": "a.txt", "partId": "1", "mimeType": "text/plain", "body": {"size": 1}},
+        {"filename": "a.txt", "partId": "2", "mimeType": "text/html", "body": {"size": 2}},
+    ]
+    listed = [
+        {"filename": "a.txt", "attachmentId": "BB", "size": 2, "mimeType": "text/html"},
+        {"filename": "a.txt", "attachmentId": "A", "size": 1, "mimeType": "text/plain"},
+    ]
+    inbox = _gmail_with_list(monkeypatch, parts, listed)
+    files = (await inbox.read_message(GMAIL, "m")).attachments
+    assert {f.id: (f.size_bytes, f.mime_type) for f in files} == {
+        "A": (1, "text/plain"),
+        "BB": (2, "text/html"),
+    }
+    listed.reverse()
+    for file in files:
+        result = await inbox.read_attachment(GMAIL, "m", file.id)
+        assert result.content == file.id.encode()
+        assert len(result.content) == file.size_bytes
+        assert result.mime_type == file.mime_type
+
+
+async def test_gmail_does_not_guess_missing_metadata_from_namesake_positions(monkeypatch) -> None:
+    parts = [
+        {"filename": "a.pdf", "mimeType": "application/pdf", "body": {"size": n}} for n in (1, 2)
+    ]
+    listed = [{"filename": "a.pdf", "attachmentId": key} for key in ("BB", "A")]
+    inbox = _gmail_with_list(monkeypatch, parts, listed)
+    files = (await inbox.read_message(GMAIL, "m")).attachments
+    assert {f.id for f in files} == {"A", "BB"}
+    assert all(f.size_bytes is None and f.mime_type == "application/pdf" for f in files)
+
+
+async def test_gmail_list_part_ids_take_precedence_over_list_order(monkeypatch) -> None:
+    parts = [{"filename": "a.pdf", "partId": key} for key in ("1", "2")]
+    listed = [
+        {"filename": "a.pdf", "partId": key, "attachmentId": f"old{key}"} for key in ("2", "1")
+    ]
+    inbox = _gmail_with_list(monkeypatch, parts, listed)
+    _, second = (await inbox.read_message(GMAIL, "m")).attachments
+    listed[0]["attachmentId"] = "fresh2"
+    assert (await inbox.read_attachment(GMAIL, "m", second.id)).content == b"fresh2"
+    # If the second part is missing, its list record must not be given to the first.
+    parts.pop()
+    listed.pop()
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(GMAIL, "m", "old1", "a.pdf")
+
+
+async def test_gmail_refuses_a_download_id_shared_by_distinct_parts(monkeypatch) -> None:
+    parts = [
+        {"filename": "a.pdf", "partId": key, "body": {"attachmentId": "shared"}}
+        for key in ("1", "2")
+    ]
+    inbox = _gmail_with_list(monkeypatch, parts, [])
+    _, second = (await inbox.read_message(GMAIL, "m")).attachments
+    with pytest.raises(MailAttachmentNotFound):
+        await inbox.read_attachment(GMAIL, "m", second.id, "a.pdf")

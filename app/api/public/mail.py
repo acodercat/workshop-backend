@@ -159,8 +159,8 @@ async def read_mail_attachment(
 ) -> Response:
     """One file of a message in the caller's mailbox. The bytes themselves:
     the page previews or saves them, and the provider's address stays here.
-    ``filename`` finds the file when this read of the message does not carry
-    ``id``. Reading it does not mark the message read."""
+    ``filename`` can recover a changed provider id only for a unique name.
+    Reading it does not mark the message read."""
     file = await inbox.read_attachment(
         db, current_user.id, mailbox_id, message_id, attachment_id, filename
     )

@@ -117,8 +117,8 @@ class MailHtml:
 class ReceivedAttachment:
     """A file attached to a message read, as the mail page lists it.
 
-    ``id`` is the provider's id for fetching its bytes. Empty when the file
-    cannot be fetched — an embedded item, or a part that named no id.
+    ``id`` is an opaque selector within the message. Empty when the file
+    cannot be fetched — an embedded item, or a part with no accessible bytes.
     """
 
     filename: str
@@ -190,7 +190,7 @@ class MailInbox(Protocol):
         self, mailbox: Mailbox, message_id: str, attachment_id: str, filename: str = ""
     ) -> AttachmentFile:
         """One file of a message, by the id :meth:`read_message` listed, or
-        by ``filename`` when that id is not on a fresh read of the message.
+        by a unique ``filename`` if a provider id has changed.
         Its bytes, not a URL: the provider's download address stays here."""
         ...
 
