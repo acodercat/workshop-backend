@@ -32,6 +32,24 @@ _Name = Annotated[
 # The languages Meeting stores: Traditional Chinese, Simplified Chinese, English.
 MinutesLanguage = Literal["tc", "sc", "en"]
 
+# Horizontal alignment of a template/minutes header logo.
+LogoAlignment = Literal["left", "center", "right"]
+
+_TableField = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=TABLE_FIELD_MAX_CHARS)
+]
+
+
+class MinutesLogo(BaseModel):
+    """A header logo attached to a summary template or a meeting's minutes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    alignment: LogoAlignment = "left"
+    width: int | None = Field(default=None, ge=1, le=10_000)
+    height: int | None = Field(default=None, ge=1, le=10_000)
+
 
 class TemplateOptions(BaseModel):
     """How the model should write to a template. Strict: an unknown option
@@ -59,6 +77,16 @@ class TemplateOptions(BaseModel):
         ]
         | None
     ) = None
+    # One column list per section (empty list = prose/bullets, non-empty = Markdown table).
+    section_table_fields: (
+        Annotated[
+            list[Annotated[list[_TableField], Field(max_length=MAX_TABLE_FIELDS)]],
+            Field(max_length=MAX_SECTIONS),
+        ]
+        | None
+    ) = None
+    # Optional header logo rendered above Web minutes and inside Word headers.
+    logo: MinutesLogo | None = None
 
 
 class TemplateDraft(BaseModel):
@@ -76,6 +104,9 @@ class TemplateDraft(BaseModel):
         guidance = self.options.section_guidance
         if guidance is not None and len(guidance) != len(self.sections):
             raise ValueError("section_guidance needs one entry per section")
+        section_tables = self.options.section_table_fields
+        if section_tables is not None and len(section_tables) != len(self.sections):
+            raise ValueError("section_table_fields needs one entry per section")
         return self
 
 
@@ -110,7 +141,7 @@ class DefaultTemplate(BaseModel):
     template_id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
-TemplateImportNote = Literal["sections_truncated"]
+TemplateImportNote = Literal["sections_truncated", "logo_unsupported"]
 
 
 class TemplatePreview(BaseModel):

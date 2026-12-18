@@ -4,16 +4,19 @@ Under their own prefixes rather than ``/meetings/...``: those paths are
 meeting ids, and ``/meetings/templates`` would be read as one.
 """
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
 from app.api.uploads import read_capped_body
 from app.auth import authenticate_and_get_user
+from app.database import release_connection
 from app.models.user import User
 from app.schemas.meeting_library import (
     DefaultTemplate,
     LibraryRecycleBin,
+    LogoAlignment,
+    MinutesLogo,
     SummaryTemplate,
     TemplateDraft,
     TemplateList,
@@ -25,7 +28,7 @@ from app.schemas.meeting_library import (
     TermImportResult,
     TermList,
 )
-from app.services.meeting import settings, templates, terms
+from app.services.meeting import logos, settings, templates, terms
 from app.services.meeting.template_import import MAX_UPLOAD_BYTES, import_template, too_large
 
 router = APIRouter()
@@ -71,14 +74,54 @@ async def preview_template_import(
     user: User = Depends(authenticate_and_get_user),
 ) -> TemplatePreview:
     """Read a template out of an uploaded document (the raw bytes are the
-    body). Nothing is saved: the user reviews the preview and creates the
-    template from it."""
+    body). Nothing is saved as a template: the user reviews the preview and
+    creates the template from it. Any extracted header logo is staged as an
+    orphan upload until the template is saved."""
     data = await read_capped_body(request, MAX_UPLOAD_BYTES, too_large=too_large())
     model = (await settings.read(db)).model
     # End the read: the model takes seconds, and must not hold a database
     # connection while it does.
-    await db.rollback()
-    return await import_template(filename, data, model=model)
+    await release_connection(db)
+
+    async def stage_logo(logo_bytes: bytes, alignment: LogoAlignment) -> MinutesLogo:
+        return await logos.stage_upload(db, user.id, logo_bytes, alignment=alignment)
+
+    preview = await import_template(filename, data, model=model, stage_logo=stage_logo)
+    if preview.draft.options.logo is not None:
+        await db.commit()
+    return preview
+
+
+@router.post("/meeting-library/logos", status_code=status.HTTP_201_CREATED)
+async def upload_logo(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> MinutesLogo:
+    """Stage a header logo image (raw bytes) for use in a summary template.
+    Tagged as an orphan upload until retained by saving a template."""
+    data = await read_capped_body(request, logos.MAX_LOGO_BYTES, too_large=logos.too_large())
+    logo = await logos.stage_upload(db, user.id, data)
+    await db.commit()
+    return logo
+
+
+@router.get("/meeting-library/logos/{logo_id}")
+async def get_logo(
+    logo_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> Response:
+    """Serve a user's immutable header logo image."""
+    data, content_type = await logos.read_bytes(db, user.id, logo_id)
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.put("/meeting-library/templates/{template_id}")

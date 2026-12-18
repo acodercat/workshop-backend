@@ -1981,6 +1981,34 @@ class TemplateImportNoTextError(AppError):
     error_type = "template_import_no_text"
 
 
+class MeetingLogoNotFoundError(AppError):
+    """No such header logo belongs to the user, or its staged upload expired."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "meeting_logo_not_found"
+
+
+class MeetingLogoUnsupportedError(AppError):
+    """Only PNG, JPEG, GIF and BMP raster images can be used as header logos."""
+
+    status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+    error_type = "meeting_logo_unsupported"
+
+
+class MeetingLogoTooLargeError(AppError):
+    """The uploaded header logo exceeds the size limit."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_type = "meeting_logo_too_large"
+
+
+class MeetingLogoUnreadableError(AppError):
+    """The uploaded header logo is empty, corrupted or has invalid dimensions."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    error_type = "meeting_logo_unreadable"
+
+
 class RecordingMediaUnsupportedError(AppError):
     """Only audio and video files can be uploaded as meeting recordings."""
 

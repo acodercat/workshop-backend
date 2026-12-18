@@ -39,8 +39,9 @@ from app.schemas.meeting import (
     to_hosted_id,
     to_remote_id,
 )
+from app.schemas.meeting_library import MinutesLogo
 from app.services.library import files as library_files
-from app.services.meeting import trash_favorite
+from app.services.meeting import minutes_branding, trash_favorite
 from app.services.meeting.context import MeetingContext, meeting_errors
 from app.services.redis import LockHeld, short_lock
 from config import settings
@@ -74,7 +75,12 @@ def _summary(listing: MeetingListing, *, saved_to_library: bool) -> MeetingSumma
     )
 
 
-def _detail(record: MeetingRecord, *, saved_to_library: bool) -> MeetingDetail:
+def _detail(
+    record: MeetingRecord,
+    *,
+    saved_to_library: bool,
+    minutes_logo: MinutesLogo | None = None,
+) -> MeetingDetail:
     overviews = record.overviews
     return MeetingDetail(
         **{
@@ -95,6 +101,7 @@ def _detail(record: MeetingRecord, *, saved_to_library: bool) -> MeetingDetail:
             revision=record.revision,
             editable=record.editable,
         ),
+        minutes_logo=minutes_logo,
     )
 
 
@@ -127,7 +134,8 @@ async def read(ctx: MeetingContext, remote_id: str) -> MeetingRecord:
 async def meeting_detail(ctx: MeetingContext, db: AsyncSession, remote_id: str) -> MeetingDetail:
     record = await read(ctx, remote_id)
     saved = await library_files.saved_meetings(db, ctx.user_id, [remote_id])
-    return _detail(record, saved_to_library=remote_id in saved)
+    minutes_logo = await minutes_branding.read_logo(db, ctx.user_id, remote_id)
+    return _detail(record, saved_to_library=remote_id in saved, minutes_logo=minutes_logo)
 
 
 async def set_favorite(

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.api.public import meeting, meeting_library
-from app.services.meeting import recordings, templates, terms
+from app.services.meeting import logos, recordings, templates, terms
 
 _PRINCIPAL = SimpleNamespace(user=SimpleNamespace(id=1), session_id="s")
 _USER = SimpleNamespace(id=1)
@@ -55,6 +55,7 @@ _WRITES: list[tuple[Any, str, Callable[[Any], Awaitable[Any]]]] = [
     ),
     (templates, "copy", lambda db: meeting_library.copy_template("t", db, _USER)),
     (templates, "remove", lambda db: meeting_library.delete_template("t", db, _USER)),
+    (logos, "stage_upload", lambda db: meeting_library.upload_logo(MagicMock(), db, _USER)),
     (terms, "create", lambda db: meeting_library.create_term(MagicMock(), db, _USER)),
     (terms, "import_lines", lambda db: meeting_library.import_terms(MagicMock(), db, _USER)),
     (terms, "update", lambda db: meeting_library.update_term(MagicMock(), 1, db, _USER)),
@@ -69,6 +70,7 @@ async def test_the_endpoint_commits(monkeypatch, module, name, call) -> None:
     # "" fits every write's answer, and is no upload for a dismissal to release.
     monkeypatch.setattr(module, name, AsyncMock(return_value=""))
     monkeypatch.setattr(meeting, "read_capped_body", AsyncMock(return_value=b"\x00\x00"))
+    monkeypatch.setattr(meeting_library, "read_capped_body", AsyncMock(return_value=b"\x00\x00"))
     db = AsyncMock()
 
     await call(db)

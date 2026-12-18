@@ -27,7 +27,8 @@ from app.schemas.meeting_library import (
     TemplatePreview,
 )
 from app.services.meeting import template_import, templates
-from app.services.meeting.template_import import _MAX_PDF_PAGES, _pdf_text, import_template
+from app.services.meeting.pdf_reader import _MAX_PDF_PAGES, read_pdf
+from app.services.meeting.template_import import import_template
 from app.services.meeting.templates import copy_title
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -356,7 +357,7 @@ def test_pdfs_read_at_once_each_keep_their_own_text() -> None:
     # threads enter it at once.
     first, second = _pdf(["Agenda"]), _pdf(["Decisions"])
     with ThreadPoolExecutor(max_workers=8) as pool:
-        texts = list(pool.map(_pdf_text, [first, second] * 20))
+        texts = [result.text for result in pool.map(read_pdf, [first, second] * 20)]
 
     assert texts == ["Agenda", "Decisions"] * 20
 

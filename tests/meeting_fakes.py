@@ -5,7 +5,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -156,4 +156,7 @@ def library_holding(*remote_ids: str) -> AsyncSession:
     all that reading a meeting asks of the database."""
     db = AsyncMock(spec=AsyncSession)
     db.scalars.return_value = list(remote_ids)
+    result = MagicMock()
+    result.one_or_none.return_value = None
+    db.execute.return_value = result
     return db

@@ -21,7 +21,11 @@ from app.models.meeting_recording import (
     RecordingKind,
     RecordingStatus,
 )
-from app.schemas.meeting_library import MinutesLanguage as MinutesLanguage, TemplateDraft
+from app.schemas.meeting_library import (
+    MinutesLanguage as MinutesLanguage,
+    MinutesLogo,
+    TemplateDraft,
+)
 
 # A meeting Meeting hosts is ``meeting-<Meeting's id>`` here.
 HOSTED_PREFIX = "meeting-"
@@ -110,6 +114,8 @@ class HostedRecord(BaseModel):
 class MeetingDetail(MeetingSummary):
     transcript: list[TranscriptLine]
     remote: HostedRecord
+    # Optional header logo bound to this meeting's minutes (stored locally).
+    minutes_logo: MinutesLogo | None = None
 
 
 class FlagUpdate(BaseModel):
@@ -152,15 +158,24 @@ class MeetingRename(_Revisioned):
     title: Annotated[_Text, StringConstraints(max_length=80)]
 
 
-class MinutesUpdate(_Revisioned):
+class _MinutesRevision(_Revisioned):
+    # Meeting's revision covers the remote text, not the locally bound logo.
+    # A client predating logos can write only when there is still no logo.
+    expected_logo: MinutesLogo | None = None
+
+
+class MinutesUpdate(_MinutesRevision):
     content: Annotated[_Text, StringConstraints(max_length=200_000)]
     # A localized draft or translation: only that language's minutes are
     # replaced. Without it, the minutes themselves — the Traditional ones,
     # their translations cleared (``hosted.save_minutes``).
     language: Literal["sc", "en"] | None = None
+    # Tri-state via ``model_fields_set``: omitted preserves the meeting's
+    # current header logo; a logo binds it; explicit ``None`` clears it.
+    logo: MinutesLogo | None = None
 
 
-class MinutesRestore(_Revisioned):
+class MinutesRestore(_MinutesRevision):
     """Put back the minutes the user's last save replaced."""
 
 

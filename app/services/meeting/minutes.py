@@ -171,6 +171,16 @@ async def _stream_by_source(
             yield event
 
 
+def _template_for_model(template: TemplateDraft) -> dict[str, object]:
+    """Template material handed to the model: header logos are presentation
+    metadata, not instructions for the model."""
+    # Preserve dormant legacy columns on the template, but send the model
+    # only the active table layout.
+    tables = template.options.section_table_fields
+    inactive = "table_fields" if tables and any(tables) else "section_table_fields"
+    return template.model_dump(exclude_none=True, exclude={"options": {"logo", inactive}})
+
+
 def _stream_with_model(
     model: str, record: MeetingRecord, template: TemplateDraft
 ) -> AsyncGenerator[str, None]:
@@ -182,7 +192,7 @@ def _stream_with_model(
                 "title": record.title,
                 "time": _meeting_time(record),
             },
-            "template": template.model_dump(exclude_none=True),
+            "template": _template_for_model(template),
             "extracted_notes": format_transcript(record),
         },
     )

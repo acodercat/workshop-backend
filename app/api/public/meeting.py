@@ -67,6 +67,7 @@ from app.services.meeting import (
     matters,
     minutes,
     minutes_backup,
+    minutes_branding,
     recordings,
     terms,
     topics,
@@ -137,6 +138,7 @@ async def delete_from_recycle_bin(
             await topics.forget(db, ctx.user_id, deleted)
             await matters.forget(db, ctx.user_id, deleted)
             await minutes_backup.forget(db, ctx.user_id, deleted)
+            await minutes_branding.forget(db, ctx.user_id, deleted)
             await trash_favorite.forget(db, ctx.user_id, deleted)
             await db.commit()
     return RecycleBinDeletionResult(deleted=len(deleted))
@@ -203,7 +205,14 @@ async def save_minutes(
     """Save the minutes, keeping those replaced to restore
     (:mod:`app.services.meeting.minutes_backup`)."""
     await minutes_backup.save_minutes(
-        ctx, db, remote_id, content=body.content, language=body.language, revision=body.revision
+        ctx,
+        db,
+        remote_id,
+        content=body.content,
+        language=body.language,
+        revision=body.revision,
+        expected_logo=body.expected_logo,
+        logo=body.logo if "logo" in body.model_fields_set else "keep",
     )
     await db.commit()
 
@@ -228,7 +237,9 @@ async def restore_minutes(
 ) -> None:
     """Put back the minutes the user's last save replaced; those replaced
     now are kept in turn."""
-    await minutes_backup.restore(ctx, db, remote_id, revision=body.revision)
+    await minutes_backup.restore(
+        ctx, db, remote_id, revision=body.revision, expected_logo=body.expected_logo
+    )
     await db.commit()
 
 

@@ -110,3 +110,32 @@ class MeetingTerm(Base):
     )
     # Set when the term is in the recycle bin. Correction and the cap ignore it.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class MeetingLogo(Base):
+    """A header logo image uploaded by a user or extracted when importing a
+    summary template document.
+
+    Stored in object storage under ``MEETING_LOGO_POLICY`` with the orphan tag
+    until retained by saving a template or binding to a meeting's minutes.
+    Rows are immutable once written so copies and historical minutes never
+    break when a template replaces or removes its logo.
+    """
+
+    __tablename__ = "meeting_logo"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    file_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    retained_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_meeting_logo_user_created", "user_id", "created_at"),)

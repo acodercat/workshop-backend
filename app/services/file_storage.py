@@ -213,6 +213,23 @@ SKILL_POLICY = UploadPolicy(
     },
 )
 
+# Header logos for meeting summary templates and meeting minutes. Stored in
+# the document bucket so newly staged logos inherit the bucket's 1-day orphan
+# expiry rule until retained by a saved template or meeting minutes. Only
+# raster formats supported by both browsers and Word (docx ImageRun) are kept.
+MEETING_LOGO_POLICY = UploadPolicy(
+    bucket_name=settings.s3_document_bucket,
+    key_prefix="meeting-logos",
+    max_bytes=2 * 1024 * 1024,
+    allowed_types={
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".bmp": "image/bmp",
+    },
+)
+
 
 _S3_CONFIG = Config(signature_version="s3v4", s3={"addressing_style": "path"})
 _clients_lock = threading.Lock()
@@ -390,6 +407,20 @@ def upload(policy: UploadPolicy, file_key: str, data: bytes) -> None:
         Key=file_key,
         Body=data,
         ContentType=policy.allowed_types.get(ext, "application/octet-stream"),
+    )
+
+
+def upload_orphan(
+    policy: UploadPolicy, file_key: str, data: bytes, *, content_type: str | None = None
+) -> None:
+    """Write an object tagged for orphan expiry until :func:`retain` untags it."""
+    ext = os.path.splitext(file_key)[1].lower()
+    _ops_client().put_object(
+        Bucket=policy.bucket_name,
+        Key=file_key,
+        Body=data,
+        ContentType=content_type or policy.allowed_types.get(ext, "application/octet-stream"),
+        Tagging=_ORPHAN_TAGGING,
     )
 
 

@@ -29,6 +29,7 @@ from app.schemas.meeting_library import (
     TemplateUpdate,
     TrashedTemplate,
 )
+from app.services.meeting import logos
 
 DEFAULT_TEMPLATE_ID = "public-general"
 DEFAULT_TEMPLATE_LOCALE = "zh-HK"
@@ -187,8 +188,16 @@ async def _view(db: AsyncSession, user_id: int, row: MeetingTemplate) -> Summary
     return _personal(row, await _default_id(db, user_id, [row]))
 
 
+async def _resolved_draft(db: AsyncSession, user_id: int, draft: TemplateDraft) -> TemplateDraft:
+    if draft.options.logo is None:
+        return draft
+    _, resolved = await logos.resolve_and_retain(db, user_id, draft.options.logo)
+    return draft.model_copy(update={"options": draft.options.model_copy(update={"logo": resolved})})
+
+
 async def create(db: AsyncSession, user_id: int, draft: TemplateDraft) -> SummaryTemplate:
-    row = MeetingTemplate(user_id=user_id, version=1, **_columns(draft))
+    resolved = await _resolved_draft(db, user_id, draft)
+    row = MeetingTemplate(user_id=user_id, version=1, **_columns(resolved))
     db.add(row)
     await db.flush()
     return await _view(db, user_id, row)
@@ -200,7 +209,8 @@ async def update_template(
     row = await _owned(db, user_id, template_id, for_update=True)
     if row.version != body.expected_version:
         raise MeetingTemplateChangedError("The template changed since it was read.")
-    for key, value in _columns(body).items():
+    resolved = await _resolved_draft(db, user_id, body)
+    for key, value in _columns(resolved).items():
         setattr(row, key, value)
     row.version += 1
     row.updated_at = datetime.now(UTC)
