@@ -1,6 +1,7 @@
 """Wire shapes for the meeting library: summary templates and terms."""
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -91,6 +92,15 @@ class SummaryTemplate(TemplateDraft):
     is_default: bool
 
 
+class TrashedTemplate(BaseModel):
+    """A personal template sitting in the recycle bin."""
+
+    id: str
+    title: str
+    description: str
+    deleted_at: datetime
+
+
 class TemplateList(BaseModel):
     personal: list[SummaryTemplate]
     public: list[SummaryTemplate]
@@ -158,6 +168,19 @@ class Term(BaseModel):
     text: TermText
     variants: list[TermText]
     enabled: bool
+
+
+class TrashedTerm(Term):
+    """A term sitting in the recycle bin."""
+
+    deleted_at: datetime
+
+
+class LibraryRecycleBin(BaseModel):
+    """Deleted terms and personal templates, most recently deleted first."""
+
+    terms: list[TrashedTerm]
+    templates: list[TrashedTemplate]
 
 
 class TermList(BaseModel):

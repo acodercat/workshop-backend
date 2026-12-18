@@ -9,6 +9,11 @@ user's default may be either kind, so it is stored by id in
 **Terms** are words recognition gets wrong — names, products, jargon — each
 a correct spelling and the variants recognition hears instead
 (:mod:`app.services.meeting.term_correction`).
+
+Deleting a term or a personal template sets ``deleted_at`` and keeps the
+row for the recycle bin. Live lists, correction and the term cap ignore
+those rows; restoring clears the stamp, and only a permanent delete
+removes the row.
 """
 
 import uuid
@@ -22,8 +27,8 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
-    UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -55,6 +60,8 @@ class MeetingTemplate(Base):
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
+    # Set when the template is in the recycle bin. Live reads ignore it.
+    deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_meeting_template_user_updated", "user_id", "updated_at"),)
 
@@ -76,7 +83,17 @@ class MeetingTerm(Base):
     """A term of the user's: a spelling once per user, and its variants."""
 
     __tablename__ = "meeting_term"
-    __table_args__ = (UniqueConstraint("user_id", "text", name="uq_meeting_term_user_text"),)
+    # One live spelling per user. A trashed row may keep the same text while
+    # the user adds it again; restoring then checks for a clash.
+    __table_args__ = (
+        Index(
+            "uq_meeting_term_user_text",
+            "user_id",
+            "text",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -91,3 +108,5 @@ class MeetingTerm(Base):
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
+    # Set when the term is in the recycle bin. Correction and the cap ignore it.
+    deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

@@ -35,6 +35,7 @@ from app.schemas.meeting_library import (
     TermImportResult,
     TermImportSkipReason,
     TermList,
+    TrashedTerm,
     distinct_variants,
 )
 from app.services.meeting import hosted
@@ -57,7 +58,7 @@ async def list_terms(db: AsyncSession, user_id: int) -> TermList:
     rows = (
         await db.execute(
             select(MeetingTerm)
-            .where(MeetingTerm.user_id == user_id)
+            .where(MeetingTerm.user_id == user_id, MeetingTerm.deleted_at.is_(None))
             .order_by(MeetingTerm.updated_at.desc(), MeetingTerm.id.desc())
         )
     ).scalars()
@@ -106,7 +107,46 @@ async def update(db: AsyncSession, user_id: int, term_id: int, draft: TermDraft)
 
 
 async def remove(db: AsyncSession, user_id: int, term_id: int) -> None:
-    await db.delete(await _owned(db, user_id, term_id))
+    """Move a term to the recycle bin. It stops correcting, and stops counting
+    toward the cap, until it is restored."""
+    await _lock_terms(db, user_id)
+    row = await _owned(db, user_id, term_id)
+    row.deleted_at = datetime.now(UTC)
+    await db.flush()
+
+
+async def list_trashed(db: AsyncSession, user_id: int) -> list[TrashedTerm]:
+    """The user's terms in the recycle bin, most recently deleted first."""
+    rows = (
+        await db.execute(
+            select(MeetingTerm)
+            .where(MeetingTerm.user_id == user_id, MeetingTerm.deleted_at.is_not(None))
+            .order_by(MeetingTerm.deleted_at.desc(), MeetingTerm.id.desc())
+        )
+    ).scalars()
+    return [_trashed_term(row) for row in rows]
+
+
+async def restore(db: AsyncSession, user_id: int, term_id: int) -> Term:
+    """Put a trashed term back. Refused when it would pass the cap or clash
+    with a term the user keeps now — including one added while this sat in
+    the bin."""
+    await _lock_terms(db, user_id)
+    row = await _trashed(db, user_id, term_id)
+    live = await _rows(db, user_id)
+    if len(live) >= MAX_TERMS:
+        raise MeetingTermsFullError("The user keeps as many terms as one may.")
+    _require_distinct(live.values(), row.text, row.variants)
+    row.deleted_at = None
+    row.updated_at = datetime.now(UTC)
+    await db.flush()
+    return _term(row)
+
+
+async def purge(db: AsyncSession, user_id: int, term_id: int) -> None:
+    """Delete a trashed term for good."""
+    await _lock_terms(db, user_id)
+    await db.delete(await _trashed(db, user_id, term_id))
     await db.flush()
 
 
@@ -184,7 +224,9 @@ async def corrector(db: AsyncSession, user_id: int) -> Corrector:
     rows = (
         await db.execute(
             select(MeetingTerm.text, MeetingTerm.variants).where(
-                MeetingTerm.user_id == user_id, MeetingTerm.enabled
+                MeetingTerm.user_id == user_id,
+                MeetingTerm.enabled,
+                MeetingTerm.deleted_at.is_(None),
             )
         )
     ).all()
@@ -246,7 +288,13 @@ async def _lock_terms(db: AsyncSession, user_id: int) -> None:
 async def _rows(db: AsyncSession, user_id: int) -> dict[str, MeetingTerm]:
     """The user's terms by the match key of their spelling — one each, as
     :func:`_clash` keeps them."""
-    rows = (await db.execute(select(MeetingTerm).where(MeetingTerm.user_id == user_id))).scalars()
+    rows = (
+        await db.execute(
+            select(MeetingTerm).where(
+                MeetingTerm.user_id == user_id, MeetingTerm.deleted_at.is_(None)
+            )
+        )
+    ).scalars()
     return {match_key(row.text): row for row in rows}
 
 
@@ -284,11 +332,33 @@ def _clash(owners: Mapping[str, str], text: str, variants: Sequence[str]) -> App
 
 
 async def _owned(db: AsyncSession, user_id: int, term_id: int) -> MeetingTerm:
+    return await _by_id(db, user_id, term_id, trashed=False)
+
+
+async def _trashed(db: AsyncSession, user_id: int, term_id: int) -> MeetingTerm:
+    return await _by_id(db, user_id, term_id, trashed=True)
+
+
+async def _by_id(db: AsyncSession, user_id: int, term_id: int, *, trashed: bool) -> MeetingTerm:
+    deleted = MeetingTerm.deleted_at.is_not(None) if trashed else MeetingTerm.deleted_at.is_(None)
     row = (
         await db.execute(
-            select(MeetingTerm).where(MeetingTerm.id == term_id, MeetingTerm.user_id == user_id)
+            select(MeetingTerm).where(
+                MeetingTerm.id == term_id, MeetingTerm.user_id == user_id, deleted
+            )
         )
     ).scalar_one_or_none()
     if row is None:
         raise MeetingTermNotFoundError("No such term.")
     return row
+
+
+def _trashed_term(row: MeetingTerm) -> TrashedTerm:
+    assert row.deleted_at is not None
+    return TrashedTerm(
+        id=row.id,
+        text=row.text,
+        variants=row.variants,
+        enabled=row.enabled,
+        deleted_at=row.deleted_at,
+    )

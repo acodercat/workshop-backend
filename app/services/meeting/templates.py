@@ -27,6 +27,7 @@ from app.schemas.meeting_library import (
     TemplateList,
     TemplateOptions,
     TemplateUpdate,
+    TrashedTemplate,
 )
 
 DEFAULT_TEMPLATE_ID = "public-general"
@@ -98,7 +99,7 @@ async def _rows(db: AsyncSession, user_id: int) -> list[MeetingTemplate]:
         (
             await db.execute(
                 select(MeetingTemplate)
-                .where(MeetingTemplate.user_id == user_id)
+                .where(MeetingTemplate.user_id == user_id, MeetingTemplate.deleted_at.is_(None))
                 # Most recently edited first: the one being worked on is on top.
                 .order_by(MeetingTemplate.updated_at.desc(), MeetingTemplate.id)
             )
@@ -136,12 +137,34 @@ async def list_templates(
 async def _owned(
     db: AsyncSession, user_id: int, template_id: str, *, for_update: bool = False
 ) -> MeetingTemplate:
+    return await _by_id(db, user_id, template_id, trashed=False, for_update=for_update)
+
+
+async def _trashed(
+    db: AsyncSession, user_id: int, template_id: str, *, for_update: bool = False
+) -> MeetingTemplate:
+    return await _by_id(db, user_id, template_id, trashed=True, for_update=for_update)
+
+
+async def _by_id(
+    db: AsyncSession,
+    user_id: int,
+    template_id: str,
+    *,
+    trashed: bool,
+    for_update: bool = False,
+) -> MeetingTemplate:
     try:
         key = uuid.UUID(template_id)
     except ValueError:
         raise MeetingTemplateNotFoundError("No such template.") from None
+    deleted = (
+        MeetingTemplate.deleted_at.is_not(None) if trashed else MeetingTemplate.deleted_at.is_(None)
+    )
     query = select(MeetingTemplate).where(
-        MeetingTemplate.id == key, MeetingTemplate.user_id == user_id
+        MeetingTemplate.id == key,
+        MeetingTemplate.user_id == user_id,
+        deleted,
     )
     if for_update:
         query = query.with_for_update()
@@ -203,7 +226,11 @@ async def copy(
             }
         )
     taken = set(
-        await db.scalars(select(MeetingTemplate.title).where(MeetingTemplate.user_id == user_id))
+        await db.scalars(
+            select(MeetingTemplate.title).where(
+                MeetingTemplate.user_id == user_id, MeetingTemplate.deleted_at.is_(None)
+            )
+        )
     )
     return await create(
         db, user_id, source.model_copy(update={"title": copy_title(source.title, taken)})
@@ -226,16 +253,56 @@ def copy_title(title: str, taken: set[str]) -> str:
 
 
 async def remove(db: AsyncSession, user_id: int, template_id: str) -> None:
+    """Move a personal template to the recycle bin. The default, if this was
+    it, falls back to the built-in one."""
     row = await _owned(db, user_id, template_id, for_update=True)
-    await db.delete(row)
+    row.deleted_at = datetime.now(UTC)
     # Deleting the default leaves the fallback in its place.
     await db.execute(
         update(MeetingLibraryPreference)
         .where(
             MeetingLibraryPreference.user_id == user_id,
-            MeetingLibraryPreference.default_template_id == template_id,
+            MeetingLibraryPreference.default_template_id == str(row.id),
         )
         .values(default_template_id=None)
+    )
+    await db.flush()
+
+
+async def list_trashed(db: AsyncSession, user_id: int) -> list[TrashedTemplate]:
+    """The user's templates in the recycle bin, most recently deleted first."""
+    rows = (
+        await db.execute(
+            select(MeetingTemplate)
+            .where(MeetingTemplate.user_id == user_id, MeetingTemplate.deleted_at.is_not(None))
+            .order_by(MeetingTemplate.deleted_at.desc(), MeetingTemplate.id)
+        )
+    ).scalars()
+    return [_trashed_template(row) for row in rows]
+
+
+async def restore(db: AsyncSession, user_id: int, template_id: str) -> SummaryTemplate:
+    """Put a trashed template back. It does not become the default again."""
+    row = await _trashed(db, user_id, template_id, for_update=True)
+    row.deleted_at = None
+    row.updated_at = datetime.now(UTC)
+    await db.flush()
+    return await _view(db, user_id, row)
+
+
+async def purge(db: AsyncSession, user_id: int, template_id: str) -> None:
+    """Delete a trashed template for good."""
+    await db.delete(await _trashed(db, user_id, template_id, for_update=True))
+    await db.flush()
+
+
+def _trashed_template(row: MeetingTemplate) -> TrashedTemplate:
+    assert row.deleted_at is not None
+    return TrashedTemplate(
+        id=str(row.id),
+        title=row.title,
+        description=row.description,
+        deleted_at=row.deleted_at,
     )
 
 

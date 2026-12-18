@@ -13,6 +13,7 @@ from app.auth import authenticate_and_get_user
 from app.models.user import User
 from app.schemas.meeting_library import (
     DefaultTemplate,
+    LibraryRecycleBin,
     SummaryTemplate,
     TemplateDraft,
     TemplateList,
@@ -163,4 +164,63 @@ async def delete_term(
     user: User = Depends(authenticate_and_get_user),
 ) -> None:
     await terms.remove(db, user.id, term_id)
+    await db.commit()
+
+
+@router.get("/meeting-library/recycle-bin")
+async def library_recycle_bin(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> LibraryRecycleBin:
+    """Terms and personal templates the user deleted, still recoverable."""
+    return LibraryRecycleBin(
+        terms=await terms.list_trashed(db, user.id),
+        templates=await templates.list_trashed(db, user.id),
+    )
+
+
+@router.post("/meeting-library/recycle-bin/terms/{term_id}/restore")
+async def restore_term(
+    term_id: int = Path(ge=1),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> Term:
+    term = await terms.restore(db, user.id, term_id)
+    await db.commit()
+    return term
+
+
+@router.delete(
+    "/meeting-library/recycle-bin/terms/{term_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def purge_term(
+    term_id: int = Path(ge=1),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> None:
+    await terms.purge(db, user.id, term_id)
+    await db.commit()
+
+
+@router.post("/meeting-library/recycle-bin/templates/{template_id}/restore")
+async def restore_template(
+    template_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> SummaryTemplate:
+    template = await templates.restore(db, user.id, template_id)
+    await db.commit()
+    return template
+
+
+@router.delete(
+    "/meeting-library/recycle-bin/templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def purge_template(
+    template_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(authenticate_and_get_user),
+) -> None:
+    await templates.purge(db, user.id, template_id)
     await db.commit()
