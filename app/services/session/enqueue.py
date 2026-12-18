@@ -44,7 +44,7 @@ compacted context in ``session_context``.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -56,6 +56,8 @@ from app.errors import (
     ConcurrentTaskLimitError,
     GenerationInProgressError,
     SessionNotFoundError,
+    TeamSkillChangedError,
+    TeamSkillConflictError,
 )
 from app.models.mail_account import MailAccount
 from app.models.mcp_server import MCPServer
@@ -66,6 +68,7 @@ from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
 from app.models.session_mail_account import SessionMailAccount
+from app.models.session_share import SessionShare
 from app.models.session_turn import SessionTurn, SessionTurnStatus
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.session import (
@@ -74,7 +77,9 @@ from app.schemas.session import (
     FileRef,
     MailMessageReference,
     MeetingReference,
+    SkillPick,
     SkillReference,
+    TeamSkillPick,
 )
 from app.services import credits, file_storage
 from app.services.expert import require_ready_expert
@@ -87,7 +92,7 @@ from app.services.redis import (
 )
 from app.services.session import connectors as session_connectors
 from app.services.session.agent_type import upgrade_agent_type
-from app.services.session.files import assert_files_owned_by
+from app.services.session.files import assert_files_owned_by, assert_team_file_refs
 from app.services.skill_visibility import PRECEDENCE, visible_to
 from app.services.user import publish_session_status
 from config import settings
@@ -113,7 +118,7 @@ def user_text_block(
     if expert is not None:
         block["expert"] = expert.model_dump()
     if skills:
-        block["skills"] = [skill.model_dump() for skill in skills]
+        block["skills"] = [skill.model_dump(mode="json", exclude_none=True) for skill in skills]
     if answers:
         block["answers"] = [answer.model_dump() for answer in answers]
     if meetings:
@@ -131,7 +136,7 @@ async def queue_user_message(
     content: str,
     files: list[FileRef],
     thinking_effort: ThinkingEffort | None,
-    skills: list[str] | None = None,
+    skills: Sequence[SkillPick] | None = None,
     agent_type: AgentType | None = None,
     reminders: list[str] | None = None,
     timezone: str | None = None,
@@ -257,6 +262,17 @@ async def queue_user_message(
         session.user_id,
         [*(skills or []), *await _project_skills(db, session)],
     )
+    # The same row lock serializes first sends, share creation and project moves.
+    # Adding a team skill to an existing conversation leaves its readers intact.
+    if session.project_id is None and any("team_id" in item for item in picked_skills):
+        existing = await db.scalar(
+            select(
+                select(Message.id).where(Message.session_id == session.id).exists()
+                | select(SessionShare.id).where(SessionShare.session_id == session.id).exists()
+            )
+        )
+        if not existing:
+            session.team_task = True
     # An expert's skills are the OFFICIAL ones it was checked ready with —
     # never a same-named CUSTOM skill of the user's — and stand in for a
     # pick of the same name: the expert is the role the user chose.
@@ -267,6 +283,8 @@ async def queue_user_message(
         official_only=True,
     )
     carried = {snapshot["name"] for snapshot in expert_snapshots}
+    if any("team_id" in skill and skill["name"] in carried for skill in picked_skills):
+        raise TeamSkillConflictError("An expert already uses this skill name.")
     accepted_skills = [
         *(snapshot for snapshot in picked_skills if snapshot["name"] not in carried),
         *expert_snapshots,
@@ -466,6 +484,7 @@ async def _lock_session(db: AsyncSession, session_id: UUID) -> Session:
         select(Session)
         .where(Session.id == session_id, Session.deleted_at.is_(None))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     session = result.scalar_one_or_none()
     if session is None:
@@ -510,6 +529,7 @@ async def bind_session_files(
     if not unique_files:
         return []
 
+    await assert_team_file_refs(db, user_id, files)
     await assert_files_owned_by(db, user_id=user_id, file_keys=unique_files.keys())
 
     bound_here = set(
@@ -550,70 +570,81 @@ async def bind_session_files(
     return [file_ref.file_key for file_ref in to_insert]
 
 
+async def resolve_team_picks(
+    db: AsyncSession, user_id: int, requested: Sequence[SkillPick]
+) -> dict[str, dict[str, str | int]]:
+    """Resolve explicit picks strictly. A stale team pick must never fall back by name."""
+    picks = [item for item in requested if isinstance(item, TeamSkillPick)]
+    if not picks:
+        return {}
+    rows = await db.scalars(
+        select(Skill).where(
+            Skill.id.in_([pick.id for pick in picks]),
+            Skill.status == SkillStatus.PUBLISHED,
+            Skill.origin == SkillOrigin.TEAM,
+            visible_to(user_id),
+        )
+    )
+    live = {row.id: row for row in rows}
+    selected: dict[str, dict[str, str | int]] = {}
+    for pick in picks:
+        skill = live.get(pick.id)
+        if (
+            skill is None
+            or skill.team_id != pick.team_id
+            or skill.name != pick.name
+            or skill.version != pick.version
+        ):
+            raise TeamSkillChangedError("Select a current team skill.")
+        if skill.name in selected:
+            if selected[skill.name]["id"] == skill.id:
+                continue
+            raise TeamSkillConflictError("Pick one source per skill name.")
+        selected[skill.name] = {
+            "id": skill.id,
+            "name": skill.name,
+            "team_id": str(skill.team_id),
+            "version": skill.version,
+            "bundle_key": skill.bundle_key,
+            "description": skill.description,
+        }
+    return selected
+
+
 async def filter_invokable_skills(
     db: AsyncSession,
     user_id: int,
-    requested: list[str],
+    requested: Sequence[SkillPick],
     *,
     official_only: bool = False,
 ) -> list[dict[str, str | int]]:
-    """Return immutable snapshots of the skills the user can invoke this turn
-    — at enqueue, or when they steer a running turn with a queued message.
+    """Pin one visible, published skill per command when sending or steering.
 
-    Each element is ``{"id", "name", "bundle_key"}`` — pinned to the
-    skill row that existed then so the worker loads the
-    exact bundle bytes the user picked, even if the row is later
-    mutated (delete / re-upload / a same-named CUSTOM appearing and
-    overriding a TEAM or OFFICIAL skill). The ``id`` pins the lineage; the
-    ``bundle_key`` pins the bytes; ``name`` rides along for log and
-    LLM-reminder display.
+    Explicit team selections require a matching team, ID and version and
+    override a bare name from the project's defaults. Resolve other names
+    in backend precedence order (personal, team, official), or use
+    only official rows for an expert. Unknown bare names are ignored. Composer
+    toggles govern the picker and do not affect an explicit selection.
 
-    A skill is invokable when it is live and visible to the user: their
-    own CUSTOM, a TEAM skill of a team they are in, or any OFFICIAL skill,
-    and ``PUBLISHED`` either way. The
-    user's own toggle is deliberately **not** checked — it governs which
-    skills the composer *offers* (see
-    :mod:`app.models.user_skill_preference`), which is a convenience for
-    finding them, not an authorization boundary. An explicit pick is its
-    own authorization, so naming a skill that was never turned on still
-    works: that is what makes a freshly uploaded skill usable, and what
-    keeps a stale composer chip from failing a turn.
-
-    This route is now the **only** way an OFFICIAL or CUSTOM skill reaches
-    the model — the worker's listing carries the agent-only SYSTEM set and
-    these picks, nothing else. The listing's ``status`` *is* therefore
-    checked here, and it is the one place it can be: retiring a skill has
-    to close this route or it closes none that matter.
-
-    Retirement therefore takes effect here rather than in the worker. A
-    turn whose snapshot already names a skill keeps running against the
-    ``bundle_key`` pinned here — mid-turn consistency is worth more than
-    an immediate stop — so barring the name from *new* snapshots is what
-    makes ``RETIRED`` a kill switch.
-
-    Unknown / hidden names are silently dropped rather than raising; the
-    user's intent (a free-text composer prompt) is still useful even if
-    one chip was stale, and surfacing a 4xx mid-conversation would be a
-    worse UX than gracefully proceeding without that skill.
-
-    A name several visible skills share resolves by
-    :data:`~app.services.skill_visibility.PRECEDENCE` — the user's own, then
-    a team's, then the platform's, as the worker's ``skill_repository``
-    orders them — unless ``official_only``, which leaves out all but the
-    OFFICIAL ones (an expert's skills). Order is
-    preserved from the request so the worker's reminder lists skills in
-    the order the user picked them.
+    The worker rechecks access by ID. Keeping the description with the bundle
+    key prevents a later replacement from changing what the model reads.
     """
     if not requested:
         return []
     # De-duplicate while preserving order — duplicates would noise both
     # the snapshot list and the LLM reminder.
-    requested_unique = list(dict.fromkeys(requested))
+    by_name = {} if official_only else await resolve_team_picks(db, user_id, requested)
+    requested_unique = list(
+        dict.fromkeys(item if isinstance(item, str) else item.name for item in requested)
+    )
+    unresolved = [name for name in requested_unique if name not in by_name]
+    if not unresolved:
+        return [by_name[name] for name in requested_unique]
 
     stmt = (
-        select(Skill.id, Skill.name, Skill.bundle_key)
+        select(Skill.id, Skill.name, Skill.bundle_key, Skill.description)
         .where(
-            Skill.name.in_(requested_unique),
+            Skill.name.in_(unresolved),
             Skill.status == SkillStatus.PUBLISHED,
             Skill.origin == SkillOrigin.OFFICIAL if official_only else visible_to(user_id),
         )
@@ -621,23 +652,27 @@ async def filter_invokable_skills(
     )
     result = await db.execute(stmt)
     # The first row of a name is the one that wins it.
-    by_name: dict[str, dict[str, str | int]] = {}
-    for skill_id, name, bundle_key in result.all():
-        by_name.setdefault(name, {"id": skill_id, "name": name, "bundle_key": bundle_key})
+    for skill_id, name, bundle_key, description in result:
+        by_name.setdefault(
+            name,
+            {"id": skill_id, "name": name, "bundle_key": bundle_key, "description": description},
+        )
     return [by_name[name] for name in requested_unique if name in by_name]
 
 
 async def _skill_references(
     db: AsyncSession,
     snapshots: list[dict[str, str | int]],
-    picked: list[str],
+    picked: Sequence[SkillPick],
     *,
     locale: str,
 ) -> list[SkillReference]:
     """The skills of ``snapshots`` the message itself picked (``picked``,
     not the project's), named for ``locale`` from the rows the snapshots
     pinned."""
-    ids = [int(snapshot["id"]) for snapshot in snapshots if snapshot["name"] in picked]
+    names = {item if isinstance(item, str) else item.name for item in picked}
+    team_picks = {item.id: item for item in picked if isinstance(item, TeamSkillPick)}
+    ids = [int(snapshot["id"]) for snapshot in snapshots if snapshot["name"] in names]
     if not ids:
         return []
     result = await db.execute(
@@ -649,6 +684,7 @@ async def _skill_references(
     return [
         SkillReference(
             name=rows[skill_id].name,
+            team_skill=team_picks.get(skill_id),
             display_name=resolve(
                 rows[skill_id].display_name,
                 rows[skill_id].display_name_i18n,

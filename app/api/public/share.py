@@ -1,4 +1,4 @@
-"""Public share endpoints — anonymous read access to a shared session.
+"""Read-only access to public, password and account-restricted shares.
 
 Four routes, all under ``/shares/{token}``:
 
@@ -14,11 +14,8 @@ Four routes, all under ``/shares/{token}``:
   ``session_files``. The ``file_key`` rides as a query param, not a path
   segment, so a key containing slashes needs no escaping.
 
-Auth here uses **share-view tokens**, not user JWTs. The two token
-classes are physically incompatible: share-view tokens carry
-``scope=share-view`` which the user-token decoder rejects, and the
-share decoder requires the same field. A user JWT cannot be used here,
-and a share-view token cannot be used on the user-auth surface.
+A team task always requires an authenticated account. Password links
+accept only a scoped share-view token. The two credentials are not interchangeable.
 
 Owner-side share management (create / read / delete) lives next to
 the rest of the session sub-resources in :mod:`session.py` —
@@ -39,16 +36,22 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db
+from app.api.dependencies import get_db, get_identity_provider
 from app.auth import (
+    authenticate_session,
     create_share_view_token,
     decode_share_view_token,
     verify_password,
 )
-from app.errors import ShareNotFoundError
+from app.errors import (
+    ShareAccessDeniedError,
+    ShareLoginRequiredError,
+    ShareNotFoundError,
+    UserAuthenticationError,
+)
 from app.models.message import Message
 from app.models.session import Session
-from app.models.session_share import SessionShare
+from app.models.session_share import SessionShare, SessionShareRecipient
 from app.rate_limit import address_key, limiter
 from app.schemas.file import DownloadUrlResponse, PreviewUrlResponse
 from app.schemas.session import MessageResponse
@@ -110,12 +113,30 @@ def _locked_exception() -> HTTPException:
 
 
 async def _require_view_access(
+    request: Request,
+    db: AsyncSession,
+    session: Session,
     share: SessionShare,
     credentials: HTTPAuthorizationCredentials | None,
 ) -> None:
-    """Gate: raise 401 if the share has a password and the request
-    doesn't carry a valid view token bound to this share. Public
-    (un-passworded) shares are always allowed."""
+    """Use the session's policy even if all its recipient accounts are gone."""
+    if session.team_task:
+        if credentials is None:
+            raise ShareLoginRequiredError("Sign in to open this link.")
+        try:
+            principal = await authenticate_session(
+                request=request,
+                db=db,
+                token=credentials.credentials,
+                provider=await get_identity_provider(request),
+            )
+        except UserAuthenticationError as exc:
+            raise ShareLoginRequiredError("Sign in to open this link.") from exc
+        if principal.user.id != session.user_id:
+            grant = await db.get(SessionShareRecipient, (share.id, principal.user.id))
+            if grant is None:
+                raise ShareAccessDeniedError("This account has not been granted access.")
+        return
     if share.password_hash is None:
         return
     if credentials is None:
@@ -127,6 +148,7 @@ async def _require_view_access(
 
 @router.get("/shares/{token}", response_model=ShareDetailResponse)
 async def get_share(
+    request: Request,
     token: str,
     credentials: _ShareViewCredentials = None,
     db: AsyncSession = Depends(get_db),
@@ -135,14 +157,15 @@ async def get_share(
 
     Auth model:
 
-    - No password set on the share → 200 unconditionally.
+    - Team tasks → owner or a named, authenticated recipient only.
+    - Other shares without a password → 200 unconditionally.
     - Password set + valid ``Authorization: Bearer <view-token>`` → 200.
     - Password set + missing/invalid view token → 401. The frontend
       treats any 401 from this route as "locked, prompt for password"
       (route + status are sufficient discriminators).
     """
     share, session = await _resolve_share(db, token)
-    await _require_view_access(share, credentials)
+    await _require_view_access(request, db, session, share, credentials)
 
     messages_stmt = select(Message).where(Message.session_id == session.id)
     if share.snapshot_message_id is not None:
@@ -184,7 +207,9 @@ async def create_share_access_token(
     endpoint on a public share returns 400 — public shares are
     directly readable via ``GET /shares/{token}`` without a token,
     so leaking that fact here doesn't change the attacker's options."""
-    share, _ = await _resolve_share(db, token)
+    share, session = await _resolve_share(db, token)
+    if session.team_task:
+        raise ShareAccessDeniedError("Team tasks do not accept password access.")
     if share.password_hash is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -227,8 +252,8 @@ async def get_share_file_url(
     ``share.session_id`` — without this, anyone holding a share token
     could use the share endpoint as an oracle for arbitrary stored files.
     """
-    share, _ = await _resolve_share(db, token)
-    await _require_view_access(share, credentials)
+    share, session = await _resolve_share(db, token)
+    await _require_view_access(request, db, session, share, credentials)
     storage_key = await shared_file_key(db, share, file_key)
 
     url, expires_in = file_storage.generate_download_url(
@@ -262,8 +287,8 @@ async def get_share_file_preview_url(
     origin (the iframe-nesting fix), not a save-as. Same authorization
     gate as :func:`get_share_file_url`.
     """
-    share, _ = await _resolve_share(db, token)
-    await _require_view_access(share, credentials)
+    share, session = await _resolve_share(db, token)
+    await _require_view_access(request, db, session, share, credentials)
     storage_key = await shared_file_key(db, share, file_key)
 
     try:

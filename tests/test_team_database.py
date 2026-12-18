@@ -1,9 +1,7 @@
 """Teams against Postgres: matching addresses to accounts, the listing's
 counts, and the owner and size rules as the endpoints apply them.
 
-The address match (``DISTINCT ON`` the lower-cased email, most recent
-sign-in first) and the bulk insert are SQL a fake cannot check, so these run
-against a scratch database (``RUN_DB_TESTS=1``).
+Run only against a scratch database (``RUN_DB_TESTS=1``).
 """
 
 import asyncio
@@ -17,17 +15,22 @@ from sqlalchemy import select, update
 from app.api.public import team as endpoint
 from app.database import AsyncSessionLocal
 from app.errors import (
+    TeamArchivedError,
+    TeamCreationConflictError,
     TeamInvitationInvalidError,
     TeamInvitationLimitError,
     TeamLastOwnerError,
+    TeamLimitError,
     TeamMemberLimitError,
     TeamNotFoundError,
     TeamPermissionError,
 )
+from app.models.team import Team
 from app.models.team_invitation import TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
 from app.models.user import User, UserStatus
 from app.schemas.team import (
+    TeamArchive,
     TeamCreate,
     TeamInvitationCreate,
     TeamInvitationStatus,
@@ -35,6 +38,7 @@ from app.schemas.team import (
     TeamMemberCheck,
     TeamMembersAdd,
     TeamMemberUpdate,
+    TeamUpdate,
 )
 from app.services.team import members as team_members
 from tests.conftest import requires_database
@@ -117,16 +121,191 @@ async def test_an_address_adds_its_active_account_once(make_user) -> None:
     )
 
 
-async def test_of_two_accounts_with_one_address_the_latest_sign_in_is_meant(make_user) -> None:
+async def test_ambiguous_address_never_selects_the_last_login(make_user) -> None:
     owner = await make_user(_address("owner2"))
     now = datetime.now(UTC)
     await make_user(_address("twin"), last_login_at=now - timedelta(days=30))
-    recent = await make_user(_address("twin"), last_login_at=now)
+    await make_user(_address("twin"), last_login_at=now)
     created = await _create(owner)
 
-    [added] = await _add(owner, created.id, _address("twin"))
+    [candidate] = await _check(owner, created.id, _address("twin"))
+    assert candidate.ambiguous and not candidate.has_account and candidate.role is None
+    assert await _add(owner, created.id, _address("twin")) == []
+    unique = await make_user(_address("unique"))
+    [added] = await _add(owner, created.id, _address("twin"), unique.email)
+    assert added.user_id == unique.id
 
-    assert added.user_id == recent.id
+
+async def test_account_that_becomes_ambiguous_after_check_is_skipped(make_user):
+    owner = await make_user(_address("check-owner"))
+    address = _address("checked")
+    await make_user(address)
+    created = await _create(owner)
+    [candidate] = await _check(owner, created.id, address)
+    assert candidate.has_account and not candidate.ambiguous
+    await make_user(address)
+    assert await _add(owner, created.id, address, role=TeamRole.ADMIN) == []
+
+
+async def test_create_matches_once_and_reports_skipped_addresses(make_user, monkeypatch):
+    owner = await make_user(_address("starter"))
+    member = await make_user(_address("once"))
+    await make_user(_address("duplicate"))
+    await make_user(_address("duplicate"))
+    emails = [
+        owner.email,
+        member.email,
+        member.email.upper(),
+        _address("duplicate"),
+        _address("none"),
+    ]
+    body = TeamCreate(name="團" * 255, emails=emails)
+    async with AsyncSessionLocal() as db:
+        team = await endpoint.create_team.__wrapped__(
+            request=None, body=body, db=db, current_user=owner
+        )
+        assert team.member_count == 2
+        assert team.unmatched_emails == [_address("none")]
+        assert team.ambiguous_emails == [_address("duplicate")]
+        assert [(m.user_id, m.role) for m in await team_members.list_members(db, team.id)] == [
+            (owner.id, TeamRole.OWNER),
+            (member.id, TeamRole.MEMBER),
+        ]
+        monkeypatch.setattr(team_members, "MAX_MEMBERS_PER_TEAM", 1)
+        with pytest.raises(TeamMemberLimitError):
+            await endpoint.create_team.__wrapped__(
+                request=None, body=body, db=db, current_user=owner
+            )
+        assert [t.id for t in await endpoint.list_teams(db=db, current_user=owner)] == [team.id]
+
+
+async def test_retried_creation_is_one_team_even_at_the_owner_limit(make_user, monkeypatch):
+    owner = await make_user(_address("retry"))
+    member = await make_user(_address("retry-member"))
+    other = await make_user(_address("retry-other"))
+
+    async def create(account, request_id, name="Same name", invited=member):
+        async with AsyncSessionLocal() as db:
+            return await endpoint.create_team.__wrapped__(
+                request=None,
+                db=db,
+                current_user=account,
+                body=TeamCreate(
+                    name=name,
+                    emails=[invited.email, _address("missing")],
+                    request_id=request_id,
+                ),
+            )
+
+    first, replay = await asyncio.gather(create(owner, "a"), create(owner, "a"))
+    assert first == replay
+    assert first.member_count == 2 and first.unmatched_emails == [_address("missing")]
+    assert (await create(owner, "b")).id != first.id
+    assert (await create(other, "a")).id != first.id
+    monkeypatch.setattr(endpoint, "_MAX_TEAMS_PER_USER", 2)
+    assert await create(owner, "a") == first
+    with pytest.raises(TeamCreationConflictError):
+        await create(owner, "a", name="Another name")
+    with pytest.raises(TeamCreationConflictError):
+        await create(owner, "a", invited=other)
+
+    async with AsyncSessionLocal() as db:
+        await endpoint.set_team_archive.__wrapped__(
+            request=None,
+            team_id=first.id,
+            body=TeamArchive(archived=True),
+            db=db,
+            current_user=owner,
+        )
+    archived = await create(owner, "a")
+    assert archived.archived and archived.id == first.id
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(TeamArchivedError):
+            await endpoint.get_team(team_id=first.id, current_user=owner, db=db)
+
+
+async def test_restore_and_create_compete_for_the_last_slot(make_user, monkeypatch):
+    owner = await make_user(_address("limit"))
+    team = await _create(owner)
+    monkeypatch.setattr(endpoint, "_MAX_TEAMS_PER_USER", 1)
+
+    async def archive(value):
+        async with AsyncSessionLocal() as db:
+            await endpoint.set_team_archive.__wrapped__(
+                request=None,
+                team_id=team.id,
+                body=TeamArchive(archived=value),
+                db=db,
+                current_user=owner,
+            )
+
+    await archive(True)
+    results = await asyncio.gather(archive(False), _create(owner), return_exceptions=True)
+    assert sum(isinstance(result, TeamLimitError) for result in results) == 1
+    assert sum(isinstance(result, Exception) for result in results) == 1
+    async with AsyncSessionLocal() as db:
+        assert len(await endpoint.list_teams(db=db, current_user=owner)) == 1
+
+
+async def test_archiving_suspends_access_and_restoring_preserves_revocations(make_user):
+    owner = await make_user(_address("archiver"))
+    member = await make_user(_address("archived-member"))
+    outsider = await make_user(_address("archived-outsider"))
+    team = await _create(owner, emails=[member.email])
+    live = await _invite(owner, team.id)
+    revoked = await _invite(owner, team.id)
+    async with AsyncSessionLocal() as db:
+        await endpoint.revoke_team_invitation.__wrapped__(
+            request=None,
+            team_id=team.id,
+            invitation_id=revoked.invitation.id,
+            db=db,
+            current_user=owner,
+        )
+
+    async def archive(user, value):
+        async with AsyncSessionLocal() as db:
+            await endpoint.set_team_archive.__wrapped__(
+                request=None,
+                team_id=team.id,
+                body=TeamArchive(archived=value),
+                db=db,
+                current_user=user,
+            )
+
+    with pytest.raises(TeamPermissionError):
+        await archive(member, True)
+    async with AsyncSessionLocal() as db:
+        # A request which has already seen this team must recheck its state under the lock.
+        cached = await db.get(Team, team.id)
+        assert cached.archived_at is None
+        await archive(owner, True)
+        with pytest.raises(TeamArchivedError):
+            await endpoint.update_team.__wrapped__(
+                request=None,
+                team_id=team.id,
+                body=TeamUpdate(name="Too late"),
+                db=db,
+                current_user=owner,
+            )
+    async with AsyncSessionLocal() as db:
+        assert not await endpoint.list_teams(db=db, current_user=member)
+        assert not await endpoint.list_teams(db=db, current_user=member, archived=True)
+        assert [
+            t.id for t in await endpoint.list_teams(db=db, current_user=owner, archived=True)
+        ] == [team.id]
+        for account in (owner, member):
+            with pytest.raises(TeamArchivedError):
+                await endpoint.get_team(team_id=team.id, db=db, current_user=account)
+        with pytest.raises(TeamNotFoundError) as missing:
+            await endpoint.get_team(team_id=team.id, db=db, current_user=outsider)
+        assert missing.value.error_type == "team_not_found"
+    with pytest.raises(TeamInvitationInvalidError):
+        await _preview(member, live.token)
+    await archive(owner, False)
+    assert (await _preview(member, live.token)).member
+    with pytest.raises(TeamInvitationInvalidError):
+        await _preview(member, revoked.token)
 
 
 async def test_the_listing_counts_members_and_leaves_deleted_teams_out(make_user) -> None:
@@ -216,10 +395,15 @@ async def test_an_owner_checks_addresses_exactly_and_in_order(make_user) -> None
 
     # Only whether an account has it: no name or avatar to collect.
     assert [candidate.model_dump() for candidate in checked] == [
-        {"email": _address("nobody"), "has_account": False, "role": None},
-        {"email": _address("kim"), "has_account": True, "role": None},
-        {"email": _address("lou"), "has_account": True, "role": TeamRole.MEMBER},
-        {"email": _address("ki"), "has_account": False, "role": None},
+        {"email": _address("nobody"), "has_account": False, "ambiguous": False, "role": None},
+        {"email": _address("kim"), "has_account": True, "ambiguous": False, "role": None},
+        {
+            "email": _address("lou"),
+            "has_account": True,
+            "ambiguous": False,
+            "role": TeamRole.MEMBER,
+        },
+        {"email": _address("ki"), "has_account": False, "ambiguous": False, "role": None},
     ]
     with pytest.raises(TeamPermissionError):
         await _check(lou, created.id, _address("kim"))
@@ -233,7 +417,8 @@ async def test_a_member_may_be_added_as_an_admin_and_one_already_in_keeps_their_
     await make_user(_address("ned"))
     created = await _create(owner, emails=[_address("ned")])
 
-    added = await _add(owner, created.id, _address("mo"), _address("ned"), role=TeamRole.ADMIN)
+    added = await _add(owner, created.id, _address("mo"), role=TeamRole.ADMIN)
+    assert await _add(owner, created.id, _address("ned"), role=TeamRole.ADMIN) == []
 
     assert [(member.user_id, member.role) for member in added] == [(mo.id, TeamRole.ADMIN)]
     [ned] = await _check(owner, created.id, _address("ned"))
@@ -330,7 +515,9 @@ async def test_transferring_ownership_leaves_one_owner_and_the_previous_may_leav
                         TeamMember.team_id == created.id
                     )
                 )
-            ).tuples()
+            )
+            .tuples()
+            .all()
         )
     assert roles == {owner.id: TeamRole.ADMIN, ivy.id: TeamRole.OWNER}
     # The previous owner is an admin and may go. The new one may not.
@@ -347,6 +534,13 @@ async def test_transferring_ownership_leaves_one_owner_and_the_previous_may_leav
 
 async def _invite(owner: User, team_id, role: TeamRole = TeamRole.MEMBER):
     async with AsyncSessionLocal() as db:
+        if role == TeamRole.ADMIN:
+            # Links issued before member-only invitations still honor their original role.
+            existing = await team_members.create_invitation(
+                db, team_id=team_id, role=role, created_by=owner.id
+            )
+            await db.commit()
+            return existing
         return await endpoint.create_team_invitation.__wrapped__(
             request=None,
             team_id=team_id,

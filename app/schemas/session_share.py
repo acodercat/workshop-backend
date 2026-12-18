@@ -15,6 +15,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.email import NormalizedEmail
 from app.models.session import SessionStatus
 from app.schemas.session import MessageResponse
 
@@ -22,8 +23,8 @@ from app.schemas.session import MessageResponse
 class ShareCreate(BaseModel):
     """Body for ``POST /sessions/{id}/share``.
 
-    ``password`` is optional; when absent, the share is public (anyone
-    with the URL can view). Capped at 8 chars to match product
+    For team tasks only named accounts may view. Other sessions can
+    use a public link or a password. Capped at 8 chars to match product
     requirements — share passwords are short, throwaway codes the
     creator dictates verbally / by chat, not credentials. Empty string
     is rejected (use ``null`` to mean "no password").
@@ -32,6 +33,7 @@ class ShareCreate(BaseModel):
     password: str | None = Field(default=None, min_length=1, max_length=8)
     # Decimal string so bigint IDs round-trip through the browser losslessly.
     expected_message_id: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,18}$")
+    recipient_emails: list[NormalizedEmail] = Field(default_factory=list, max_length=500)
 
 
 class ShareResponse(BaseModel):
@@ -45,6 +47,7 @@ class ShareResponse(BaseModel):
     token: str
     has_password: bool
     is_snapshot: bool
+    recipient_emails: list[str] = Field(default_factory=list)
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -53,6 +56,8 @@ class ShareResponse(BaseModel):
 class ShareSettings(BaseModel):
     """Owner-only settings and the boundary to confirm before publishing."""
 
+    team_task: bool
+    in_project: bool
     share: ShareResponse | None
     snapshot_required: bool
     latest_message_id: str | None

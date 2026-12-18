@@ -54,6 +54,7 @@ def _make_session(workspace_id: uuid.UUID | None = None) -> Session:
         thinking_effort="high",
         status=SessionStatus.IDLE,
         project_id=None,
+        team_task=False,
         workspace_id=workspace_id,
         expert_id=None,
         mail_conversation=False,
@@ -350,12 +351,14 @@ class TestSessionWorkspaceIntegration:
                 current_user=USER,
             )
 
+    @pytest.mark.parametrize("team_task", [False, True])
     async def test_update_session_moves_workspace_and_preserves_updated_at(
-        self, monkeypatch
+        self, monkeypatch, team_task
     ) -> None:
         old_ws = _make_workspace(name="旧")
         new_ws = _make_workspace(name="新")
         session = _make_session(workspace_id=old_ws.id)
+        session.team_task = team_task
         original_updated_at = session.updated_at
         monkeypatch.setattr(workspace_service, "require_workspace", AsyncMock(return_value=new_ws))
         monkeypatch.setattr(session_api, "_get_or_404", AsyncMock(return_value=session))
@@ -380,6 +383,7 @@ class TestSessionWorkspaceIntegration:
 
         assert session.workspace_id == new_ws.id
         assert res.workspace_id == new_ws.id
+        assert res.team_task is team_task
         assert res.updated_at == original_updated_at
         published.assert_awaited_once()
 

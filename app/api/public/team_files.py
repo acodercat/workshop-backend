@@ -67,7 +67,9 @@ async def rename_team_file(
 ) -> TeamFileResponse:
     """Rename a team file. A name another of the team's files has is
     refused."""
-    team, member = await team_access.require_team(db, user_id=current_user.id, team_id=team_id)
+    team, member = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, for_update=True
+    )
     file = await library_files.get_of_team(db, team.id, file_id)
     team_access.require_file_editor(member, file)
     await library_files.rename(db, file, body.filename)
@@ -90,7 +92,9 @@ async def delete_team_file(
 ) -> None:
     """Remove a file from the team's library. Messages that referenced it
     keep the file they were sent with."""
-    team, member = await team_access.require_team(db, user_id=current_user.id, team_id=team_id)
+    team, member = await team_access.require_team(
+        db, user_id=current_user.id, team_id=team_id, for_update=True
+    )
     file = await library_files.get_of_team(db, team.id, file_id)
     team_access.require_file_editor(member, file)
     await library_files.remove(db, file)

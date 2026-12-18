@@ -22,14 +22,22 @@ from sqlalchemy.orm import aliased
 
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
-from app.errors import TeamCreationNotAllowedError, TeamLimitError, TeamTransferLimitError
+from app.errors import (
+    TeamCreationConflictError,
+    TeamCreationNotAllowedError,
+    TeamLimitError,
+    TeamMemberLimitError,
+    TeamTransferLimitError,
+)
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.team import (
+    TeamArchive,
     TeamCandidate,
     TeamCreate,
+    TeamCreated,
     TeamInvitationAccepted,
     TeamInvitationCreate,
     TeamInvitationCreated,
@@ -73,9 +81,11 @@ def _response(team: Team, role: TeamRole, member_count: int) -> TeamResponse:
 
 
 async def _owned_team_count(db: AsyncSession, user_id: int) -> int:
-    """Live teams ``user_id`` owns. Unserialized against concurrent creates
-    or transfers, like the project cap: putting a user one over a soft
-    limit is not worth a user-row lock."""
+    """Serialize creates, restores and transfers against the same owner's cap.
+
+    Lock any existing team first. Creation and replay only read existing teams.
+    """
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
     return (
         await db.scalar(
             select(func.count(Team.id))
@@ -84,6 +94,7 @@ async def _owned_team_count(db: AsyncSession, user_id: int) -> int:
                 TeamMember.user_id == user_id,
                 TeamMember.role == TeamRole.OWNER,
                 Team.deleted_at.is_(None),
+                Team.archived_at.is_(None),
             )
         )
         or 0
@@ -92,10 +103,11 @@ async def _owned_team_count(db: AsyncSession, user_id: int) -> int:
 
 @router.get("/teams")
 async def list_teams(
+    archived: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> list[TeamListItem]:
-    """The teams the caller is in, oldest first, each with their role."""
+    """Active teams, or the archives the caller owns and can restore."""
     counted = aliased(TeamMember)
     member_count = select(func.count()).where(counted.team_id == Team.id).scalar_subquery()
     # The creator may no longer be the owner.
@@ -118,6 +130,11 @@ async def list_teams(
         )
         .join(TeamMember, TeamMember.team_id == Team.id)
         .where(TeamMember.user_id == current_user.id, Team.deleted_at.is_(None))
+        .where(
+            (Team.archived_at.is_not(None) & (TeamMember.role == TeamRole.OWNER))
+            if archived
+            else Team.archived_at.is_(None)
+        )
         .order_by(Team.created_at, Team.id)
     )
     return [TeamListItem.model_validate(row) for row in rows.mappings()]
@@ -130,21 +147,59 @@ async def create_team(
     body: TeamCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> TeamResponse:
-    """Start a team, with the caller its only member and owner; members
-    are added afterwards. 403 ``team_creation_not_allowed`` without the
-    operator's switch, 403 ``team_limit`` at the per-account cap."""
+) -> TeamCreated:
+    """Create the team and its initial membership in one transaction."""
     if not current_user.can_create_teams:
         raise TeamCreationNotAllowedError("This account may not create teams.")
-    if await _owned_team_count(db, current_user.id) >= _MAX_TEAMS_PER_USER:
+    owned = await _owned_team_count(db, current_user.id)
+    # The owner lock serializes retries. Scope the form's request id to the
+    # account so a lost response can be retried without creating another team.
+    team_id = (
+        uuid.uuid5(uuid.NAMESPACE_URL, f"office/teams/{current_user.id}/{body.request_id}")
+        if body.request_id
+        else uuid.uuid4()
+    )
+    existing = await db.get(Team, team_id) if body.request_id else None
+    if existing is None and owned >= _MAX_TEAMS_PER_USER:
         raise TeamLimitError(_MAX_TEAMS_PER_USER)
-    team = Team(name=body.name, created_by=current_user.id)
-    db.add(team)
-    await db.flush()
-    db.add(TeamMember(team_id=team.id, user_id=current_user.id, role=TeamRole.OWNER))
-    await db.commit()
-    await db.refresh(team)
-    return _response(team, TeamRole.OWNER, 1)
+    matches = await team_members.accounts_by_email(db, body.emails)
+    members = {users[0].id for users in matches.values() if len(users) == 1}
+    members.add(current_user.id)
+    if existing is not None:
+        team, _ = await team_access.require_team(
+            db,
+            team_id=team_id,
+            user_id=current_user.id,
+            role=TeamRole.OWNER,
+            include_archived=True,
+        )
+        joined = set(
+            await db.scalars(select(TeamMember.user_id).where(TeamMember.team_id == team_id))
+        )
+        if team.name != body.name or joined != members:
+            raise TeamCreationConflictError("The team was already created with different details.")
+    else:
+        if len(members) > team_members.MAX_MEMBERS_PER_TEAM:
+            raise TeamMemberLimitError(team_members.MAX_MEMBERS_PER_TEAM)
+        team = Team(id=team_id, name=body.name, created_by=current_user.id)
+        db.add(team)
+        await db.flush()
+        db.add_all(
+            TeamMember(
+                team_id=team_id,
+                user_id=uid,
+                role=TeamRole.OWNER if uid == current_user.id else TeamRole.MEMBER,
+            )
+            for uid in members
+        )
+        await db.commit()
+        await db.refresh(team)
+    return TeamCreated(
+        **_response(team, TeamRole.OWNER, len(members)).model_dump(),
+        archived=team.archived_at is not None,
+        unmatched_emails=[address for address, users in matches.items() if not users],
+        ambiguous_emails=[address for address, users in matches.items() if len(users) > 1],
+    )
 
 
 @router.get("/teams/{team_id}")
@@ -168,12 +223,41 @@ async def update_team(
 ) -> TeamResponse:
     """Rename the team. Owners only."""
     team, member = await team_access.require_team(
-        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )
     team.name = body.name
     await db.commit()
     await db.refresh(team)
     return _response(team, member.role, await team_members.count(db, team.id))
+
+
+@router.put("/teams/{team_id}/archive", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("30/minute")
+async def set_team_archive(
+    request: Request,
+    team_id: uuid.UUID,
+    body: TeamArchive,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> None:
+    """Only the owner can freeze or reopen a team. Resource state is untouched."""
+    team, _ = await team_access.require_team(
+        db,
+        user_id=current_user.id,
+        team_id=team_id,
+        role=TeamRole.OWNER,
+        for_update=True,
+        include_archived=True,
+    )
+    if (team.archived_at is not None) == body.archived:
+        return
+    if body.archived:
+        team.archived_at = func.now()
+    else:
+        if await _owned_team_count(db, current_user.id) >= _MAX_TEAMS_PER_USER:
+            raise TeamLimitError(_MAX_TEAMS_PER_USER)
+        team.archived_at = None
+    await db.commit()
 
 
 @router.delete("/teams/{team_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -327,7 +411,7 @@ async def create_team_invitation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> TeamInvitationCreated:
-    """Mint an invitation link for members or admins, which everyone who
+    """Mint a member invitation link, which everyone who
     opens it may use until it expires or is revoked. Owners only; 403
     ``team_invitation_limit`` at the active-link cap. The token is in this
     answer and nowhere else."""
@@ -356,7 +440,7 @@ async def revoke_team_invitation(
     ``team_invitation_not_found`` for one the team does not have. Revoking
     one already revoked changes nothing."""
     team, _ = await team_access.require_team(
-        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER
+        db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )
     await team_members.revoke_invitation(db, team.id, invitation_id)
     await db.commit()

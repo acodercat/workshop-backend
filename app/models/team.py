@@ -26,7 +26,7 @@ from sqlalchemy.sql import func
 
 from app.database import Base
 
-TEAM_NAME_MAX_LENGTH = 100
+TEAM_NAME_MAX_LENGTH = 255
 
 
 class Team(Base):
@@ -45,7 +45,8 @@ class Team(Base):
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-    # Soft-delete tombstone. NULL = live.
+    # Archiving suspends access without deleting the team or its contents.
+    archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
     __table_args__ = (

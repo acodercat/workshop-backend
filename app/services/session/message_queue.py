@@ -21,16 +21,17 @@ import redis.asyncio as aioredis
 from sqlalchemy import ColumnElement, and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import SessionIdleError
+from app.errors import SessionIdleError, TeamSkillConflictError
 from app.models.message import Message, MessageRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import Session, SessionStatus
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn, SessionTurnStatus
-from app.schemas.session import FileRef
+from app.schemas.session import FileRef, SkillPick, TeamSkillPick
 from app.services.session.enqueue import (
     filter_invokable_skills,
     queue_user_message,
 )
+from app.services.session.files import assert_files_owned_by, assert_team_file_refs
 
 # The tool a turn ends on when the agent asks the user something. Its name
 # is axon's; nothing else here knows the tool.
@@ -93,6 +94,13 @@ def queue_is_moving(session: Session, queue: list[QueuedMessage]) -> bool:
     )
 
 
+def _picks(queued: QueuedMessage) -> list[SkillPick]:
+    return [
+        item if isinstance(item, str) else TeamSkillPick.model_validate(item)
+        for item in queued.skills
+    ]
+
+
 async def dispatch_queued_message(
     db: AsyncSession,
     redis: aioredis.Redis,
@@ -117,7 +125,7 @@ async def dispatch_queued_message(
         session,
         content=queued.content,
         files=[FileRef.model_validate(file) for file in queued.files],
-        skills=queued.skills,
+        skills=_picks(queued),
         timezone=queued.timezone,
         thinking_effort=queued.thinking_effort,
         locale=queued.locale,
@@ -134,8 +142,8 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     message the worker takes into a running turn passes through no such
     call. They are resolved and snapshotted (``skill_snapshots``), for the
     worker to load — again without harm if the turn ends first and the
-    message goes out as a turn of its own after all. Its files need nothing:
-    they were bound when it was queued. ``queued`` comes back with ``steer``
+    message goes out as a turn of its own after all. Files already bound
+    at queue time still need a fresh access check. ``queued`` comes back with ``steer``
     read, under the lock.
     """
     open_turn_id = (
@@ -148,7 +156,36 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     ).scalar_one_or_none()
     if open_turn_id is None:
         raise SessionIdleError("No open turn to steer.")
-    queued.skill_snapshots = await filter_invokable_skills(db, session.user_id, queued.skills)
+    if queued.files:
+        files = [FileRef.model_validate(item) for item in queued.files]
+        await assert_team_file_refs(db, session.user_id, files)
+        await assert_files_owned_by(
+            db, user_id=session.user_id, file_keys=[f.file_key for f in files]
+        )
+    snapshots = await filter_invokable_skills(db, session.user_id, _picks(queued))
+    if snapshots:
+        # The running agent has one bundle per command, including picks made
+        # by earlier steers. A conflicting message can still run next turn.
+        additions = {item["name"]: item for item in snapshots}
+        groups = await db.scalars(
+            select(SessionTurn.skills)
+            .where(SessionTurn.id == open_turn_id)
+            .union_all(
+                select(QueuedMessage.skill_snapshots).where(
+                    QueuedMessage.steer_turn_id == open_turn_id
+                )
+            )
+        )
+        for group in groups:
+            for old in group:
+                new = additions.get(old["name"])
+                if (
+                    new
+                    and ("team_id" in old or "team_id" in new)
+                    and old["bundle_key"] != new["bundle_key"]
+                ):
+                    raise TeamSkillConflictError("A different skill already has this name.")
+    queued.skill_snapshots = snapshots
     queued.steer_turn_id = open_turn_id
     # A new request: what an earlier turn took and never recorded is this
     # turn's to take.

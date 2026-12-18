@@ -11,9 +11,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
 from pydantic import ValidationError
 
-from app.api.public import team as endpoint
+from app.api.public import team as endpoint, team_skills
 from app.errors import (
     TeamCreationNotAllowedError,
     TeamInvitationLimitError,
@@ -27,6 +28,7 @@ from app.models.team_invitation import TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
 from app.schemas.team import (
     TeamCreate,
+    TeamInvitationCreate,
     TeamMemberCheck,
     TeamMemberResponse,
     TeamMembersAdd,
@@ -38,6 +40,14 @@ from tests.compiled_sql import compiled_sql
 
 
 class TestSchemas:
+    def test_retiring_a_skill_requires_its_full_version(self) -> None:
+        api = FastAPI()
+        api.include_router(team_skills.router)
+        route = api.openapi()["paths"]["/teams/{team_id}/skills/{skill_id}"]["delete"]
+        version = next(p for p in route["parameters"] if p["name"] == "version")
+        assert version["in"] == "query" and version["required"]
+        assert version["schema"]["minLength"] == version["schema"]["maxLength"] == 64
+
     def test_a_name_is_trimmed(self) -> None:
         assert TeamCreate(name="  Policy  ").name == "Policy"
 
@@ -45,6 +55,19 @@ class TestSchemas:
     def test_a_name_that_shows_nothing_is_refused(self, name: str) -> None:
         with pytest.raises(ValidationError):
             TeamUpdate(name=name)
+
+    @pytest.mark.parametrize("schema", [TeamCreate, TeamUpdate])
+    def test_names_allow_255_characters(self, schema) -> None:
+        assert schema(name="團" * 255).name == "團" * 255
+        with pytest.raises(ValidationError):
+            schema(name="團" * 256)
+
+    def test_new_links_only_offer_membership(self) -> None:
+        assert TeamInvitationCreate().role is TeamRole.MEMBER
+        assert TeamInvitationCreate(role="MEMBER").role is TeamRole.MEMBER
+        for role in ("ADMIN", "OWNER"):
+            with pytest.raises(ValidationError):
+                TeamInvitationCreate(role=role)
 
     def test_addresses_are_lower_cased_and_deduplicated_in_order(self) -> None:
         body = TeamMembersAdd(emails=["Bo@Example.com", "al@example.com", "bo@example.com"])
@@ -63,6 +86,10 @@ class TestSchemas:
         assert TeamMembersAdd(emails=emails, role="ADMIN").role is TeamRole.ADMIN
         with pytest.raises(ValidationError):
             TeamMembersAdd(emails=emails, role="OWNER")
+
+    def test_only_a_single_address_can_join_as_an_admin(self) -> None:
+        with pytest.raises(ValidationError):
+            TeamMembersAdd(emails=["al@example.com", "bo@example.com"], role="ADMIN")
 
 
 class TestRoles:

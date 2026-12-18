@@ -1,10 +1,9 @@
 """Read a template's PDF text layer and an optional first-page logo."""
 
-import threading
-
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_raw
 
+from app.common.pdf_text import PDFIUM_LOCK as _PDFIUM_LOCK, document_text
 from app.errors import (
     MeetingLogoTooLargeError,
     MeetingLogoUnreadableError,
@@ -25,10 +24,6 @@ _MAX_PDF_IMAGE_OBJECTS = 50
 # A meeting template is a few pages. Past this it is not one, and a hostile
 # file does not get to make PDFium walk it.
 _MAX_PDF_PAGES = 30
-# PDFium must not run on two threads at once, not even for two documents
-# (pypdfium2: "Incompatibility with Threading"), and documents are read on
-# ``asyncio.to_thread``'s pool. Every PDFium call here is made holding it.
-_PDFIUM_LOCK = threading.Lock()
 
 
 def _candidates(page: pdfium.PdfPage) -> list[tuple[float, float, pdfium.PdfImage, LogoAlignment]]:
@@ -139,8 +134,6 @@ def _pdf_image_bytes(obj: pdfium.PdfImage) -> bytes | None:
 
 def read_pdf(data: bytes) -> DocumentReading:
     """A PDF's text layer, page after page, plus any header logo on page 1."""
-    pages: list[str] = []
-    remaining = MAX_TEXT
     with _PDFIUM_LOCK:
         try:
             document = pdfium.PdfDocument(data)
@@ -153,22 +146,10 @@ def read_pdf(data: bytes) -> DocumentReading:
                 raise TemplateImportUnreadableError(
                     "The document has too many pages for a template."
                 )
-            for index in range(page_count):
-                page = document[index]
-                try:
-                    textpage = page.get_textpage()
-                    try:
-                        # Counted before it is extracted: the count is what
-                        # bounds the work.
-                        remaining -= textpage.count_chars()
-                        if remaining < 0:
-                            raise too_long()
-                        pages.append(textpage.get_text_range())
-                    finally:
-                        textpage.close()
-                finally:
-                    page.close()
-        text = "\n".join(line for page in pages for line in page.splitlines() if line.strip())
+            try:
+                text = document_text(document, max_chars=MAX_TEXT)
+            except OverflowError:
+                raise too_long() from None
         if not text:
             return DocumentReading(text="")
         with _PDFIUM_LOCK:

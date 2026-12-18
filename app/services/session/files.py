@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import exists, func, select, union_all
+from sqlalchemy import case, exists, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.filenames import filename_from_key, fit_filename
@@ -27,6 +27,7 @@ from app.errors import (
     FileNotInSessionError,
     FileNotOwnedError,
     FileSizeQuotaExceededError,
+    LibraryFileNotFoundError,
     SessionNotFoundError,
 )
 from app.models.library_file import LibraryFile
@@ -34,7 +35,7 @@ from app.models.project import Project
 from app.models.project_file import ProjectFile
 from app.models.session import Session
 from app.models.session_files import SessionFile, SessionFileOrigin
-from app.schemas.file import FileSource
+from app.schemas.file import FileRef, FileSource
 from app.services.team.access import team_ids_of
 from config import settings
 
@@ -116,6 +117,7 @@ async def resolve_source(db: AsyncSession, source: FileSource, *, user_id: int) 
         upload = source.upload
         # A key nobody holds passes: it is a fresh upload, knowable only by
         # whoever minted it.
+        await assert_team_file_refs(db, user_id, [upload])
         await assert_files_owned_by(db, user_id=user_id, file_keys=[upload.file_key])
         return SourcedFile(
             file_key=upload.file_key,
@@ -130,12 +132,29 @@ async def resolve_source(db: AsyncSession, source: FileSource, *, user_id: int) 
         session_id=source.session_file.session_id,
         file_key=source.session_file.file_key,
     )
+    await assert_files_owned_by(db, user_id=user_id, file_keys=[bound.file_key])
     return SourcedFile(
         file_key=bound.file_key,
         filename=fit_filename(bound.filename or filename_from_key(bound.file_key)),
         mime_type=bound.mime_type,
         origin_session_id=bound.session_id,
     )
+
+
+async def assert_team_file_refs(db: AsyncSession, user_id: int, files: list[FileRef]) -> None:
+    """A stale selection must fail even when another source still holds the bytes."""
+    requested = {(f.team_file_id, f.file_key) for f in files if f.team_file_id is not None}
+    if not requested:
+        return
+    rows = await db.execute(
+        select(LibraryFile.id, LibraryFile.file_key).where(
+            LibraryFile.id.in_([file_id for file_id, _ in requested]),
+            LibraryFile.team_id.in_(team_ids_of(user_id)),
+            LibraryFile.deleted_at.is_(None),
+        )
+    )
+    if requested != set(rows.tuples().all()):
+        raise LibraryFileNotFoundError("The selected team file is no longer available.")
 
 
 async def assert_files_owned_by(
@@ -165,12 +184,10 @@ async def assert_files_owned_by(
     A key nobody holds passes. It is only knowable by whoever minted the
     presigned upload, and refusing it would refuse every fresh upload.
 
-    A key the caller holds passes even where others hold it too. A published
-    platform file's key passes for anyone, and a team library file's for
-    every member of the live team. After withdrawal, only those
-    who hold it may bind it again — which includes whoever added it to a
-    project while it was public: the ``project_file`` row is theirs, and the
-    project keeps it (see :func:`app.services.project.files.add`).
+    A shared team upload belongs to the team. Its uploader and those who
+    attached it can still read their own message history, but this does not
+    give them a fresh reference after loss of access. An independent original
+    in a project, personal library or earlier session remains usable.
 
     ``IS DISTINCT FROM`` rather than ``!=`` for rows whose owner is NULL:
     ``user_id != 7`` is unknown for such a row and drops it, so the caller
@@ -179,11 +196,25 @@ async def assert_files_owned_by(
     """
     if not file_keys:
         return
+    # A session binding that predates the team copy can be the original.
+    # A later binding is history only. The same rule covers legacy messages
+    # that never stored the library row id.
+    from_team = exists().where(
+        LibraryFile.file_key == SessionFile.file_key,
+        LibraryFile.team_id.is_not(None),
+        LibraryFile.created_at <= SessionFile.created_at,
+        LibraryFile.origin_session_id.is_distinct_from(SessionFile.session_id),
+    )
     holders = union_all(
-        *(
-            select(table.file_key, table.user_id).where(table.file_key.in_(file_keys))
-            for table in (SessionFile, ProjectFile, LibraryFile)
-        )
+        select(SessionFile.file_key, SessionFile.user_id).where(
+            SessionFile.file_key.in_(file_keys), ~from_team
+        ),
+        select(ProjectFile.file_key, ProjectFile.user_id).where(
+            ProjectFile.file_key.in_(file_keys)
+        ),
+        select(
+            LibraryFile.file_key, case((LibraryFile.team_id.is_(None), LibraryFile.user_id))
+        ).where(LibraryFile.file_key.in_(file_keys)),
     ).cte("holders")
     held_by_caller = select(holders.c.file_key).where(holders.c.user_id == user_id)
     shared = select(LibraryFile.file_key).where(

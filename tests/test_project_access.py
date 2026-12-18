@@ -215,6 +215,7 @@ class TestAnotherMembersSession:
             pinned_at=NOW,
             im_platform=None,
             mail_conversation=False,
+            team_task=False,
             thinking_effort="high",
         )
 
@@ -231,6 +232,7 @@ class TestAnotherMembersSession:
             tier="STANDARD",
             agent_type="FULL",
             project_id=uuid.uuid4(),
+            team_task=False,
             expert_id=None,
             thinking_effort="high",
             created_at=NOW,

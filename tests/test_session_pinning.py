@@ -30,6 +30,7 @@ def _session(*, pinned: bool) -> Session:
         updated_at=now,
         pinned_at=now if pinned else None,
         mail_conversation=False,
+        team_task=False,
     )
 
 

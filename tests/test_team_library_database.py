@@ -19,18 +19,21 @@ from app.api.public import (
 from app.database import AsyncSessionLocal
 from app.errors import (
     FileNotOwnedError,
+    GlossaryInvalidError,
     LibraryFileNameConflictError,
     LibraryFileNotFoundError,
     TeamPermissionError,
 )
+from app.models.session import AgentType, Session, SessionStatus, Tier
 from app.models.team_member import TeamRole
 from app.models.user import User
 from app.schemas.file import FileRef
 from app.schemas.library import LibraryFileRename, LibraryFileSave
-from app.schemas.team import TeamCreate, TeamMembersAdd, TeamMemberUpdate
+from app.schemas.team import TeamArchive, TeamCreate, TeamMembersAdd, TeamMemberUpdate
 from app.services import file_storage
 from app.services.library import files as library_files
-from app.services.session.files import assert_files_owned_by
+from app.services.session.enqueue import bind_session_files
+from app.services.session.files import assert_files_owned_by, owned_session_file
 from tests.conftest import requires_database
 
 pytestmark = requires_database
@@ -213,6 +216,8 @@ async def test_leaving_or_deleting_the_team_ends_access(make_user) -> None:
     with pytest.raises(LibraryFileNotFoundError):
         await _readable(ann, added.id)
     assert (await _readable(owner, added.id)).id == added.id
+    with pytest.raises(FileNotOwnedError):
+        await _reference(ann, added.file_key)
 
     async with AsyncSessionLocal() as db:
         await team_endpoint.delete_team.__wrapped__(
@@ -222,6 +227,128 @@ async def test_leaving_or_deleting_the_team_ends_access(make_user) -> None:
         await _readable(owner, added.id)
     with pytest.raises(FileNotOwnedError):
         await _reference(owner, added.file_key)
+
+
+async def _preview(user: User, file_id: int):
+    async with AsyncSessionLocal() as db:
+        return await library_endpoint.get_team_file_text.__wrapped__(
+            request=None, file_id=file_id, db=db, current_user=user
+        )
+
+
+async def test_team_text_tracks_current_membership_and_revision(make_user, monkeypatch):
+    owner, member, outsider = await make_user(), await make_user(), await make_user()
+    team = await _team(owner, member)
+    old = await _add(team, owner, _upload("summary.md"))
+    reads = []
+
+    def download(policy, key):
+        reads.append(key)
+        return b"old" if key == old.file_key else b"new"
+
+    monkeypatch.setattr(file_storage, "download", download)
+    with pytest.raises(LibraryFileNotFoundError):
+        await _preview(outsider, old.id)
+    assert (await _preview(member, old.id)).text == "old"
+    new = await _add(team, owner, _upload("summary.md", replace=True))
+    with pytest.raises(LibraryFileNotFoundError):
+        await _preview(member, old.id)
+    assert (await _preview(owner, new.id)).text == "new"
+    async with AsyncSessionLocal() as db:
+        await team_endpoint.set_team_archive.__wrapped__(
+            request=None, team_id=team, body=TeamArchive(archived=True), db=db, current_user=owner
+        )
+    with pytest.raises(LibraryFileNotFoundError):
+        await _preview(member, new.id)
+    assert reads == [old.file_key, new.file_key]
+
+
+async def test_team_xml_checks_exports_before_replacing_and_keeps_other_xml(make_user, monkeypatch):
+    owner = await make_user()
+    team = await _team(owner)
+    data = b"<ordinary>ok</ordinary>"
+    monkeypatch.setattr(file_storage, "download", lambda *_: data)
+    original = await _add(team, owner, _upload("terms.XML"))
+    assert (await _preview(owner, original.id)).text == "<ordinary>ok</ordinary>"
+    data = b'<GlossaryInterface NumOfCategory="1"></GlossaryInterface>'
+    with pytest.raises(GlossaryInvalidError):
+        await _add(team, owner, _upload("terms.XML", replace=True))
+    assert (await _readable(owner, original.id)).file_key == original.file_key
+    data = (
+        '<GlossaryInterface NumOfCategory="1">'
+        '<Category CatCode="W" CatName="Water" ChiName="水務" NumOfGlossary="1">'
+        '<Glossary Chi="水壩" Eng="dam"/></Category></GlossaryInterface>'
+    ).encode()
+    replaced = await _add(team, owner, _upload("terms.XML", replace=True))
+    assert replaced.id != original.id and not replaced.is_glossary
+    assert (await _preview(owner, replaced.id)).text == "dam — 水壩"
+
+
+async def test_old_attachment_stays_readable_but_does_not_grant_a_new_reference(make_user):
+    owner, member = await make_user(), await make_user()
+    team = await _team(owner, member)
+    original = await _add(team, owner, _upload())
+    ref = FileRef(team_file_id=original.id, filename=original.filename, file_key=original.file_key)
+    async with AsyncSessionLocal() as db:
+        session = Session(
+            user_id=member.id,
+            model_id="m",
+            tier=Tier.FAST,
+            agent_type=AgentType.FULL,
+            status=SessionStatus.COMPLETE,
+        )
+        db.add(session)
+        await db.flush()
+        assert await bind_session_files(
+            db, session_id=session.id, user_id=member.id, files=[ref]
+        ) == [original.file_key]
+        await db.commit()
+    replaced = await _add(team, owner, _upload(replace=True))
+    async with AsyncSessionLocal() as db:
+        history = await owned_session_file(
+            db, user_id=member.id, session_id=session.id, file_key=ref.file_key
+        )
+        assert history.filename == ref.filename
+        for stale in (ref, ref.model_copy(update={"team_file_id": replaced.id})):
+            with pytest.raises(LibraryFileNotFoundError):
+                await bind_session_files(
+                    db, session_id=session.id, user_id=member.id, files=[stale]
+                )
+        with pytest.raises(FileNotOwnedError):
+            await bind_session_files(
+                db,
+                session_id=session.id,
+                user_id=member.id,
+                files=[ref.model_copy(update={"team_file_id": None})],
+            )
+    await _reference(member, replaced.file_key)
+
+
+async def test_independent_personal_original_is_not_lost_with_team_copy(make_user):
+    owner = await make_user()
+    team = await _team(owner)
+    source = _upload()
+    async with AsyncSessionLocal() as db:
+        personal = await library_files.add(db, owner.id, source)
+        await db.commit()
+    copy = await _add(team, owner, source)
+    async with AsyncSessionLocal() as db:
+        await endpoint.delete_team_file.__wrapped__(
+            request=None, team_id=team, file_id=copy.id, db=db, current_user=owner
+        )
+    assert personal.file_key == copy.file_key
+    await _reference(owner, personal.file_key)
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(LibraryFileNotFoundError):
+            await library_files.add(
+                db,
+                owner.id,
+                LibraryFileSave(
+                    upload=FileRef(
+                        team_file_id=copy.id, filename=copy.filename, file_key=personal.file_key
+                    )
+                ),
+            )
 
 
 async def _listed(user: User, team_id=None) -> list[tuple[int, str]]:

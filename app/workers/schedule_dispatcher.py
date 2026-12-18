@@ -584,12 +584,13 @@ async def _enqueue(
         if reuse:
             schedule.reuse_session_id = session.id
 
-    if reuse:
-        session.share_snapshot_required = True
     run = _settle(db, schedule, occurrence, session_id=session.id)
 
     def stage_turn(turn_id: int) -> None:
         run.turn_id = turn_id
+        # Enqueue reloads the session under lock before staging the turn.
+        if reuse:
+            session.share_snapshot_required = True
 
     await queue_user_message(
         db,

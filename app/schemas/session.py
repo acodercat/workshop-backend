@@ -54,6 +54,18 @@ class MeetingReference(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
 
 
+class TeamSkillPick(BaseModel):
+    """An explicit selection, checked against the catalogue on every send."""
+
+    id: int = Field(gt=0)
+    team_id: UUID
+    name: str = Field(min_length=1, max_length=64)
+    version: str = Field(min_length=64, max_length=64)
+
+
+SkillPick = str | TeamSkillPick
+
+
 class SkillReference(BaseModel):
     """A skill the user picked for a message, kept on the message for the
     conversation to show in place of the ``/name`` its text carries.
@@ -62,6 +74,7 @@ class SkillReference(BaseModel):
 
     name: str
     display_name: str
+    team_skill: TeamSkillPick | None = None
 
 
 class ExpertReference(BaseModel):
@@ -163,6 +176,7 @@ class SessionResponse(BaseModel):
     status: SessionStatus
     tier: Tier
     agent_type: AgentType
+    team_task: bool = False
     project_id: UUID | None
     workspace_id: UUID | None = None
     # The expert the session runs under; never changes.
@@ -195,6 +209,8 @@ class FileRef(BaseModel):
     """
 
     file_key: str = Field(..., min_length=1, max_length=512)
+    # Explicit team selections are checked by row and storage key on every send.
+    team_file_id: int | None = Field(default=None, gt=0)
     filename: str = Field(..., min_length=1, max_length=255)
     # The width of every column a file's type is kept in.
     mime_type: str | None = Field(default=None, max_length=255)
@@ -247,7 +263,7 @@ class MessageInput(BaseModel):
         max_length=settings.max_message_files,
     )
     # Per-turn composer picks; see ``SKILLS_MAX`` for why this is bounded.
-    skills: list[str] = Field(default_factory=list, max_length=SKILLS_MAX)
+    skills: list[SkillPick] = Field(default_factory=list, max_length=SKILLS_MAX)
     # The IANA zone the client is in, for a task the agent schedules on the
     # user's own clock. ``None`` = not reported, or not a zone this
     # deployment can compute with; the agent then has no ``create_schedule``
@@ -372,7 +388,7 @@ class QueuedMessageResponse(BaseModel):
     id: int
     content: str
     files: list[FileRef]
-    skills: list[str]
+    skills: list[SkillPick]
     # Set while the queue is held: the dispatcher declined to send it on,
     # and nothing goes out until the session's next turn starts.
     held_at: datetime | None
@@ -436,6 +452,7 @@ class SessionDetailResponse(BaseModel):
     status: SessionStatus
     tier: Tier
     agent_type: AgentType
+    team_task: bool = False
     project_id: UUID | None
     workspace_id: UUID | None = None
     work_item_id: UUID | None = None

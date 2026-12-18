@@ -515,6 +515,26 @@ class ShareSnapshotChangedError(AppError):
     error_type = "share_snapshot_changed"
 
 
+class TeamTaskProjectError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_task_project"
+
+
+class ShareRecipientsError(AppError):
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "share_recipients"
+
+
+class ShareLoginRequiredError(AppError):
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "share_login_required"
+
+
+class ShareAccessDeniedError(AppError):
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "share_access_denied"
+
+
 class ShareNotFoundError(AppError):
     """No live share behind that token: never created, revoked, or its
     session is gone. One type for all of them, because the visitor's next
@@ -849,12 +869,25 @@ class TeamNotFoundError(AppError):
     error_type = "team_not_found"
 
 
+class TeamArchivedError(TeamNotFoundError):
+    """Only current members can be told that the team is archived."""
+
+    error_type = "team_archived"
+
+
 class TeamPermissionError(AppError):
     """The caller is a member of the team, but their role does not allow
     this. Cleared by an owner giving them a higher role."""
 
     status_code = status.HTTP_403_FORBIDDEN
     error_type = "team_permission"
+
+
+class TeamCreationConflictError(AppError):
+    """An earlier attempt already created a team with different details."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_creation_conflict"
 
 
 class TeamCreationNotAllowedError(AppError):
@@ -947,6 +980,20 @@ class TeamSkillSubmissionNotFoundError(AppError):
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "team_skill_submission_not_found"
+
+
+class TeamSkillChangedError(AppError):
+    """The skill or team selected by the user is no longer available as selected."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_changed"
+
+
+class TeamSkillConflictError(AppError):
+    """One turn cannot use two different bundles for the same command."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "team_skill_conflict"
 
 
 class TeamSkillPendingError(AppError):

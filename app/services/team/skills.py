@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import (
     SkillNotFoundError,
     TeamPermissionError,
+    TeamSkillChangedError,
     TeamSkillNotFoundError,
     TeamSkillPendingError,
     TeamSkillSubmissionLimitError,
@@ -55,11 +56,18 @@ logger = logging.getLogger(__name__)
 # so this bounds the storage one member can fill before anyone reviews.
 MAX_PENDING_PER_TEAM = 50
 
-# How many submissions a list returns, newest first.
+# Pending submissions in the author's active teams are exempt from the history limit.
 _LIST_LIMIT = 100
 
 
-async def submit(db: AsyncSession, member: TeamMember, skill_id: int) -> TeamSkillSubmission:
+async def submit(
+    db: AsyncSession,
+    member: TeamMember,
+    skill_id: int,
+    *,
+    source_version: str | None = None,
+    replace_version: str | None = None,
+) -> TeamSkillSubmission:
     """Put ``skill_id``, one of the member's own live skills, forward for
     their team — approved at once when they are an admin.
 
@@ -77,6 +85,8 @@ async def submit(db: AsyncSession, member: TeamMember, skill_id: int) -> TeamSki
     )
     if skill is None:
         raise SkillNotFoundError("Skill not found.")
+    if source_version is not None and skill.version != source_version:
+        raise TeamSkillChangedError("The submitted skill has changed.")
     if await _pending_named(db, member.team_id, skill.name):
         raise TeamSkillPendingError(f"A submission of {skill.name!r} waits for review.")
     pending = await db.scalar(
@@ -109,21 +119,30 @@ async def submit(db: AsyncSession, member: TeamMember, skill_id: int) -> TeamSki
     db.add(submission)
     try:
         await db.flush()
+        if member.role.allows(TeamRole.ADMIN):
+            await approve(db, member, submission, replace_version=replace_version)
     except BaseException:
         await asyncio.to_thread(discard_bundle, bundle_key)
         raise
-    if member.role.allows(TeamRole.ADMIN):
-        await approve(db, member, submission)
     return submission
 
 
-async def approve(db: AsyncSession, reviewer: TeamMember, submission: TeamSkillSubmission) -> Skill:
+async def approve(
+    db: AsyncSession,
+    reviewer: TeamMember,
+    submission: TeamSkillSubmission,
+    *,
+    replace_version: str | None = None,
+) -> Skill:
     """Put the submission up as the team's skill of its name, replacing the
     one it had in place."""
     _require_pending(submission)
     skill = await db.scalar(
         select(Skill).where(Skill.team_id == submission.team_id, Skill.name == submission.name)
     )
+    current = skill.version if skill is not None and skill.status == SkillStatus.PUBLISHED else None
+    if current != replace_version:
+        raise TeamSkillChangedError("Confirm the current version before replacing it.")
     if skill is None:
         skill = Skill(team_id=submission.team_id, origin=SkillOrigin.TEAM, name=submission.name)
         db.add(skill)
@@ -158,7 +177,7 @@ async def withdraw(db: AsyncSession, member: TeamMember, submission: TeamSkillSu
     return submission.bundle_key
 
 
-async def retire(db: AsyncSession, team_id: uuid.UUID, skill_id: int) -> None:
+async def retire(db: AsyncSession, team_id: uuid.UUID, skill_id: int, version: str) -> None:
     """Take a team skill down. Turns that picked it keep the bundle they
     pinned; new picks no longer find it."""
     skill = await db.scalar(
@@ -170,6 +189,8 @@ async def retire(db: AsyncSession, team_id: uuid.UUID, skill_id: int) -> None:
     )
     if skill is None:
         raise TeamSkillNotFoundError("Team skill not found.")
+    if skill.version != version:
+        raise TeamSkillChangedError("Confirm the current version before retiring it.")
     skill.status = SkillStatus.RETIRED
 
 
@@ -216,9 +237,8 @@ async def list_of_team(
 
 
 async def list_of_user(db: AsyncSession, user: User) -> list[TeamSkillSubmissionResponse]:
-    """The user's submissions to the live teams they are still in, newest
-    first."""
-    rows = await db.execute(
+    """Recent and pending submissions in active teams. Archiving freezes withdrawals."""
+    mine = (
         select(TeamSkillSubmission, Team.name)
         .join(Team, Team.id == TeamSkillSubmission.team_id)
         .where(
@@ -226,7 +246,13 @@ async def list_of_user(db: AsyncSession, user: User) -> list[TeamSkillSubmission
             TeamSkillSubmission.team_id.in_(team_ids_of(user.id)),
         )
         .order_by(TeamSkillSubmission.created_at.desc(), TeamSkillSubmission.id.desc())
-        .limit(_LIST_LIMIT)
+    )
+    recent = mine.with_only_columns(TeamSkillSubmission.id).limit(_LIST_LIMIT)
+    rows = await db.execute(
+        mine.where(
+            (TeamSkillSubmission.status == TeamSkillSubmissionStatus.PENDING)
+            | TeamSkillSubmission.id.in_(recent)
+        )
     )
     return [
         TeamSkillSubmissionResponse.of(

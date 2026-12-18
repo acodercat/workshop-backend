@@ -68,10 +68,8 @@ class QueuedMessage(Base):
         server_default=text("'[]'::jsonb"),
         default=list,
     )
-    # The skill names the composer picked — names, not the snapshot
-    # ``session_turn.skills`` holds: they resolve when the message goes out,
-    # as they would for one sent by hand at that moment.
-    skills: Mapped[list[str]] = mapped_column(
+    # Names or explicit team picks, revalidated when the message is dispatched.
+    skills: Mapped[list[str | dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,
         server_default=text("'[]'::jsonb"),

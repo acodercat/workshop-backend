@@ -135,17 +135,9 @@ class SessionTurn(Base):
         server_default=text("'[]'::jsonb"),
         default=list,
     )
-    # Per-turn skill selection. Each element is a snapshot
-    # ``{"id": int, "name": str, "bundle_key": str}`` taken at enqueue
-    # time so the worker loads the exact bundle the user picked, even
-    # if the row is later mutated (delete / re-upload / a same-named
-    # CUSTOM overriding a platform skill). The ``id`` pins the lineage;
-    # the ``bundle_key`` pins the bytes; ``name`` is kept for log /
-    # reminder display so we don't need an extra JOIN to render the
-    # LLM-facing message.
-    #
-    # A collection (0..N): NOT NULL DEFAULT '[]' so "no skills" is the
-    # empty array, never NULL — readers iterate without a null-guard.
+    # A snapshot per selected command, in request order. The worker checks
+    # access by id and uses the paired description and bundle_key. Explicit
+    # team selections also carry team_id and version for conflict checks.
     skills: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,

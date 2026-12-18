@@ -30,7 +30,7 @@ from app.api.uploads import multipart, read_capped, upload_request_body, uploade
 from app.auth import authenticate_and_get_user
 from app.models.queued_message import QueuedMessage
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
-from app.models.skill import Skill, SkillStatus
+from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.skill_category import SkillCategory
 from app.models.team import Team
 from app.models.user import User
@@ -82,6 +82,7 @@ def _to_response(
         icon=skill.icon,
         team_id=skill.team_id,
         team_name=team_name,
+        version=skill.version if skill.origin in (SkillOrigin.TEAM, SkillOrigin.CUSTOM) else None,
         created_at=skill.created_at,
         updated_at=skill.updated_at,
     )

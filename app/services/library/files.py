@@ -328,7 +328,11 @@ async def add(
     (file.size_bytes,) = await file_storage.confirmed_sizes(
         file_storage.SESSION_FILE_POLICY, [file.file_key]
     )
-    parsed = None if member is not None else await glossary.read(file)
+    # The same e-Glossary checks apply before any replacement. Only a
+    # personal upload contributes terms to the user's translation tools.
+    parsed = await glossary.read(file)
+    if member is not None:
+        parsed = None
     shelf = _shelf(user_id, file.team_id)
     if body.keep_both:
         file.filename = await _name_beside(db, shelf, file.filename)

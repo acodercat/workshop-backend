@@ -1044,6 +1044,7 @@ def _session_row(**overrides):
         "user_id": 42,
         "title": "Summarise today's news",
         "status": SessionStatus.RUNNING,
+        "team_task": False,
         "tier": Tier.FAST,
         "agent_type": AgentType.FULL,
         "project_id": None,

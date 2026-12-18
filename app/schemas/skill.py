@@ -39,6 +39,7 @@ class SkillResponse(BaseModel):
     # The team a ``TEAM`` skill belongs to; ``None`` for every other origin.
     team_id: UUID | None
     team_name: str | None
+    version: str | None = None
     created_at: datetime
     updated_at: datetime
 

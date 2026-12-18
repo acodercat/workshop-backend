@@ -21,7 +21,12 @@ from app.models.team_skill_submission import TeamSkillSubmission, TeamSkillSubmi
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.file import DownloadUrlResponse
-from app.schemas.team import TeamSkillReject, TeamSkillSubmissionResponse, TeamSkillSubmit
+from app.schemas.team import (
+    TeamSkillApproval,
+    TeamSkillReject,
+    TeamSkillSubmissionResponse,
+    TeamSkillSubmit,
+)
 from app.services.skill_download import skill_download_url
 from app.services.team import access as team_access, skills as team_skills
 
@@ -44,7 +49,13 @@ async def submit_team_skill(
     team, member = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, for_update=True
     )
-    submission = await team_skills.submit(db, member, body.skill_id)
+    submission = await team_skills.submit(
+        db,
+        member,
+        body.skill_id,
+        source_version=body.source_version,
+        replace_version=body.replace_version,
+    )
     await db.commit()
     await db.refresh(submission)
     return TeamSkillSubmissionResponse.of(
@@ -72,8 +83,7 @@ async def list_my_skill_submissions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> list[TeamSkillSubmissionResponse]:
-    """The caller's submissions to the teams they are in, newest first: what
-    became of each, and why one was rejected."""
+    """The caller's pending and recent submissions to their active teams, newest first."""
     return await team_skills.list_of_user(db, current_user)
 
 
@@ -97,6 +107,7 @@ async def approve_team_skill_submission(
     request: Request,
     team_id: uuid.UUID,
     submission_id: int,
+    body: TeamSkillApproval | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> TeamSkillSubmissionResponse:
@@ -106,7 +117,9 @@ async def approve_team_skill_submission(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN, for_update=True
     )
     submission = await team_skills.get_submission(db, member, submission_id)
-    await team_skills.approve(db, member, submission)
+    await team_skills.approve(
+        db, member, submission, replace_version=body.replace_version if body else None
+    )
     return await _reviewed(db, team.name, submission, current_user.id)
 
 
@@ -159,6 +172,7 @@ async def retire_team_skill(
     request: Request,
     team_id: uuid.UUID,
     skill_id: int,
+    version: str = Query(min_length=64, max_length=64),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
@@ -167,7 +181,7 @@ async def retire_team_skill(
     await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.ADMIN, for_update=True
     )
-    await team_skills.retire(db, team_id, skill_id)
+    await team_skills.retire(db, team_id, skill_id, version)
     await db.commit()
 
 

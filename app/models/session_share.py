@@ -1,4 +1,4 @@
-"""SessionShare — public read-only share link for a session.
+"""SessionShare — read-only share link for a session.
 
 One row = one share link. ``token`` is the URL-safe identifier that the
 share recipient pastes into their browser; ``password_hash`` (when
@@ -89,3 +89,15 @@ class SessionShare(Base):
 
     def __repr__(self) -> str:
         return f"<SessionShare(id={self.id}, session_id={self.session_id})>"
+
+
+class SessionShareRecipient(Base):
+    """Account grants expire with the link. An email change never transfers access."""
+
+    __tablename__ = "session_share_recipient"
+    share_id: Mapped[int] = mapped_column(
+        ForeignKey("session_share.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), primary_key=True, index=True
+    )

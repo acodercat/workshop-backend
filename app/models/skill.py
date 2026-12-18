@@ -32,6 +32,7 @@ rides along unasked. The worker holds that rule in one place
 (``agent_worker.infra.skill_repository``).
 """
 
+import hashlib
 import uuid
 from datetime import datetime
 from enum import StrEnum
@@ -153,6 +154,12 @@ class Skill(Base):
         JSONB(none_as_null=True),
         nullable=True,
     )
+
+    @property
+    def version(self) -> str:
+        """Opaque identity of the immutable bundle. A replacement reuses the row id."""
+        return hashlib.sha256(self.bundle_key.encode()).hexdigest()
+
     bundle_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # Deliberately no default, in either layer. A new ``CUSTOM`` row is

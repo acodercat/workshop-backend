@@ -141,6 +141,9 @@ class Session(Base):
     # ``WHERE session_id=? AND status<>'TERMINATED' ORDER BY created_at
     # DESC LIMIT 1`` (worker's ``claim_next_turn`` does exactly that).
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # A new, standalone task started with an explicit team skill. It stays
+    # personal after changes to team membership or the original skill.
+    team_task: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     # The project the session belongs to, or NULL. Never points at a
     # soft-deleted project: deleting one moves its sessions out (see
     # ``app/models/project.py``). ``SET NULL`` only matters when a user's
@@ -287,6 +290,7 @@ class Session(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("NOT team_task OR project_id IS NULL", name="ck_session_team_task_private"),
         # Backs the public ``GET /sessions`` (a user's own list: filter
         # by user_id, ORDER BY updated_at DESC). Postgres does not
         # auto-index foreign keys, so without this both the page query

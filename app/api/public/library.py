@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import file_kind_filter, get_db
 from app.auth import authenticate_and_get_user
 from app.common.pagination import paginate
+from app.errors import LibraryFileNotFoundError
 from app.models.library_file import LibraryFileOrigin
 from app.models.user import User
 from app.rate_limit import limiter
@@ -32,9 +33,11 @@ from app.schemas.library import (
     LibraryFileResponse,
     LibraryOriginFilter,
     TeamFileResponse,
+    TeamFileText,
 )
 from app.services import file_storage
 from app.services.library import files as library_files
+from app.services.library.text import read_team_text
 from config import settings
 
 router = APIRouter(tags=["library"])
@@ -190,6 +193,22 @@ async def rename_library_file(
     await db.commit()
     await db.refresh(file)
     return LibraryFileResponse.model_validate(file)
+
+
+@router.get("/library/files/{file_id}/text")
+@limiter.limit("30/minute")
+async def get_team_file_text(
+    request: Request,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> TeamFileText:
+    """Read the current team's file. Replacement creates a new library id."""
+    file = await library_files.get_readable(db, current_user.id, file_id)
+    if file.team_id is None:
+        raise LibraryFileNotFoundError("Not a team file.")
+    await db.commit()  # Don't hold a connection during conversion.
+    return await read_team_text(file)
 
 
 @router.get("/library/files/{file_id}/download-url", response_model=DownloadUrlResponse)

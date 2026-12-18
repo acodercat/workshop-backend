@@ -29,6 +29,7 @@ from app.schemas.session import (
     QUEUED_MESSAGES_MAX,
     QueuedMessageCreate,
     QueuedMessageOrder,
+    TeamSkillPick,
 )
 from app.services.session import message_queue
 from app.services.session.message_queue import (
@@ -94,6 +95,16 @@ class TestDispatch:
         assert [file.file_key for file in kwargs["files"]] == ["u/1/a.txt"]
         assert kwargs["skills"] == ["pdf"]
         assert kwargs["timezone"] == "Asia/Tokyo"
+
+    async def test_json_team_picks_are_restored_before_dispatch(self, monkeypatch) -> None:
+        sent = AsyncMock()
+        monkeypatch.setattr(message_queue, "queue_user_message", sent)
+        pick = TeamSkillPick(id=42, team_id=uuid4(), name="pdf", version="f" * 64)
+        queued = _queued(1, skills=[pick.model_dump(mode="json")])
+        await dispatch_queued_message(
+            MagicMock(delete=AsyncMock()), "redis", SimpleNamespace(id=uuid4()), queued
+        )
+        assert sent.await_args.kwargs["skills"] == [pick]
 
     async def test_goes_out_under_the_thinking_effort_it_was_queued_with(self, monkeypatch) -> None:
         sent = AsyncMock()
@@ -406,6 +417,7 @@ class TestSteer:
     ) -> MagicMock:
         db = _endpoint_db(monkeypatch, status=SessionStatus.RUNNING, queue=[])
         db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: open_turn_id))
+        db.scalars = AsyncMock(return_value=[])
         monkeypatch.setattr(endpoint, "_queued_message_or_404", AsyncMock(return_value=queued))
         self.resolve_skills = AsyncMock(return_value=[_PDF_SNAPSHOT] if queued.skills else [])
         monkeypatch.setattr(message_queue, "filter_invokable_skills", self.resolve_skills)
@@ -418,6 +430,11 @@ class TestSteer:
             current_user=SimpleNamespace(id=7),
         )
         return db
+
+    async def test_team_picks_are_rechecked_when_steering(self, monkeypatch) -> None:
+        pick = TeamSkillPick(id=42, team_id=uuid4(), name="pdf", version="e" * 64)
+        await self._steer(monkeypatch, _queued(1, skills=[pick.model_dump(mode="json")]))
+        assert self.resolve_skills.await_args.args[2] == [pick]
 
     async def test_a_text_message_steers_the_open_turn(self, monkeypatch) -> None:
         queued = _queued(1)

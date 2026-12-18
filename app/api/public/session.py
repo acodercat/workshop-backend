@@ -41,6 +41,7 @@ from app.auth import (
     authenticate_for_streaming,
     get_password_hash,
 )
+from app.common.email import normalize_email
 from app.common.file_kind import file_kind_case
 from app.common.filenames import InvalidFilenameError, filename_from_key
 from app.common.pagination import paginate
@@ -56,7 +57,9 @@ from app.errors import (
     SessionHasExpertError,
     SessionIdleError,
     SessionNotFoundError,
+    ShareRecipientsError,
     ShareSnapshotChangedError,
+    TeamTaskProjectError,
 )
 from app.models.library_file import LibraryFile
 from app.models.mcp_server import MCPServer
@@ -68,7 +71,7 @@ from app.models.project_member import ProjectMember, ProjectRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort
 from app.models.session_files import SessionFile, SessionFileOrigin
-from app.models.session_share import SessionShare
+from app.models.session_share import SessionShare, SessionShareRecipient
 from app.models.session_site import SessionSite
 from app.models.session_turn import TerminationReason
 from app.models.user import User
@@ -136,7 +139,7 @@ from app.services.session import (
     stream_events,
     upgrade_agent_type,
 )
-from app.services.session.enqueue import bind_session_files
+from app.services.session.enqueue import bind_session_files, resolve_team_picks
 from app.services.session.files import (
     assert_file_belongs_to_session,
     assert_upload_quota,
@@ -149,6 +152,7 @@ from app.services.session.message_queue import (
     steer_open_turn,
     waiting,
 )
+from app.services.team.members import accounts_by_email
 from app.services.user import publish_session_status, publish_session_update
 from config import settings
 
@@ -964,6 +968,7 @@ async def get_session(
         agent_type=session.agent_type,
         project_id=session.project_id,
         workspace_id=session.workspace_id if own else None,
+        team_task=session.team_task,
         expert_id=session.expert_id,
         connectors=await session_connectors.configured_ids(db, session_id) if own else [],
         mail_accounts=(await session_mail_accounts.configured_ids(db, session_id) if own else []),
@@ -1035,6 +1040,8 @@ async def update_session(
         session.title = body.title
     if moving and session.project_id != body.project_id:
         if target is not None:
+            if session.team_task:
+                raise TeamTaskProjectError("A team task cannot inherit project readers.")
             # The agent reads a project's files from its sandbox.
             upgrade_agent_type(session, AgentType.FULL)
             target.updated_at = func.now()
@@ -1371,6 +1378,7 @@ async def create_queued_message(
         raise SessionIdleError("Nothing in this session to wait for.")
     if len(queue) >= QUEUED_MESSAGES_MAX:
         raise QueuedMessageLimitError(QUEUED_MESSAGES_MAX)
+    await resolve_team_picks(db, current_user.id, body.skills)
     # Bound now, as a sent message's are: the queue can wait for days, and the
     # orphan rule reaps an unbound upload after one.
     bound_keys = await bind_session_files(
@@ -1381,7 +1389,9 @@ async def create_queued_message(
         position=queue[-1].position + 1 if queue else 0,
         content=body.content,
         files=[file_ref.model_dump() for file_ref in body.files],
-        skills=body.skills,
+        skills=[
+            item if isinstance(item, str) else item.model_dump(mode="json") for item in body.skills
+        ],
         timezone=body.timezone,
         locale=normalize_locale(locale),
         thinking_effort=_turn_effort(body, session),
@@ -1702,10 +1712,7 @@ async def generate_session_title(
 
 #
 # Singleton sub-resource of the session: one share per session.
-# Public-side read access for share recipients lives in
-# :mod:`app.api.public.share`; the two surfaces deliberately don't
-# overlap on auth (user JWTs are rejected on the public path, share-
-# view tokens are rejected here).
+# Read-only recipient access is checked in app.api.public.share.
 
 
 @router.post(
@@ -1732,6 +1739,18 @@ async def create_share(
     """
     password_hash = await get_password_hash(body.password) if body.password else None
     session = await _get_or_404(db, session_id, current_user.id, for_update=True)
+
+    recipients: dict[str, int] = {}
+    if session.team_task:
+        if not body.recipient_emails or body.password is not None:
+            raise ShareRecipientsError("Team tasks require specific accounts.")
+        matches = await accounts_by_email(db, body.recipient_emails)
+        for email, users in matches.items():
+            if len(users) != 1 or users[0].id == current_user.id:
+                raise ShareRecipientsError("Each address must name one other active account.")
+            recipients[email] = users[0].id
+    elif body.recipient_emails:
+        raise ShareRecipientsError("This session does not use account sharing.")
 
     share = SessionShare(
         session_id=session.id,
@@ -1764,13 +1783,39 @@ async def create_share(
                 raise ShareSnapshotChangedError("The share changed while saving the snapshot.")
         previous_files = await sharing.remove_share(db, session_id)
         db.add(share)
+        if recipients:
+            await db.flush()
+            db.add_all(
+                SessionShareRecipient(share_id=share.id, user_id=uid) for uid in recipients.values()
+            )
         await db.commit()
     except BaseException:
         await db.rollback()
         await sharing.discard_snapshot_files(copies)
         raise
     await sharing.discard_snapshot_files(previous_files)
-    return ShareResponse.model_validate(share)
+    return ShareResponse.model_validate(share).model_copy(
+        update={"recipient_emails": sorted(recipients)}
+    )
+
+
+async def _owner_share(db: AsyncSession, session: Session) -> tuple[ShareResponse | None, bool]:
+    """The current owner-visible link and whether a live link was revoked."""
+    stmt = select(SessionShare).where(SessionShare.session_id == session.id)
+    share = (await db.execute(stmt)).scalar_one_or_none()
+    if share is None:
+        return None, False
+    if session.share_snapshot_required and not share.is_snapshot:
+        return None, True
+    response = ShareResponse.model_validate(share)
+    if session.team_task:
+        emails = await db.scalars(
+            select(User.email)
+            .join(SessionShareRecipient, User.id == SessionShareRecipient.user_id)
+            .where(SessionShareRecipient.share_id == share.id)
+        )
+        response.recipient_emails = sorted({normalize_email(email) for email in emails if email})
+    return response, False
 
 
 @router.get("/sessions/{session_id}/share/settings")
@@ -1781,12 +1826,13 @@ async def get_share_settings(
 ) -> ShareSettings:
     """The owner confirms this message boundary; it never selects the policy."""
     session = await _get_or_404(db, session_id, current_user.id)
-    share = await db.scalar(select(SessionShare).where(SessionShare.session_id == session_id))
+    share, revoked = await _owner_share(db, session)
     required = session.share_snapshot_required
-    revoked = required and share is not None and not share.is_snapshot
     latest = await sharing.latest_message_id(db, session_id) if required else None
     return ShareSettings(
-        share=ShareResponse.model_validate(share) if share is not None and not revoked else None,
+        team_task=session.team_task,
+        in_project=session.project_id is not None,
+        share=share,
         snapshot_required=required,
         latest_message_id=str(latest) if latest is not None else None,
         status=session.status,
@@ -1803,12 +1849,8 @@ async def get_session_share(
     """Return the session's current share, or ``null`` if there isn't one —
     a session never shared is a normal state for its owner, not an error."""
     session = await _get_or_404(db, session_id, current_user.id)
-
-    stmt = select(SessionShare).where(SessionShare.session_id == session_id)
-    share = (await db.execute(stmt)).scalar_one_or_none()
-    if share is None or (session.share_snapshot_required and not share.is_snapshot):
-        return None
-    return ShareResponse.model_validate(share)
+    share, _ = await _owner_share(db, session)
+    return share
 
 
 @router.delete(

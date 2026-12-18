@@ -10,7 +10,7 @@ import uuid
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import TeamNotFoundError, TeamPermissionError
+from app.errors import TeamArchivedError, TeamNotFoundError, TeamPermissionError
 from app.models.library_file import LibraryFile
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
@@ -23,6 +23,7 @@ async def require_team(
     team_id: uuid.UUID,
     role: TeamRole = TeamRole.MEMBER,
     for_update: bool = False,
+    include_archived: bool = False,
 ) -> tuple[Team, TeamMember]:
     """A live team the caller is a member of, with their membership.
 
@@ -41,7 +42,7 @@ async def require_team(
         .where(Team.id == team_id, Team.deleted_at.is_(None), TeamMember.user_id == user_id)
     )
     if for_update:
-        query = query.with_for_update(of=Team)
+        query = query.with_for_update(of=Team).execution_options(populate_existing=True)
     row = (await db.execute(query)).one_or_none()
     if row is None:
         raise TeamNotFoundError("Team not found.")
@@ -57,6 +58,8 @@ async def require_team(
         )
         if member is None:
             raise TeamNotFoundError("Team not found.")
+    if team.archived_at is not None and not include_archived:
+        raise TeamArchivedError("Team is archived.")
     if not member.role.allows(role):
         raise TeamPermissionError(f"This needs the {role} role in the team.")
     return team, member
@@ -68,7 +71,7 @@ def team_ids_of(user_id: int) -> Select[tuple[uuid.UUID]]:
     return (
         select(TeamMember.team_id)
         .join(Team, Team.id == TeamMember.team_id)
-        .where(TeamMember.user_id == user_id, Team.deleted_at.is_(None))
+        .where(TeamMember.user_id == user_id, Team.deleted_at.is_(None), Team.archived_at.is_(None))
     )
 
 

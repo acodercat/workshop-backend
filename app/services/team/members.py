@@ -104,21 +104,18 @@ async def require_member(
     return member, user
 
 
-async def _accounts_by_email(db: AsyncSession, emails: list[str]) -> dict[str, User]:
-    """The active account each address (normalized: lower case) names,
-    matched ignoring case; an address no account has is left out. Where
-    more than one account has an address — a row from before sign-in was
-    federated, say — the one signed in most recently is meant."""
+async def accounts_by_email(db: AsyncSession, emails: list[str]) -> dict[str, list[User]]:
+    """All active matches, keyed by normalized address in input order."""
+    matches: dict[str, list[User]] = {email: [] for email in emails}
+    if not matches:
+        return matches
     address = func.lower(User.email)
     rows = await db.execute(
-        select(address, User)
-        .where(address.in_(emails), User.status == UserStatus.ACTIVE)
-        .order_by(User.last_login_at.desc().nulls_last(), User.id.desc())
+        select(address, User).where(address.in_(matches.keys()), User.status == UserStatus.ACTIVE)
     )
-    accounts: dict[str, User] = {}
     for email, user in rows.tuples():
-        accounts.setdefault(email, user)
-    return accounts
+        matches[email].append(user)
+    return matches
 
 
 async def _role_of(db: AsyncSession, team_id: uuid.UUID, user_id: int) -> TeamRole | None:
@@ -127,15 +124,17 @@ async def _role_of(db: AsyncSession, team_id: uuid.UUID, user_id: int) -> TeamRo
     )
 
 
-async def _roles_in(
-    db: AsyncSession, team_id: uuid.UUID, user_ids: list[int]
-) -> dict[int, TeamRole]:
+async def _accounts_and_roles(
+    db: AsyncSession, team_id: uuid.UUID, emails: list[str]
+) -> tuple[dict[str, list[User]], dict[int, TeamRole]]:
+    matches = await accounts_by_email(db, emails)
+    user_ids = [users[0].id for users in matches.values() if len(users) == 1]
     rows = await db.execute(
         select(TeamMember.user_id, TeamMember.role).where(
             TeamMember.team_id == team_id, TeamMember.user_id.in_(user_ids)
         )
     )
-    return dict(rows.tuples().all())
+    return matches, dict(rows.tuples().all())
 
 
 async def check_emails(
@@ -144,14 +143,16 @@ async def check_emails(
     """Each address (normalized), in order: whether an account has it and
     its role in the team. Only exact addresses match, so this cannot list
     accounts."""
-    accounts = await _accounts_by_email(db, emails)
-    roles = await _roles_in(db, team_id, [user.id for user in accounts.values()])
-    candidates = []
-    for email in emails:
-        user = accounts.get(email)
-        role = roles.get(user.id) if user else None
-        candidates.append(TeamCandidate(email=email, has_account=user is not None, role=role))
-    return candidates
+    matches, roles = await _accounts_and_roles(db, team_id, emails)
+    return [
+        TeamCandidate(
+            email=email,
+            has_account=len(users) == 1,
+            ambiguous=len(users) > 1,
+            role=roles.get(users[0].id) if len(users) == 1 else None,
+        )
+        for email, users in matches.items()
+    ]
 
 
 async def _join(db: AsyncSession, team_id: uuid.UUID, user_id: int, role: TeamRole) -> TeamMember:
@@ -172,15 +173,16 @@ async def add_by_emails(
     """Add the accounts these addresses (normalized) name, with ``role``,
     and return them in the addresses' order.
 
-    An address no account has, or whose account is already in (keeping its
-    role), is skipped: the owner checked the list just before, and anything
-    that changed since is shown by what comes back. Raises
+    Recheck each address under the team lock. Skip existing members and
+    addresses without exactly one active account, even if the earlier check
+    found one. Raises
     :class:`~app.errors.TeamMemberLimitError`, adding nobody, when they
     would not all fit.
     """
-    accounts = await _accounts_by_email(db, emails)
-    roles = await _roles_in(db, team_id, [user.id for user in accounts.values()])
-    joining = [user for email in emails if (user := accounts.get(email)) and user.id not in roles]
+    matches, roles = await _accounts_and_roles(db, team_id, emails)
+    joining = [
+        users[0] for users in matches.values() if len(users) == 1 and users[0].id not in roles
+    ]
     if await count(db, team_id) + len(joining) > MAX_MEMBERS_PER_TEAM:
         raise TeamMemberLimitError(MAX_MEMBERS_PER_TEAM)
     members = [TeamMember(team_id=team_id, user_id=user.id, role=role) for user in joining]
@@ -321,7 +323,11 @@ async def _usable_invitation(
     query = (
         select(TeamInvitation, Team)
         .join(Team, Team.id == TeamInvitation.team_id)
-        .where(TeamInvitation.token_hash == _token_hash(token), Team.deleted_at.is_(None))
+        .where(
+            TeamInvitation.token_hash == _token_hash(token),
+            Team.deleted_at.is_(None),
+            Team.archived_at.is_(None),
+        )
     )
     if for_update:
         query = query.with_for_update(of=(Team, TeamInvitation))

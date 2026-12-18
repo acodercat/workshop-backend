@@ -39,6 +39,7 @@ def _session(effort: str | None) -> Session:
         pinned_at=None,
         im_platform=None,
         mail_conversation=False,
+        team_task=False,
     )
 
 

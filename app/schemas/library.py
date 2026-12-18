@@ -103,6 +103,11 @@ class LibraryFileResponse(BaseModel):
         return response
 
 
+class TeamFileText(BaseModel):
+    status: Literal["ready", "empty", "failed", "original_only"]
+    text: str = ""
+
+
 class TeamFileResponse(LibraryFileResponse):
     """A file in a team's library: the team, who added it, and whether that
     is the caller — who may change it, as the team's admins may."""

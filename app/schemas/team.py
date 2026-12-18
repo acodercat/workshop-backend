@@ -2,10 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from app.common.email import NormalizedEmail
 from app.common.text import printable
@@ -36,6 +36,8 @@ class TeamCreate(BaseModel):
     """Body of ``POST /api/teams``."""
 
     name: str = Field(..., min_length=1, max_length=TEAM_NAME_MAX_LENGTH)
+    emails: list[NormalizedEmail] = Field(default_factory=list, max_length=500)
+    request_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     _check_name = field_validator("name")(_checked_name)
 
@@ -55,6 +57,16 @@ class TeamResponse(BaseModel):
     role: TeamRole
     member_count: int
     created_at: datetime
+
+
+class TeamCreated(TeamResponse):
+    archived: bool
+    unmatched_emails: list[str]
+    ambiguous_emails: list[str]
+
+
+class TeamArchive(BaseModel):
+    archived: bool
 
 
 class TeamListItem(TeamResponse):
@@ -104,14 +116,21 @@ class TeamMembersAdd(BaseModel):
     emails: TeamEmails
     role: JoiningRole = TeamRole.MEMBER
 
+    @model_validator(mode="after")
+    def _only_one_admin_at_a_time(self) -> Self:
+        if self.role is TeamRole.ADMIN and len(self.emails) > 1:
+            raise ValueError("An administrator must be added individually.")
+        return self
+
 
 class TeamCandidate(BaseModel):
-    """One checked address: whether an account has it, and that account's
+    """One checked address: whether it uniquely identifies an account, and its
     role in the team (``None`` if not in it). Every owner of every team may
     check addresses, so no name or avatar is given away."""
 
     email: str
     has_account: bool
+    ambiguous: bool
     role: TeamRole | None
 
 
@@ -125,7 +144,7 @@ class TeamInvitationStatus(StrEnum):
 
 
 class TeamInvitationCreate(BaseModel):
-    role: JoiningRole = TeamRole.MEMBER
+    role: Literal[TeamRole.MEMBER] = TeamRole.MEMBER
 
 
 class TeamInvitationResponse(BaseModel):
@@ -177,11 +196,17 @@ class TeamMemberUpdate(BaseModel):
     role: TeamRole
 
 
-class TeamSkillSubmit(BaseModel):
+class TeamSkillApproval(BaseModel):
+    # A missing version authorizes a new name only, never an overwrite.
+    replace_version: str | None = Field(default=None, max_length=64)
+
+
+class TeamSkillSubmit(TeamSkillApproval):
     """Body of ``POST /api/teams/{id}/skill-submissions``: one of the
     caller's own skills."""
 
     skill_id: int
+    source_version: str | None = Field(default=None, max_length=64)
 
 
 class TeamSkillReject(BaseModel):
