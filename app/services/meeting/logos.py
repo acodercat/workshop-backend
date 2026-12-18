@@ -13,6 +13,7 @@ SVG is refused to prevent stored XSS.
 """
 
 import asyncio
+import re
 import struct
 import uuid
 import zlib
@@ -178,6 +179,37 @@ def encode_png(width: int, height: int, pixels: bytes, *, channels: int) -> byte
         + chunk(b"IDAT", zlib.compress(bytes(raw), level=6))
         + chunk(b"IEND", b"")
     )
+
+
+# The minutes editor stores an uploaded picture as a Markdown image whose
+# destination is this path. Matching Markdown image syntax (not bare paths
+# in prose) ensures saving retains embedded pictures without rejecting text
+# that merely mentions the URL.
+_MINUTES_IMAGE_LOGO = re.compile(
+    r"!\[[^\]]*\]\(\s*<?/api/meeting-library/logos/"
+    r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+    r">?(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+)
+
+
+def referenced_logo_ids(content: str) -> list[str]:
+    """Logo ids a minutes document embeds as Markdown images, once in order."""
+    seen: list[str] = []
+    for raw_id in _MINUTES_IMAGE_LOGO.findall(content):
+        logo_id = raw_id.lower()
+        if logo_id not in seen:
+            seen.append(logo_id)
+    return seen
+
+
+async def retain_referenced(db: AsyncSession, user_id: int, content: str) -> None:
+    """Keep pictures embedded in ``content`` past the orphan-upload expiry.
+
+    The same retain a header logo gets when it is bound. A picture that is
+    not this user's, or whose upload already expired, refuses the save.
+    """
+    for logo_id in referenced_logo_ids(content):
+        await resolve_and_retain(db, user_id, MinutesLogo(id=logo_id))
 
 
 def _parse_id(logo_id: str) -> uuid.UUID:

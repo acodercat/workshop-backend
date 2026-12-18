@@ -67,6 +67,9 @@ async def save_minutes(
         logo_row, resolved = await logos.resolve_and_retain(db, ctx.user_id, logo)
         new_logo_id = logo_row.id
         new_logo_alignment = resolved.alignment
+    # Pictures the editor embedded. Before Meeting is written, so a missing
+    # upload refuses the save instead of leaving a dead image in the minutes.
+    await logos.retain_referenced(db, ctx.user_id, content)
 
     replaced = await hosted.save_minutes(
         ctx, remote_id, content=content, revision=revision, language=language
