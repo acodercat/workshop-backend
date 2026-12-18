@@ -2,10 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 from app.common.email import NormalizedEmail
 from app.common.text import printable
@@ -73,21 +73,45 @@ class TeamMemberResponse(BaseModel):
     joined_at: datetime
 
 
-class TeamMemberAdd(BaseModel):
-    """Body of ``POST /api/teams/{id}/members``: the account an address
-    names, and the role it joins with."""
+# How many addresses one check or one addition takes. A pasted list longer
+# than this is split by the person, not by the client: the rate limit counts
+# requests, so this is what bounds how many addresses an owner can test.
+MAX_EMAILS_PER_REQUEST = 50
 
-    email: NormalizedEmail
+
+def _unique(emails: list[str]) -> list[str]:
+    return list(dict.fromkeys(emails))
+
+
+TeamEmails = Annotated[
+    list[NormalizedEmail],
+    Field(min_length=1, max_length=MAX_EMAILS_PER_REQUEST),
+    AfterValidator(_unique),
+]
+
+
+class TeamMemberCheck(BaseModel):
+    """Body of ``POST /api/teams/{id}/member-checks``: the addresses to
+    check before adding them."""
+
+    emails: TeamEmails
+
+
+class TeamMembersAdd(BaseModel):
+    """Body of ``POST /api/teams/{id}/members``: the accounts these
+    addresses name, and the role they all join with."""
+
+    emails: TeamEmails
     role: JoiningRole = TeamRole.MEMBER
 
 
 class TeamCandidate(BaseModel):
-    """An address an account has, looked up before adding it. Only that it
-    has one, and its role in the team (``None`` if not in it): every owner
-    of every team may look addresses up, so no name or avatar is given
-    away."""
+    """One checked address: whether an account has it, and that account's
+    role in the team (``None`` if not in it). Every owner of every team may
+    check addresses, so no name or avatar is given away."""
 
     email: str
+    has_account: bool
     role: TeamRole | None
 
 

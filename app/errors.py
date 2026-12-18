@@ -827,28 +827,12 @@ class TeamCreationNotAllowedError(AppError):
     error_type = "team_creation_not_allowed"
 
 
-class TeamMemberExistsError(AppError):
-    """An owner added someone already in the team; their role is left as
-    it is."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_type = "team_member_exists"
-
-
 class TeamMemberNotFoundError(AppError):
     """No member with that user id in the team — the team itself has
     already been resolved as one the caller is a member of."""
 
     status_code = status.HTTP_404_NOT_FOUND
     error_type = "team_member_not_found"
-
-
-class TeamAccountNotFoundError(AppError):
-    """No active account has the address an owner looked up. Cleared by its
-    owner signing up."""
-
-    status_code = status.HTTP_404_NOT_FOUND
-    error_type = "team_account_not_found"
 
 
 class TeamInvitationNotFoundError(AppError):

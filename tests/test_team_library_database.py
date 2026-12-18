@@ -27,7 +27,7 @@ from app.models.team_member import TeamRole
 from app.models.user import User
 from app.schemas.file import FileRef
 from app.schemas.library import LibraryFileRename, LibraryFileSave
-from app.schemas.team import TeamCreate, TeamMemberAdd, TeamMemberUpdate
+from app.schemas.team import TeamCreate, TeamMembersAdd, TeamMemberUpdate
 from app.services import file_storage
 from app.services.library import files as library_files
 from app.services.session.files import assert_files_owned_by
@@ -86,10 +86,10 @@ async def _team(owner: User, *members: User):
         )
     for member in members:
         async with AsyncSessionLocal() as db:
-            await team_endpoint.add_team_member.__wrapped__(
+            await team_endpoint.add_team_members.__wrapped__(
                 request=None,
                 team_id=team.id,
-                body=TeamMemberAdd(email=member.email),
+                body=TeamMembersAdd(emails=[member.email]),
                 db=db,
                 current_user=owner,
             )

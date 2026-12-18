@@ -15,14 +15,13 @@ be left without its one owner.
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.dependencies import get_db
 from app.auth import authenticate_and_get_user
-from app.common.email import NormalizedEmail
 from app.errors import TeamCreationNotAllowedError, TeamLimitError, TeamTransferLimitError
 from app.models.team import Team
 from app.models.team_member import TeamMember, TeamRole
@@ -38,8 +37,9 @@ from app.schemas.team import (
     TeamInvitationResponse,
     TeamInvitationToken,
     TeamListItem,
-    TeamMemberAdd,
+    TeamMemberCheck,
     TeamMemberResponse,
+    TeamMembersAdd,
     TeamMemberUpdate,
     TeamResponse,
     TeamUpdate,
@@ -207,44 +207,44 @@ async def list_team_members(
     return [_seen_by(member, caller) for member in await team_members.list_members(db, team.id)]
 
 
-@router.get("/teams/{team_id}/candidates")
-# Tighter than the rest: every owner of every team may look addresses up,
-# so this bounds how many addresses one account can test.
-@limiter.limit("10/minute;100/hour")
-async def find_team_candidate(
+@router.post("/teams/{team_id}/member-checks")
+# Every owner of every team may check addresses, so this bounds how many one
+# account can test: up to ``MAX_EMAILS_PER_REQUEST`` a request, a thousand an
+# hour — enough to fill a team twice over.
+@limiter.limit("5/minute;20/hour")
+async def check_team_members(
     request: Request,
     team_id: uuid.UUID,
-    email: NormalizedEmail = Query(...),
+    body: TeamMemberCheck,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> TeamCandidate:
-    """Whether an account has ``email``, and its role in the team, checked
-    before adding it. Owners only, an exact address only; 404
-    ``team_account_not_found`` when no account has it."""
+) -> list[TeamCandidate]:
+    """Which of ``emails`` an account has, and their roles in the team,
+    checked before adding them. Owners only, exact addresses only."""
     team, _ = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER
     )
-    return await team_members.find_candidate(db, team.id, email)
+    return await team_members.check_emails(db, team.id, body.emails)
 
 
 @router.post("/teams/{team_id}/members", status_code=status.HTTP_201_CREATED)
-# As tight as looking an address up, since adding answers the same question.
-@limiter.limit("10/minute;100/hour")
-async def add_team_member(
+# As tight as checking, since adding answers the same question.
+@limiter.limit("5/minute;20/hour")
+async def add_team_members(
     request: Request,
     team_id: uuid.UUID,
-    body: TeamMemberAdd,
+    body: TeamMembersAdd,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
-) -> TeamMemberResponse:
-    """Add the account ``email`` names, with ``role`` (a member unless it
-    says admin). Owners only. 404 ``team_account_not_found`` when no
-    account has the address, 409 ``team_member_exists`` for someone already
-    in, 403 ``team_member_limit`` for a full team."""
+) -> list[TeamMemberResponse]:
+    """Add the accounts ``emails`` name, all with ``role`` (members unless
+    it says admin), and return the ones added. Owners only. An address with
+    no account, or whose account is already in, is skipped; 403
+    ``team_member_limit``, adding nobody, when they would not all fit."""
     team, _ = await team_access.require_team(
         db, user_id=current_user.id, team_id=team_id, role=TeamRole.OWNER, for_update=True
     )
-    added = await team_members.add_by_email(db, team.id, body.email, body.role)
+    added = await team_members.add_by_emails(db, team.id, body.emails, body.role)
     await db.commit()
     return added
 

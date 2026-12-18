@@ -17,11 +17,9 @@ from sqlalchemy import select, update
 from app.api.public import team as endpoint
 from app.database import AsyncSessionLocal
 from app.errors import (
-    TeamAccountNotFoundError,
     TeamInvitationInvalidError,
     TeamInvitationLimitError,
     TeamLastOwnerError,
-    TeamMemberExistsError,
     TeamMemberLimitError,
     TeamNotFoundError,
     TeamPermissionError,
@@ -34,7 +32,8 @@ from app.schemas.team import (
     TeamInvitationCreate,
     TeamInvitationStatus,
     TeamInvitationToken,
-    TeamMemberAdd,
+    TeamMemberCheck,
+    TeamMembersAdd,
     TeamMemberUpdate,
 )
 from app.services.team import members as team_members
@@ -73,12 +72,12 @@ def _address(local: str) -> str:
     return f"{local}-{_RUN}@example.com"
 
 
-async def _add(owner: User, team_id, email: str, role: TeamRole = TeamRole.MEMBER):
+async def _add(owner: User, team_id, *emails: str, role: TeamRole = TeamRole.MEMBER):
     async with AsyncSessionLocal() as db:
-        return await endpoint.add_team_member.__wrapped__(
+        return await endpoint.add_team_members.__wrapped__(
             request=None,
             team_id=team_id,
-            body=TeamMemberAdd(email=email, role=role),
+            body=TeamMembersAdd(emails=list(emails), role=role),
             db=db,
             current_user=owner,
         )
@@ -90,8 +89,8 @@ async def _create(owner: User, name: str = "Policy", emails: list[str] | None = 
         team = await endpoint.create_team.__wrapped__(
             request=None, body=TeamCreate(name=name), db=db, current_user=owner
         )
-    for email in emails or []:
-        await _add(owner, team.id, email)
+    if emails:
+        await _add(owner, team.id, *emails)
     return team
 
 
@@ -109,15 +108,13 @@ async def test_an_address_adds_its_active_account_once(make_user) -> None:
     await make_user(_address("gone"), status=UserStatus.DISABLED)
     created = await _create(owner)
 
-    added = await _add(owner, created.id, _address("ann"))
+    [added] = await _add(owner, created.id, _address("ann"))
 
     assert (added.user_id, added.role) == (ann.id, TeamRole.MEMBER)
-    with pytest.raises(TeamMemberExistsError):
-        await _add(owner, created.id, _address("ann"))
-    # A disabled account is not one to add.
-    for missing in (_address("gone"), _address("nobody")):
-        with pytest.raises(TeamAccountNotFoundError):
-            await _add(owner, created.id, missing)
+    # Already in, a disabled account and no account are skipped, not errors.
+    assert (
+        await _add(owner, created.id, _address("ann"), _address("gone"), _address("nobody")) == []
+    )
 
 
 async def test_of_two_accounts_with_one_address_the_latest_sign_in_is_meant(make_user) -> None:
@@ -127,7 +124,7 @@ async def test_of_two_accounts_with_one_address_the_latest_sign_in_is_meant(make
     recent = await make_user(_address("twin"), last_login_at=now)
     created = await _create(owner)
 
-    added = await _add(owner, created.id, _address("twin"))
+    [added] = await _add(owner, created.id, _address("twin"))
 
     assert added.user_id == recent.id
 
@@ -196,29 +193,36 @@ async def test_only_an_owner_adds_members(make_user) -> None:
         await _add(di, created.id, _address("ed"))
 
 
-async def _find(caller: User, team_id, email: str):
+async def _check(caller: User, team_id, *emails: str):
     async with AsyncSessionLocal() as db:
-        return await endpoint.find_team_candidate.__wrapped__(
-            request=None, team_id=team_id, email=email, db=db, current_user=caller
+        return await endpoint.check_team_members.__wrapped__(
+            request=None,
+            team_id=team_id,
+            body=TeamMemberCheck(emails=list(emails)),
+            db=db,
+            current_user=caller,
         )
 
 
-async def test_an_owner_looks_an_account_up_by_its_exact_address(make_user) -> None:
+async def test_an_owner_checks_addresses_exactly_and_in_order(make_user) -> None:
     owner = await make_user(_address("owner9"))
     await make_user(_address("kim"))
     lou = await make_user(_address("lou"))
     created = await _create(owner, emails=[_address("lou")])
 
-    found = await _find(owner, created.id, _address("kim"))
-    # Only that an account has it: no name or avatar to collect.
-    assert found.model_dump() == {"email": _address("kim"), "role": None}
-    assert (await _find(owner, created.id, _address("lou"))).role is TeamRole.MEMBER
-    with pytest.raises(TeamAccountNotFoundError):
-        await _find(owner, created.id, _address("nobody"))
-    with pytest.raises(TeamAccountNotFoundError):
-        await _find(owner, created.id, _address("ki"))
+    checked = await _check(
+        owner, created.id, _address("nobody"), _address("KIM"), _address("lou"), _address("ki")
+    )
+
+    # Only whether an account has it: no name or avatar to collect.
+    assert [candidate.model_dump() for candidate in checked] == [
+        {"email": _address("nobody"), "has_account": False, "role": None},
+        {"email": _address("kim"), "has_account": True, "role": None},
+        {"email": _address("lou"), "has_account": True, "role": TeamRole.MEMBER},
+        {"email": _address("ki"), "has_account": False, "role": None},
+    ]
     with pytest.raises(TeamPermissionError):
-        await _find(lou, created.id, _address("kim"))
+        await _check(lou, created.id, _address("kim"))
 
 
 async def test_a_member_may_be_added_as_an_admin_and_one_already_in_keeps_their_role(
@@ -229,12 +233,11 @@ async def test_a_member_may_be_added_as_an_admin_and_one_already_in_keeps_their_
     await make_user(_address("ned"))
     created = await _create(owner, emails=[_address("ned")])
 
-    added = await _add(owner, created.id, _address("mo"), TeamRole.ADMIN)
+    added = await _add(owner, created.id, _address("mo"), _address("ned"), role=TeamRole.ADMIN)
 
-    assert (added.user_id, added.role) == (mo.id, TeamRole.ADMIN)
-    with pytest.raises(TeamMemberExistsError):
-        await _add(owner, created.id, _address("ned"), TeamRole.ADMIN)
-    assert (await _find(owner, created.id, _address("ned"))).role is TeamRole.MEMBER
+    assert [(member.user_id, member.role) for member in added] == [(mo.id, TeamRole.ADMIN)]
+    [ned] = await _check(owner, created.id, _address("ned"))
+    assert ned.role is TeamRole.MEMBER
 
 
 async def test_a_full_team_takes_nobody_more(make_user, monkeypatch) -> None:
@@ -248,6 +251,19 @@ async def test_a_full_team_takes_nobody_more(make_user, monkeypatch) -> None:
         await _add(owner, created.id, _address("gus"))
     async with AsyncSessionLocal() as db:
         assert await team_members.count(db, created.id) == 2
+
+
+async def test_a_batch_that_would_not_fit_adds_nobody(make_user, monkeypatch) -> None:
+    owner = await make_user(_address("owner11"))
+    await make_user(_address("hal"))
+    await make_user(_address("ivy"))
+    created = await _create(owner)
+    monkeypatch.setattr(team_members, "MAX_MEMBERS_PER_TEAM", 2)
+
+    with pytest.raises(TeamMemberLimitError):
+        await _add(owner, created.id, _address("hal"), _address("ivy"))
+    async with AsyncSessionLocal() as db:
+        assert await team_members.count(db, created.id) == 1
 
 
 async def test_the_last_owner_cannot_step_down_or_leave(make_user) -> None:

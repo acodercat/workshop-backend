@@ -27,8 +27,9 @@ from app.models.team_invitation import TeamInvitation
 from app.models.team_member import TeamMember, TeamRole
 from app.schemas.team import (
     TeamCreate,
-    TeamMemberAdd,
+    TeamMemberCheck,
     TeamMemberResponse,
+    TeamMembersAdd,
     TeamMemberUpdate,
     TeamUpdate,
 )
@@ -45,18 +46,23 @@ class TestSchemas:
         with pytest.raises(ValidationError):
             TeamUpdate(name=name)
 
-    def test_an_address_is_lower_cased(self) -> None:
-        assert TeamMemberAdd(email="Bo@Example.com").email == "bo@example.com"
+    def test_addresses_are_lower_cased_and_deduplicated_in_order(self) -> None:
+        body = TeamMembersAdd(emails=["Bo@Example.com", "al@example.com", "bo@example.com"])
+        assert body.emails == ["bo@example.com", "al@example.com"]
 
-    def test_an_address_that_is_not_one_is_refused(self) -> None:
+    @pytest.mark.parametrize(
+        "emails", [[], ["not-an-address"], [f"u{n}@example.com" for n in range(51)]]
+    )
+    def test_an_empty_bad_or_oversized_list_is_refused(self, emails: list[str]) -> None:
         with pytest.raises(ValidationError):
-            TeamMemberAdd(email="not-an-address")
+            TeamMemberCheck(emails=emails)
 
     def test_new_members_join_as_members_or_admins_never_owners(self) -> None:
-        assert TeamMemberAdd(email="a@example.com").role is TeamRole.MEMBER
-        assert TeamMemberAdd(email="a@example.com", role="ADMIN").role is TeamRole.ADMIN
+        emails = ["a@example.com"]
+        assert TeamMembersAdd(emails=emails).role is TeamRole.MEMBER
+        assert TeamMembersAdd(emails=emails, role="ADMIN").role is TeamRole.ADMIN
         with pytest.raises(ValidationError):
-            TeamMemberAdd(email="a@example.com", role="OWNER")
+            TeamMembersAdd(emails=emails, role="OWNER")
 
 
 class TestRoles:

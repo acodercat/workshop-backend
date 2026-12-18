@@ -26,7 +26,7 @@ from app.errors import (
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.user import User
 from app.schemas.skill import SkillUpdate
-from app.schemas.team import TeamCreate, TeamMemberAdd, TeamSkillReject, TeamSkillSubmit
+from app.schemas.team import TeamCreate, TeamMembersAdd, TeamSkillReject, TeamSkillSubmit
 from app.services import file_storage
 from app.services.session.enqueue import filter_invokable_skills
 from tests.conftest import requires_database
@@ -113,10 +113,10 @@ async def _team(owner: User, *members: User):
         )
     for member in members:
         async with AsyncSessionLocal() as db:
-            await team_endpoint.add_team_member.__wrapped__(
+            await team_endpoint.add_team_members.__wrapped__(
                 request=None,
                 team_id=team.id,
-                body=TeamMemberAdd(email=member.email),
+                body=TeamMembersAdd(emails=[member.email]),
                 db=db,
                 current_user=owner,
             )
