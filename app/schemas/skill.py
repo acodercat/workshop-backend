@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.file import SessionFileRef
+
 
 class SkillResponse(BaseModel):
     """One row of the user's skill list rendered for the picker.
@@ -42,6 +44,18 @@ class SkillResponse(BaseModel):
     version: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class SkillFromSessionFile(BaseModel):
+    """Body of ``POST /api/skills/from-session-file`` — a skill bundle the
+    agent delivered in one of the caller's conversations.
+
+    ``replace`` answers a ``skill_name_conflict``: ship the file as a new
+    version of the caller's skill of that name.
+    """
+
+    session_file: SessionFileRef
+    replace: bool = False
 
 
 class SkillUpdate(BaseModel):

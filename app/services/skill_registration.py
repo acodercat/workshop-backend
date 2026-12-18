@@ -4,7 +4,8 @@ skill upload, whoever is uploading.
 Two entry points over one funnel:
 
 - :func:`register_skill_bundle` — a user's own ``CUSTOM`` skill
-  (``POST /skills`` on the public surface).
+  (``POST /skills`` on the public surface; :func:`register_skill_from_session_file`
+  feeds it a file from one of the user's conversations instead).
 - :func:`register_platform_skill_bundle` — a ``SYSTEM``/``OFFICIAL``
   skill with no owner (``POST /skills`` on the console, and the operator
   scripts that ship bundles).
@@ -25,19 +26,24 @@ import logging
 import os
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.filenames import filename_from_key
 from app.errors import (
     SkillBundleTooLargeError,
     SkillFileTypeError,
     SkillNameConflictError,
     SkillQuotaExceededError,
 )
+from app.models.queued_message import QueuedMessage
+from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
 from app.models.skill import Skill, SkillOrigin, SkillStatus
+from app.schemas.file import SessionFileRef
 from app.services import file_storage, skill_enablement
-from app.services.file_storage import SKILL_POLICY
+from app.services.file_storage import SESSION_FILE_POLICY, SKILL_POLICY
+from app.services.session.files import assert_files_owned_by, owned_session_file
 from app.services.skill_bundle import (
     ParsedSkill,
     normalize_bundle,
@@ -63,6 +69,7 @@ async def register_skill_bundle(
     user_id: int,
     filename: str,
     data: bytes,
+    replace: bool = False,
 ) -> Skill:
     """Validate, store, and register an uploaded skill bundle.
 
@@ -79,7 +86,13 @@ async def register_skill_bundle(
     - ``SkillBundleTooLargeError`` (413) — over ``SKILL_POLICY.max_bytes``.
     - ``SkillQuotaExceededError`` (403) — at the per-user count cap.
     - ``SkillNameConflictError`` (409) — extracted name collides with an
-      existing skill of this user.
+      existing skill of this user, and ``replace`` is not set.
+
+    ``replace`` ships the bundle as a new version of the user's skill of
+    that name: the row is updated in place, so its id and the user's toggle
+    carry over, and the listing is read again from the new ``SKILL.md``.
+    The previous bundle is released once the row points at the new one.
+    With no skill of that name, ``replace`` registers a new one.
 
     The row lands ``PUBLISHED`` — a user's own upload has no review to
     wait for — but with **no preference row**, which is how a user who
@@ -91,7 +104,13 @@ async def register_skill_bundle(
     """
     data, parsed, ext = await parse_payload(filename, data)
 
-    await _enforce_user_quota(db, user_id)
+    existing = (
+        await db.scalar(select(Skill).where(Skill.user_id == user_id, Skill.name == parsed.name))
+        if replace
+        else None
+    )
+    if existing is None:
+        await _enforce_user_quota(db, user_id)
 
     # Upload to storage under a user-scoped key, then INSERT the row in a
     # try/except that compensates the upload if the INSERT fails (DB
@@ -108,20 +127,25 @@ async def register_skill_bundle(
         bundle_key,
         data,
     )
-    skill = Skill(
-        user_id=user_id,
-        origin=SkillOrigin.CUSTOM,
-        name=parsed.name,
-        display_name=parsed.display_name,
-        display_name_i18n=parsed.display_name_i18n,
-        description=parsed.description,
-        description_i18n=parsed.description_i18n,
-        icon=parsed.icon,
-        bundle_key=bundle_key,
-        bundle_size=len(data),
-        status=SkillStatus.PUBLISHED,
-    )
-    db.add(skill)
+    if existing is None:
+        skill = Skill(
+            user_id=user_id,
+            origin=SkillOrigin.CUSTOM,
+            name=parsed.name,
+            status=SkillStatus.PUBLISHED,
+        )
+        db.add(skill)
+        replaced_key = None
+    else:
+        skill = existing
+        replaced_key = skill.bundle_key
+    skill.display_name = parsed.display_name
+    skill.display_name_i18n = parsed.display_name_i18n
+    skill.description = parsed.description
+    skill.description_i18n = parsed.description_i18n
+    skill.icon = parsed.icon
+    skill.bundle_key = bundle_key
+    skill.bundle_size = len(data)
     try:
         await db.commit()
     except Exception as exc:
@@ -135,13 +159,96 @@ async def register_skill_bundle(
 
     await db.refresh(skill)
     logger.info(
-        "skill registered: id=%s user_id=%s name=%r size=%d",
+        "skill %s: id=%s user_id=%s name=%r size=%d",
+        "replaced" if replaced_key else "registered",
         skill.id,
         user_id,
         skill.name,
         skill.bundle_size,
     )
+    if replaced_key is not None:
+        await release_bundle(db, replaced_key)
     return skill
+
+
+async def register_skill_from_session_file(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    session_file: SessionFileRef,
+    replace: bool = False,
+) -> Skill:
+    """Register a file from one of the user's conversations as their skill:
+    a bundle the agent built there and delivered.
+
+    Same validation, quota and conflict rules as an upload
+    (:func:`register_skill_bundle`), read from storage instead of a request
+    body. The size is checked before the bytes are read, so an oversized
+    file is refused without being loaded.
+
+    The skill lands **enabled**, unlike an upload: adding it from the
+    conversation is asking to use it, and the next message is where it gets
+    tried — leaving it off would send the user to the skills page first.
+    """
+    bound = await owned_session_file(
+        db,
+        user_id=user_id,
+        session_id=session_file.session_id,
+        file_key=session_file.file_key,
+    )
+    # A team file attached to the conversation is history once access to it
+    # is lost, not a fresh reference: the same rule as every session-file source.
+    await assert_files_owned_by(db, user_id=user_id, file_keys=[bound.file_key])
+    size = await asyncio.to_thread(file_storage.head_size, SESSION_FILE_POLICY, bound.file_key)
+    if size > SKILL_POLICY.max_bytes:
+        raise SkillBundleTooLargeError(f"file is {size} bytes; limit is {SKILL_POLICY.max_bytes}")
+    data = await asyncio.to_thread(file_storage.download, SESSION_FILE_POLICY, bound.file_key)
+    skill = await register_skill_bundle(
+        db,
+        user_id=user_id,
+        filename=bound.filename or filename_from_key(bound.file_key),
+        data=data,
+        replace=replace,
+    )
+    await skill_enablement.set_enabled(db, user_id, skill.id, True)
+    await db.commit()
+    return skill
+
+
+async def release_bundle(db: AsyncSession, bundle_key: str) -> None:
+    """Delete a bundle no skill points at any more, unless a live turn pins it.
+
+    A pick snapshots ``bundle_key`` at enqueue, or when its message is
+    steered into a running turn, and the worker stages the bundle only when
+    the model invokes the skill — so deleting a pinned one would fail a turn
+    the user started before the skill was deleted or replaced. A pinned
+    object is left behind; it costs only storage.
+
+    Best-effort: a failed delete is logged, never raised — the caller's
+    database change is the user-visible state and has already committed.
+    """
+    if await _pinned_by_a_live_turn(db, bundle_key):
+        logger.info("skill bundle: keeping %s, a live turn pins it", bundle_key)
+        return
+    try:
+        await asyncio.to_thread(file_storage.delete, SKILL_POLICY, bundle_key)
+    except Exception as exc:
+        logger.warning("skill bundle: storage cleanup failed for %s: %s", bundle_key, exc)
+
+
+async def _pinned_by_a_live_turn(db: AsyncSession, bundle_key: str) -> bool:
+    """Whether a ``PENDING`` / ``RUNNING`` turn snapshotted *bundle_key*:
+    picked with its own message, or with one steered into it, whose
+    snapshot stays on the queue row until the turn ends."""
+    pin = [{"bundle_key": bundle_key}]
+    live = SessionTurn.status.in_(OPEN_TURN_STATUSES)
+    picked = exists().where(live, SessionTurn.skills.contains(pin))
+    steered = exists().where(
+        live,
+        SessionTurn.id == QueuedMessage.steer_turn_id,
+        QueuedMessage.skill_snapshots.contains(pin),
+    )
+    return bool(await db.scalar(select(or_(picked, steered))))
 
 
 async def register_platform_skill_bundle(

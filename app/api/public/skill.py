@@ -3,15 +3,17 @@
 Upload is a single multipart POST: the client sends the .zip or .md
 file directly, the backend validates, normalizes wrapper zips,
 uploads to storage, and creates the DB row — one request, one response.
+A bundle the agent delivered in a conversation is added from that
+session file instead (``POST /skills/from-session-file``).
 
-The bundle itself is **immutable** through this surface — edits to a
-skill require a new upload (gives the worker a clean cache key and
-avoids ambiguity about which version a running session staged). The
-PATCH endpoint only changes picker-visible metadata (display name /
-description) and the caller's enable toggle; ``name`` is immutable.
+A bundle is **immutable** once stored — a new version is a new upload
+under a new key, replacing a same-named skill only when the caller says
+so (gives the worker a clean cache key and avoids ambiguity about which
+version a running session staged). The PATCH endpoint only changes
+picker-visible metadata (display name / description) and the caller's
+enable toggle; ``name`` is immutable.
 """
 
-import asyncio
 import logging
 
 from fastapi import (
@@ -22,14 +24,12 @@ from fastapi import (
     Request,
     status,
 )
-from sqlalchemy import exists, or_, select, update as sql_update
+from sqlalchemy import select, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
 from app.api.uploads import multipart, read_capped, upload_request_body, uploaded_file
 from app.auth import authenticate_and_get_user
-from app.models.queued_message import QueuedMessage
-from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.models.skill_category import SkillCategory
 from app.models.team import Team
@@ -37,13 +37,22 @@ from app.models.user import User
 from app.models.user_skill_preference import UserSkillPreference
 from app.rate_limit import limiter
 from app.schemas.file import DownloadUrlResponse
-from app.schemas.skill import SkillCategoryResponse, SkillResponse, SkillUpdate
-from app.services import file_storage, localized_text, skill_enablement
+from app.schemas.skill import (
+    SkillCategoryResponse,
+    SkillFromSessionFile,
+    SkillResponse,
+    SkillUpdate,
+)
+from app.services import localized_text, skill_enablement
 from app.services.file_storage import SKILL_POLICY
 from app.services.localized_text import DEFAULT_LOCALE, normalize_locale
 from app.services.skill_download import skill_download_url
 from app.services.skill_enablement import preference_join
-from app.services.skill_registration import register_skill_bundle
+from app.services.skill_registration import (
+    register_skill_bundle,
+    register_skill_from_session_file,
+    release_bundle,
+)
 from app.services.skill_visibility import visible_to
 
 logger = logging.getLogger(__name__)
@@ -127,6 +136,30 @@ async def register_skill(
     # composer picker until they turn it on. Reachable meanwhile by a
     # request that names it directly — a pick is its own authorization.
     return _to_response(skill, enabled=False, team_name=None)
+
+
+@router.post("/skills/from-session-file", status_code=status.HTTP_201_CREATED)
+@limiter.limit("30/minute")
+async def add_skill_from_session_file(
+    request: Request,
+    body: SkillFromSessionFile,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> SkillResponse:
+    """Add a skill bundle delivered in one of the caller's conversations to
+    their skills, enabled — the conversation's "add to my skills".
+
+    Same refusals as the upload above, plus the session file's own: 404 for
+    a session that is not the caller's, 403 for a key not bound to it. A
+    409 ``skill_name_conflict`` is answered by sending ``replace``.
+    """
+    skill = await register_skill_from_session_file(
+        db,
+        user_id=current_user.id,
+        session_file=body.session_file,
+        replace=body.replace,
+    )
+    return _to_response(skill, enabled=True, team_name=None)
 
 
 @router.get("/skills")
@@ -295,18 +328,13 @@ async def delete_skill(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> None:
-    """Delete a skill row and best-effort drop its stored bundle.
+    """Delete a skill row, then release its stored bundle.
 
     The storage delete is intentionally outside the DB transaction: a
     leftover object (DB row gone, bundle remains) costs only storage;
     a missing object with a live DB row would corrupt the worker's
-    staging step. Order: DB first, then storage.
-
-    The object is kept while a queued or running turn pins it: a pick
-    snapshots ``bundle_key`` at enqueue, or when its message is steered
-    into a running turn, and the worker stages the bundle
-    only when the model invokes the skill, so deleting it would fail a
-    turn the user started before they deleted the skill.
+    staging step. Order: DB first, then storage — and the object stays
+    while a live turn pins it (:func:`release_bundle`).
     """
     skill = await _get_owned_skill(db, skill_id, current_user.id)
     bundle_key = skill.bundle_key
@@ -319,21 +347,7 @@ async def delete_skill(
         current_user.id,
         skill_name,
     )
-
-    if await _pinned_by_a_live_turn(db, bundle_key):
-        logger.info("skill delete: keeping %s, a live turn pins it", bundle_key)
-        return
-    try:
-        await asyncio.to_thread(file_storage.delete, SKILL_POLICY, bundle_key)
-    except Exception as exc:
-        # Don't fail the request — the DB row is gone, which is the
-        # user-visible state; a leftover object costs only storage.
-        logger.warning(
-            "skill delete: storage cleanup failed for %s (skill id=%s): %s",
-            bundle_key,
-            skill_id,
-            exc,
-        )
+    await release_bundle(db, bundle_key)
 
 
 @router.get("/skills/{skill_id}/download-url", response_model=DownloadUrlResponse)
@@ -376,21 +390,6 @@ async def _get_owned_skill(
             detail="skill not found",
         )
     return skill
-
-
-async def _pinned_by_a_live_turn(db: AsyncSession, bundle_key: str) -> bool:
-    """Whether a ``PENDING`` / ``RUNNING`` turn snapshotted *bundle_key*:
-    picked with its own message, or with one steered into it, whose
-    snapshot stays on the queue row until the turn ends."""
-    pin = [{"bundle_key": bundle_key}]
-    live = SessionTurn.status.in_(OPEN_TURN_STATUSES)
-    picked = exists().where(live, SessionTurn.skills.contains(pin))
-    steered = exists().where(
-        live,
-        SessionTurn.id == QueuedMessage.steer_turn_id,
-        QueuedMessage.skill_snapshots.contains(pin),
-    )
-    return bool(await db.scalar(select(or_(picked, steered))))
 
 
 async def _get_visible_skill(
