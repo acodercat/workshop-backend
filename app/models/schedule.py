@@ -11,9 +11,8 @@ the time the worker claims it. That is why neither the worker nor axon knows
 this feature exists.
 
 **``schedule_run`` deliberately stores no execution status.** An
-occurrence's outcome is the *first turn* of the session it enqueued — the
-turn the dispatcher queued — reached through ``session_id`` and read by a
-join. Not ``session.status``: a scheduled session is an ordinary session
+occurrence's outcome is read by joining its exact ``turn_id``.
+Not ``session.status``: a scheduled session is an ordinary session
 once it exists, so its owner can keep chatting in it, and its status then
 describes whatever turn ran last rather than whether the scheduled one
 worked. Copying the status here instead would need a synchronisation
@@ -23,7 +22,7 @@ pruned, so the join does not go hollow over time.
 
 What the row *does* carry is the two things the session cannot know:
 ``scheduled_for`` (which occurrence this was — the idempotency key) and
-``skip_reason`` (why no session was created at all).
+``skip_reason`` (why no turn was enqueued).
 """
 
 import uuid
@@ -94,13 +93,19 @@ class ScheduleFrequency(StrEnum):
     MONTHLY = "MONTHLY"
 
 
+class ScheduleSessionMode(StrEnum):
+    """Whether a task opens a conversation per run or keeps a dedicated one."""
+
+    NEW_EACH_RUN = "NEW_EACH_RUN"
+    REUSE = "REUSE"
+
+
 class ScheduleSkipReason(StrEnum):
-    """Why an occurrence produced no session — and what that means for the
+    """Why an occurrence produced no turn — and what that means for the
     schedule.
 
     Every member means "this occurrence was not spent", never "it ran and
-    failed": a run that reached the agent has a ``session_id`` and reports
-    through that session's first turn instead.
+    failed": a run that reached the agent reports through its own turn.
 
     A reason carries its own consequences (:attr:`counts_as_failure`,
     :attr:`retires_one_shot`) so the dispatcher records every skip the
@@ -114,6 +119,8 @@ class ScheduleSkipReason(StrEnum):
     INSUFFICIENT_CREDITS = "insufficient_credits"
     # The owner is at their running-task cap for the whole catch-up window.
     CONCURRENCY_LIMIT = "concurrency_limit"
+    # The task's dedicated conversation was busy until the window closed.
+    SESSION_BUSY = "session_busy"
     # The dispatcher reached the occurrence after its catch-up window closed.
     TOO_LATE = "too_late"
     # The stored tier no longer resolves to a runnable model — a deployment
@@ -274,6 +281,15 @@ class Schedule(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )
+    session_mode: Mapped[ScheduleSessionMode] = mapped_column(
+        SAEnum(ScheduleSessionMode, native_enum=False, length=16),
+        nullable=False,
+        server_default=text("'NEW_EACH_RUN'"),
+    )
+    # Set on the first successful enqueue in REUSE mode, under the schedule lock.
+    reuse_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("session.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
@@ -326,6 +342,9 @@ class Schedule(Base):
             name="ck_schedule_day_of_month_range",
         ),
         thinking_effort_check("ck_schedule_thinking_effort"),
+        CheckConstraint(
+            "session_mode IN ('NEW_EACH_RUN', 'REUSE')", name="ck_schedule_session_mode"
+        ),
     )
 
     def __repr__(self) -> str:
@@ -355,6 +374,9 @@ class ScheduleRun(Base):
     # "this ran, the session is gone" is a truer answer than a missing row.
     session_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("session.id", ondelete="SET NULL"), nullable=True
+    )
+    turn_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("session_turn.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # Non-NULL ⟺ the occurrence was refused before spending anything.
     # Exactly one of the two is set on every row the dispatcher writes: both

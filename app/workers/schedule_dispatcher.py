@@ -1,7 +1,7 @@
 """Fire scheduled tasks that have come due.
 
-The dispatcher runs nothing itself. It claims a due ``schedule``, builds a
-session, and hands it to ``queue_user_message`` — the same call the message
+The dispatcher runs nothing itself. It claims a due ``schedule``, builds or
+reuses a session, and hands it to ``queue_user_message`` — the same call the message
 endpoint makes. The one thing a scheduled turn carries that a typed one does
 not is a system reminder telling the model so (:mod:`app.services.schedule.briefing`),
 rendered here and stored on the turn as plain text; the worker forwards it
@@ -12,8 +12,8 @@ every host runs it and exactly one wins each tick.
 
 **Why the enqueue's own commit is allowed to carry our writes.**
 ``queue_user_message`` commits, and the session row, the ``schedule_run``
-history row and the advanced ``next_run_at`` are all staged before it is
-called — so one commit makes the whole occurrence atomic, with no window
+history row (with its turn id), and the advanced ``next_run_at`` are staged
+before that commit — so one commit makes the whole occurrence atomic, with no window
 where a session exists that no history row points at. The rollback half is
 just as deliberate:
 
@@ -37,7 +37,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis.asyncio as aioredis
-from sqlalchemy import select, text, update
+from sqlalchemy import exists, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
@@ -45,6 +45,7 @@ from sqlalchemy.sql import func
 from app.database import AsyncSessionLocal, violated_constraint
 from app.errors import (
     ConcurrentTaskLimitError,
+    GenerationInProgressError,
     InsufficientCreditsError,
     ModelUnavailableError,
     ProjectArchivedError,
@@ -53,8 +54,15 @@ from app.errors import (
     UnconfiguredTierError,
 )
 from app.models.project_member import ProjectRole
-from app.models.schedule import Schedule, ScheduleRun, ScheduleSkipReason, ScheduleStatus
-from app.models.session import Session
+from app.models.queued_message import QueuedMessage
+from app.models.schedule import (
+    Schedule,
+    ScheduleRun,
+    ScheduleSessionMode,
+    ScheduleSkipReason,
+    ScheduleStatus,
+)
+from app.models.session import Session, SessionStatus
 from app.models.user import User, UserStatus
 from app.schemas.session import SessionResponse
 from app.services.project import access as project_access
@@ -66,6 +74,7 @@ from app.services.schedule import (
     render_run_reminder,
 )
 from app.services.session import build_session, queue_user_message
+from app.services.session.message_queue import turn_awaits_answer
 from app.services.session.title import generate_title, title_from_first_line
 from app.services.user import publish_session_update
 
@@ -323,15 +332,21 @@ async def _process_one(
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
 
             try:
-                session = await _enqueue(db, redis, schedule, occurrence)
+                new_session = await _enqueue(db, redis, schedule, occurrence)
             except ConcurrentTaskLimitError:
                 congested.add(schedule.user_id)
                 return await _defer_congestion(db, schedule_id, occurrence, deadline)
+            except GenerationInProgressError:
+                # Only this conversation is busy, not the owner's other tasks.
+                return await _defer_congestion(
+                    db, schedule_id, occurrence, deadline, reason=ScheduleSkipReason.SESSION_BUSY
+                )
             except _REFUSALS as exc:
                 await db.rollback()
                 await _settle_skip(db, schedule_id, occurrence, _skip_reason_for(exc))
                 return True
-            _rename_later(redis, session, schedule.prompt)
+            if new_session is not None:
+                _rename_later(redis, new_session, schedule.prompt)
             return True
     except IntegrityError as exc:
         if violated_constraint(exc) != _OCCURRENCE_INDEX:
@@ -538,41 +553,44 @@ async def _enqueue(
     redis: aioredis.Redis,
     schedule: Schedule,
     occurrence: datetime,
-) -> Session:
-    """Stand up the session and enqueue the turn. Returns the session.
+) -> Session | None:
+    """Enqueue the occurrence, returning a session only if it needs naming.
 
     Nothing here commits. ``queue_user_message`` does, and it carries the
     session, the history row and the advanced clock with it — see the
     module docstring for why that coupling is the point rather than a
     shortcut.
     """
-    session = await build_session(
-        db,
-        user_id=schedule.user_id,
-        title=_session_title(schedule.prompt),
-        tier=schedule.tier,
-        agent_type=schedule.agent_type,
-        thinking_effort=schedule.thinking_effort,
-        # Copied onto the new session, which from here follows the ordinary
-        # path: its enqueue re-reads each Connector by id and keeps only the
-        # ones still owned and still connected. So a Connector the owner
-        # disconnected between two firings simply stops appearing.
-        #
-        # A Connector that fails to *connect* is a quieter story, and worth
-        # knowing about: the worker skips it and tells the model so
-        # (``agent-worker/runtime/connectors.py``), but the turn succeeds.
-        # An unattended run therefore produces a worse answer rather than an
-        # error, and ``schedule_run`` cannot see the difference.
-        connector_ids=await schedule_connectors.configured_ids(db, schedule.id),
-        # Mailboxes likewise: the enqueue re-reads each with the user's id,
-        # and a disconnected one has already left the schedule with its row.
-        mail_account_ids=await schedule_mail_accounts.configured_ids(db, schedule.id),
-        project_id=await _project_to_run_in(db, schedule),
-        # A schedule names no expert; its prompt is the whole brief.
-        expert_id=None,
-        mail_conversation=False,
-    )
-    _settle(db, schedule, occurrence, session_id=session.id)
+    project_id = await _project_to_run_in(db, schedule)
+    reuse = schedule.session_mode is ScheduleSessionMode.REUSE
+    session = await _get_reusable_session(db, schedule, project_id) if reuse else None
+    connector_ids = await schedule_connectors.configured_ids(db, schedule.id)
+    mailbox_ids = await schedule_mail_accounts.configured_ids(db, schedule.id)
+    created = session is None
+    if session is None:
+        session = await build_session(
+            db,
+            user_id=schedule.user_id,
+            title=_session_title(schedule.prompt),
+            tier=schedule.tier,
+            agent_type=schedule.agent_type,
+            thinking_effort=schedule.thinking_effort,
+            connector_ids=connector_ids,
+            mail_account_ids=mailbox_ids,
+            project_id=project_id,
+            expert_id=None,
+            mail_conversation=False,
+        )
+        if reuse:
+            schedule.reuse_session_id = session.id
+
+    if reuse:
+        session.share_snapshot_required = True
+    run = _settle(db, schedule, occurrence, session_id=session.id)
+
+    def stage_turn(turn_id: int) -> None:
+        run.turn_id = turn_id
+
     await queue_user_message(
         db,
         redis,
@@ -590,7 +608,43 @@ async def _enqueue(
         # the owner's zone at the occurrence, not the host clock at enqueue.
         reminders=[render_run_reminder(schedule, occurrence)],
         thinking_effort=schedule.thinking_effort,
+        turn_connector_ids=connector_ids,
+        turn_mail_account_ids=mailbox_ids,
+        stage_turn=stage_turn,
     )
+    return session if created else None
+
+
+async def _get_reusable_session(
+    db: AsyncSession, schedule: Schedule, project_id: uuid.UUID | None
+) -> Session | None:
+    """Lock the live, owned target in the schedule's effective project.
+
+    A deleted or moved destination is replaced, never moved back or
+    resurrected. Lock order is project then session, as on a manual move.
+    """
+    if schedule.reuse_session_id is None:
+        return None
+    session = await db.scalar(
+        select(Session)
+        .where(
+            Session.id == schedule.reuse_session_id,
+            Session.user_id == schedule.user_id,
+            Session.deleted_at.is_(None),
+            Session.project_id == project_id,
+        )
+        .with_for_update()
+    )
+    if session is None:
+        return None
+    # Every queue edit takes the same session lock. Never jump ahead of a
+    # waiting message, release a stopped queue, or answer a question for the user.
+    if (
+        session.status is SessionStatus.RUNNING
+        or await db.scalar(select(exists().where(QueuedMessage.session_id == session.id)))
+        or await turn_awaits_answer(db, session.id)
+    ):
+        raise GenerationInProgressError("The scheduled conversation is busy")
     return session
 
 
@@ -622,7 +676,12 @@ async def _project_to_run_in(db: AsyncSession, schedule: Schedule) -> uuid.UUID 
 
 
 async def _defer_congestion(
-    db: AsyncSession, schedule_id: int, occurrence: datetime, deadline: datetime
+    db: AsyncSession,
+    schedule_id: int,
+    occurrence: datetime,
+    deadline: datetime,
+    *,
+    reason: ScheduleSkipReason = ScheduleSkipReason.CONCURRENCY_LIMIT,
 ) -> bool:
     """Hold a congested occurrence for the next tick, or settle it if none fits.
 
@@ -644,7 +703,7 @@ async def _defer_congestion(
     await db.rollback()
     if datetime.now(UTC) + timedelta(seconds=_TICK_SECONDS) <= deadline:
         return False
-    await _settle_skip(db, schedule_id, occurrence, ScheduleSkipReason.CONCURRENCY_LIMIT)
+    await _settle_skip(db, schedule_id, occurrence, reason)
     return True
 
 
@@ -702,7 +761,7 @@ def _settle(
     *,
     session_id: uuid.UUID | None = None,
     skip: ScheduleSkipReason | None = None,
-) -> None:
+) -> ScheduleRun:
     """Stage an occurrence's outcome: its history row, and what that outcome
     does to the schedule.
 
@@ -714,7 +773,7 @@ def _settle(
     the reason. Exactly one of ``session_id`` / ``skip`` is set, and
     ``ck_schedule_run_outcome`` rejects a row claiming both.
     """
-    _record(db, schedule, occurrence, session_id=session_id, skip=skip)
+    run = _record(db, schedule, occurrence, session_id=session_id, skip=skip)
     if skip is None:
         schedule.consecutive_failures = 0
     elif skip.counts_as_failure:
@@ -728,6 +787,7 @@ def _settle(
                 schedule.consecutive_failures,
             )
     _advance(schedule, occurrence, retire_one_shot=skip is None or skip.retires_one_shot)
+    return run
 
 
 def _record(
@@ -737,17 +797,17 @@ def _record(
     *,
     session_id: uuid.UUID | None = None,
     skip: ScheduleSkipReason | None = None,
-) -> None:
+) -> ScheduleRun:
     """Stage the history row for one occurrence."""
-    db.add(
-        ScheduleRun(
-            schedule_id=schedule.id,
-            user_id=schedule.user_id,
-            scheduled_for=occurrence,
-            session_id=session_id,
-            skip_reason=skip,
-        )
+    run = ScheduleRun(
+        schedule_id=schedule.id,
+        user_id=schedule.user_id,
+        scheduled_for=occurrence,
+        session_id=session_id,
+        skip_reason=skip,
     )
+    db.add(run)
+    return run
 
 
 def _advance(schedule: Schedule, occurrence: datetime, *, retire_one_shot: bool) -> None:

@@ -41,7 +41,7 @@ class TestUnreadPredicate:
         # One that ran is news once the turn the dispatcher queued has ended
         # — not the session's latest status, which the owner's own later
         # messages move.
-        assert "first_turn.status IN ('COMPLETE', 'FAILED', 'CANCELLED')" in sql
+        assert "session_turn.status IN ('COMPLETE', 'FAILED', 'CANCELLED')" in sql
 
     def test_a_deleted_session_is_not_news(self):
         # The user closed that book; badging it would reopen it for them.
@@ -55,7 +55,11 @@ class TestUnreadPredicate:
         # ones with no session are exactly what the badge is for.
         sql = compiled_sql(endpoint._unread(1))
         assert "LEFT OUTER JOIN session" in sql
-        assert "LEFT OUTER JOIN LATERAL" in sql
+        assert "LEFT OUTER JOIN session_turn ON session_turn.id = schedule_run.turn_id" in sql
+
+    def test_history_uses_the_same_turn_id_join_as_unread(self):
+        sql = compiled_sql(endpoint._runs(endpoint.ScheduleRun.schedule_id == 7))
+        assert "LEFT OUTER JOIN session_turn ON session_turn.id = schedule_run.turn_id" in sql
 
 
 class TestAcknowledgingWhatTheListObserved:
@@ -347,7 +351,7 @@ class TestRunResponse:
             ended_at=ended_at,
         )
 
-    def test_a_run_reports_its_first_turn(self):
+    def test_a_run_reports_its_own_turn(self):
         response = endpoint._run_response(self._row(status=SessionTurnStatus.FAILED))
         assert response.turn_status is SessionTurnStatus.FAILED
         assert response.session_id is not None

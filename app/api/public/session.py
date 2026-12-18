@@ -45,7 +45,7 @@ from app.common.file_kind import file_kind_case
 from app.common.filenames import InvalidFilenameError, filename_from_key
 from app.common.pagination import paginate
 from app.common.search import ilike_contains
-from app.database import AsyncSessionLocal
+from app.database import AsyncSessionLocal, release_connection
 from app.errors import (
     ConnectorNotFoundError,
     GenerationInProgressError,
@@ -56,6 +56,7 @@ from app.errors import (
     SessionHasExpertError,
     SessionIdleError,
     SessionNotFoundError,
+    ShareSnapshotChangedError,
 )
 from app.models.library_file import LibraryFile
 from app.models.mcp_server import MCPServer
@@ -103,7 +104,7 @@ from app.schemas.session import (
     TurnPageResponse,
     TurnSummary,
 )
-from app.schemas.session_share import ShareCreate, ShareResponse
+from app.schemas.session_share import ShareCreate, ShareResponse, ShareSettings
 from app.schemas.site import SessionSiteResponse
 from app.services import credits, file_storage
 from app.services.connector import ownership as connector_ownership
@@ -131,6 +132,7 @@ from app.services.session import (
     pinning as session_pinning,
     queue_user_message,
     record_cancel_request,
+    sharing,
     stream_events,
     upgrade_agent_type,
 )
@@ -1175,7 +1177,9 @@ async def delete_session(
         raise GenerationInProgressError("Cannot delete a session while a generation is in progress")
     await credits.settle_open_for_session(db, session.id)
     session.deleted_at = func.now()
+    copies = await sharing.remove_share(db, session.id) if session.share_snapshot_required else {}
     await db.commit()
+    await sharing.discard_snapshot_files(copies)
 
     try:
         await redis.delete(stream_key(SESSION_STREAM_PREFIX, str(session_id)))
@@ -1692,17 +1696,65 @@ async def create_share(
     password_hash = await get_password_hash(body.password) if body.password else None
     session = await _get_or_404(db, session_id, current_user.id, for_update=True)
 
-    await db.execute(delete(SessionShare).where(SessionShare.session_id == session.id))
-
     share = SessionShare(
         session_id=session.id,
         token=secrets.token_urlsafe(32),
         password_hash=password_hash,
     )
-    db.add(share)
-    await db.commit()
-    await db.refresh(share)
+    copies: dict[str, str] = {}
+    current_link = select(SessionShare.id).where(SessionShare.session_id == session_id)
+    previous_id = None
+    if session.share_snapshot_required:
+        boundary = await sharing.confirm_snapshot(db, session, body.expected_message_id)
+        share.snapshot_message_id = boundary
+        share.snapshot_title = session.title
+        share.snapshot_status = session.status
+        keys = await sharing.snapshot_file_keys(db, session_id, boundary)
+        if keys:
+            # Never hold the enqueue lock or a pooled connection across S3.
+            previous_id = await db.scalar(current_link)
+            await release_connection(db)
+            db.expire(session)
+            copies = await sharing.copy_snapshot_files(keys)
+        share.snapshot_files = copies
+
+    try:
+        if copies:
+            session = await _get_or_404(db, session_id, current_user.id, for_update=True)
+            await sharing.confirm_snapshot(db, session, body.expected_message_id)
+            # A later revoke or rotation wins over this in-flight copy.
+            if await db.scalar(current_link) != previous_id:
+                raise ShareSnapshotChangedError("The share changed while saving the snapshot.")
+        previous_files = await sharing.remove_share(db, session_id)
+        db.add(share)
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        await sharing.discard_snapshot_files(copies)
+        raise
+    await sharing.discard_snapshot_files(previous_files)
     return ShareResponse.model_validate(share)
+
+
+@router.get("/sessions/{session_id}/share/settings")
+async def get_share_settings(
+    session_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> ShareSettings:
+    """The owner confirms this message boundary; it never selects the policy."""
+    session = await _get_or_404(db, session_id, current_user.id)
+    share = await db.scalar(select(SessionShare).where(SessionShare.session_id == session_id))
+    required = session.share_snapshot_required
+    revoked = required and share is not None and not share.is_snapshot
+    latest = await sharing.latest_message_id(db, session_id) if required else None
+    return ShareSettings(
+        share=ShareResponse.model_validate(share) if share is not None and not revoked else None,
+        snapshot_required=required,
+        latest_message_id=str(latest) if latest is not None else None,
+        status=session.status,
+        previous_link_revoked=revoked,
+    )
 
 
 @router.get("/sessions/{session_id}/share")
@@ -1713,11 +1765,13 @@ async def get_session_share(
 ) -> ShareResponse | None:
     """Return the session's current share, or ``null`` if there isn't one —
     a session never shared is a normal state for its owner, not an error."""
-    await _get_or_404(db, session_id, current_user.id)
+    session = await _get_or_404(db, session_id, current_user.id)
 
     stmt = select(SessionShare).where(SessionShare.session_id == session_id)
     share = (await db.execute(stmt)).scalar_one_or_none()
-    return None if share is None else ShareResponse.model_validate(share)
+    if share is None or (session.share_snapshot_required and not share.is_snapshot):
+        return None
+    return ShareResponse.model_validate(share)
 
 
 @router.delete(
@@ -1733,9 +1787,10 @@ async def delete_share(
 ):
     """Delete the session's share. No-op if none exists, so retries
     from a flaky client are safe."""
-    await _get_or_404(db, session_id, current_user.id)
-    await db.execute(delete(SessionShare).where(SessionShare.session_id == session_id))
+    await _get_or_404(db, session_id, current_user.id, for_update=True)
+    copies = await sharing.remove_share(db, session_id)
     await db.commit()
+    await sharing.discard_snapshot_files(copies)
 
 
 #

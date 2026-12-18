@@ -22,6 +22,7 @@ from sqlalchemy import ColumnElement, and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import SessionIdleError
+from app.models.message import Message, MessageRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import Session, SessionStatus
 from app.models.session_turn import OPEN_TURN_STATUSES, SessionTurn, SessionTurnStatus
@@ -155,6 +156,18 @@ async def steer_open_turn(db: AsyncSession, session: Session, queued: QueuedMess
     await db.flush()
     await db.refresh(queued, ["steer"])
     await db.commit()
+
+
+async def turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
+    """Whether the last turn asked the user a question that is still open."""
+    last_message = await db.scalar(
+        select(Message).where(Message.session_id == session_id).order_by(Message.id.desc()).limit(1)
+    )
+    return (
+        last_message is not None
+        and last_message.role is MessageRole.ASSISTANT
+        and awaits_answer(last_message.blocks)
+    )
 
 
 def awaits_answer(blocks: list[dict[str, Any]]) -> bool:

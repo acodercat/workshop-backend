@@ -58,7 +58,7 @@ from app.schemas.session_share import (
     ShareDetailResponse,
 )
 from app.services import file_storage
-from app.services.session.files import assert_file_belongs_to_session
+from app.services.session.sharing import shared_file_key
 from config import settings
 
 router = APIRouter(tags=["shares"])
@@ -86,6 +86,8 @@ async def _resolve_share(db: AsyncSession, token: str) -> tuple[SessionShare, Se
         .where(
             SessionShare.token == token,
             Session.deleted_at.is_(None),
+            # A pre-snapshot live link is revoked, not implicitly extended.
+            (~Session.share_snapshot_required) | SessionShare.snapshot_message_id.is_not(None),
         )
     )
     row = (await db.execute(stmt)).first()
@@ -142,10 +144,10 @@ async def get_share(
     share, session = await _resolve_share(db, token)
     await _require_view_access(share, credentials)
 
-    messages_stmt = (
-        select(Message).where(Message.session_id == session.id).order_by(Message.created_at.asc())
-    )
-    rows = (await db.execute(messages_stmt)).scalars().all()
+    messages_stmt = select(Message).where(Message.session_id == session.id)
+    if share.snapshot_message_id is not None:
+        messages_stmt = messages_stmt.where(Message.id <= share.snapshot_message_id)
+    rows = (await db.scalars(messages_stmt.order_by(Message.created_at, Message.id))).all()
     messages = [
         MessageResponse(
             id=row.id,
@@ -157,8 +159,8 @@ async def get_share(
     ]
     return ShareDetailResponse(
         id=session.id,
-        title=session.title,
-        status=session.status,
+        title=share.snapshot_title if share.is_snapshot else session.title,
+        status=share.snapshot_status if share.snapshot_status is not None else session.status,
         created_at=session.created_at,
         messages=messages,
     )
@@ -225,17 +227,13 @@ async def get_share_file_url(
     ``share.session_id`` — without this, anyone holding a share token
     could use the share endpoint as an oracle for arbitrary stored files.
     """
-    share, session = await _resolve_share(db, token)
+    share, _ = await _resolve_share(db, token)
     await _require_view_access(share, credentials)
-    await assert_file_belongs_to_session(
-        db,
-        session_id=share.session_id,
-        file_key=file_key,
-    )
+    storage_key = await shared_file_key(db, share, file_key)
 
     url, expires_in = file_storage.generate_download_url(
         file_storage.SESSION_FILE_POLICY,
-        file_key,
+        storage_key,
         filename,
     )
     return DownloadUrlResponse(
@@ -264,18 +262,14 @@ async def get_share_file_preview_url(
     origin (the iframe-nesting fix), not a save-as. Same authorization
     gate as :func:`get_share_file_url`.
     """
-    share, session = await _resolve_share(db, token)
+    share, _ = await _resolve_share(db, token)
     await _require_view_access(share, credentials)
-    await assert_file_belongs_to_session(
-        db,
-        session_id=share.session_id,
-        file_key=file_key,
-    )
+    storage_key = await shared_file_key(db, share, file_key)
 
     try:
         url, expires_in = file_storage.generate_inline_url(
             file_storage.SESSION_FILE_POLICY,
-            file_key,
+            storage_key,
         )
     except file_storage.InlinePreviewNotAllowedError as exc:
         raise HTTPException(

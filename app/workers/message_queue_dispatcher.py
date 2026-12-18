@@ -62,15 +62,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.errors import AppError, ConcurrentTaskLimitError
-from app.models.message import Message, MessageRole
 from app.models.queued_message import QueuedMessage
 from app.models.session import Session, SessionStatus
 from app.models.user import User, UserStatus
 from app.services.redis import SETTLE_NOTIFY_CHANNEL
 from app.services.session.message_queue import (
-    awaits_answer,
     dispatch_queued_message,
     list_queued_messages,
+    turn_awaits_answer,
 )
 from app.workers.pubsub import subscribe_forever
 
@@ -220,7 +219,7 @@ async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
         # Read now: a failed attempt is rolled back, which expires the row.
         head_id = head.id
 
-        if await _turn_awaits_answer(db, session_id):
+        if await turn_awaits_answer(db, session_id):
             await _hold(db, head_id)
             return False
         try:
@@ -237,23 +236,6 @@ async def _dispatch_next(session_id: UUID, redis: aioredis.Redis) -> bool:
                 logger.exception("message queue: session %s held — send failed", session_id)
             return False
         return True
-
-
-async def _turn_awaits_answer(db: AsyncSession, session_id: UUID) -> bool:
-    """Whether the session's last turn ended on a question to the user."""
-    last_message = (
-        await db.execute(
-            select(Message)
-            .where(Message.session_id == session_id)
-            .order_by(Message.id.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return (
-        last_message is not None
-        and last_message.role is MessageRole.ASSISTANT
-        and awaits_answer(last_message.blocks)
-    )
 
 
 async def _hold(db: AsyncSession, queued_message_id: int) -> None:

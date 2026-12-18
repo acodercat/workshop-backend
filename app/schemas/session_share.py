@@ -30,6 +30,8 @@ class ShareCreate(BaseModel):
     """
 
     password: str | None = Field(default=None, min_length=1, max_length=8)
+    # Decimal string so bigint IDs round-trip through the browser losslessly.
+    expected_message_id: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,18}$")
 
 
 class ShareResponse(BaseModel):
@@ -42,9 +44,20 @@ class ShareResponse(BaseModel):
     id: int
     token: str
     has_password: bool
+    is_snapshot: bool
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ShareSettings(BaseModel):
+    """Owner-only settings and the boundary to confirm before publishing."""
+
+    share: ShareResponse | None
+    snapshot_required: bool
+    latest_message_id: str | None
+    status: SessionStatus
+    previous_link_revoked: bool
 
 
 class ShareDetailResponse(BaseModel):

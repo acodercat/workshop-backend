@@ -245,6 +245,11 @@ class Session(Base):
     mail_conversation: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # A dedicated automation conversation stays snapshot-only even after
+    # its schedule is detached or deleted.
+    share_snapshot_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     # Soft-delete tombstone. NULL = live; non-NULL = deleted (row kept
     # for billing/audit, invisible to the user). Only ever tested
     # ``IS NULL``. Like every timestamp column in this schema, tz-aware

@@ -94,7 +94,7 @@ def _patch(monkeypatch, *, queue_length: int = 2, awaits_answer: bool = False, d
     dispatch = dispatch or AsyncMock()
     monkeypatch.setattr(dispatcher, "AsyncSessionLocal", lambda: _FakeSession(db))
     monkeypatch.setattr(dispatcher, "list_queued_messages", AsyncMock(return_value=queue))
-    monkeypatch.setattr(dispatcher, "_turn_awaits_answer", AsyncMock(return_value=awaits_answer))
+    monkeypatch.setattr(dispatcher, "turn_awaits_answer", AsyncMock(return_value=awaits_answer))
     monkeypatch.setattr(dispatcher, "dispatch_queued_message", dispatch)
     return SimpleNamespace(db=db, queue=queue, session=session, dispatch=dispatch)
 

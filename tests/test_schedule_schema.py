@@ -17,7 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.integrations.mail.protocol import MailProvider
-from app.models.schedule import ScheduleFrequency
+from app.models.schedule import ScheduleFrequency, ScheduleSessionMode
 from app.models.session import Tier
 from app.schemas.schedule import (
     RecurrenceSpec,
@@ -40,6 +40,18 @@ def _spec(frequency, **fields):
     return RecurrenceSpec(
         frequency=frequency, at_time=time(9, 0), timezone="Asia/Shanghai", **fields
     )
+
+
+def test_session_mode_is_opt_in_and_editable():
+    body = {"prompt": "Daily news", "recurrence": _spec(ScheduleFrequency.DAILY)}
+    assert ScheduleCreate(**body).session_mode is ScheduleSessionMode.NEW_EACH_RUN
+    assert ScheduleCreate(**body, session_mode="REUSE").session_mode is ScheduleSessionMode.REUSE
+    assert (
+        ScheduleUpdate(session_mode="NEW_EACH_RUN").session_mode is ScheduleSessionMode.NEW_EACH_RUN
+    )
+    assert ScheduleUpdate().session_mode is None
+    with pytest.raises(ValidationError, match="session_mode"):
+        ScheduleUpdate(session_mode="EXISTING")
 
 
 @pytest.mark.parametrize("frequency", list(ScheduleFrequency))

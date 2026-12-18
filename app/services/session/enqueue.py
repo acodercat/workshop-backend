@@ -44,6 +44,7 @@ compacted context in ``session_context``.
 """
 
 import logging
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -140,6 +141,9 @@ async def queue_user_message(
     expert: ExpertReference | None = None,
     expert_skills: list[str] | None = None,
     locale: str = DEFAULT_LOCALE,
+    turn_connector_ids: list[int] | None = None,
+    turn_mail_account_ids: list[int] | None = None,
+    stage_turn: Callable[[int], None] | None = None,
 ) -> None:
     """Persist the user message + session_turn, flip status, wake worker.
 
@@ -208,6 +212,11 @@ async def queue_user_message(
     ``thinking_effort`` is how hard the agent thinks on this turn (``None`` =
     not at all), snapshotted onto the turn. The caller resolves it (a send
     that names none takes the session's); the session itself is not touched.
+    For scheduled turns the server supplies the task's connector and mailbox
+    picks. ``None`` uses the session's switches; an empty list grants nothing.
+    Neither override changes the switches for subsequent manual messages.
+    ``stage_turn`` lets a server-side caller record the new turn id in this
+    same transaction, before clearing the previous turn's stream or committing.
 
     Sandbox ownership lives on ``sandbox.session_id``. The worker
     resumes the latest non-TERMINATED sandbox for this session, or
@@ -264,17 +273,13 @@ async def queue_user_message(
     ]
     skill_references = await _skill_references(db, picked_skills, skills or [], locale=locale)
 
-    # Snapshot what the session's standing configuration resolves to right now
-    # — not a per-turn pick any more: the switch says "from now on", and this
-    # is the subset still owned and still connected when the turn ran.
-    # Credentials are NOT snapshotted; the worker resolves url + decrypted
-    # credential live by id.
-    accepted_connectors = await _resolve_mcp_servers(
-        db,
-        session.user_id,
-        await session_connectors.configured_ids(db, session.id),
+    # Both sources go through the same ownership and liveness checks.
+    if turn_connector_ids is None:
+        turn_connector_ids = await session_connectors.configured_ids(db, session.id)
+    accepted_connectors = await _resolve_mcp_servers(db, session.user_id, turn_connector_ids)
+    readable_mailboxes = await _resolve_mail_accounts(
+        db, session.user_id, session.id, turn_mail_account_ids
     )
-    readable_mailboxes = await _resolve_mail_accounts(db, session.user_id, session.id)
     # What became of the emails the agent drafted since it was last told:
     # sending them was the user's click, between turns, with no turn to say
     # it on but this one.
@@ -309,6 +314,9 @@ async def queue_user_message(
     )
     db.add(session_turn)
     await db.flush()
+    if stage_turn is not None:
+        stage_turn(session_turn.id)
+        await db.flush()
 
     # Reserve credits using the model_id stamped on the session.
     # Raises InsufficientCreditsError if the estimate would push the
@@ -689,27 +697,30 @@ async def _expert_skills(db: AsyncSession, expert_id: int | None) -> list[str]:
 
 
 async def _resolve_mail_accounts(
-    db: AsyncSession, user_id: int, session_id: UUID
+    db: AsyncSession, user_id: int, session_id: UUID, requested: list[int] | None = None
 ) -> list[dict[str, str | int]]:
-    """Snapshot what the worker needs to read each mailbox the session has on.
+    """Snapshot what the worker needs to read this turn's mailboxes.
 
-    Joined to ``mail_account`` with the user's id, so a switch can only ever
-    hand the worker this user's own mailboxes; one disconnected since is
-    already gone by cascade. The ids are the authorizer's names for the
+    Filter by owner for both scheduled and manual turns. A disconnected
+    account is already gone. The ids are the authorizer's names for the
     grant and its owner — not secrets, so they ride on the turn and the
     worker never reads ``mail_account``.
     """
-    rows = await db.execute(
-        select(
-            MailAccount.id,
-            MailAccount.provider,
-            MailAccount.external_account_id,
-            MailAccount.external_user_id,
-        )
-        .join(SessionMailAccount, SessionMailAccount.mail_account_id == MailAccount.id)
-        .where(SessionMailAccount.session_id == session_id, MailAccount.user_id == user_id)
-        .order_by(MailAccount.id)
-    )
+    if requested == []:
+        return []
+    query = select(
+        MailAccount.id,
+        MailAccount.provider,
+        MailAccount.external_account_id,
+        MailAccount.external_user_id,
+    ).where(MailAccount.user_id == user_id)
+    if requested is None:
+        query = query.join(
+            SessionMailAccount, SessionMailAccount.mail_account_id == MailAccount.id
+        ).where(SessionMailAccount.session_id == session_id)
+    else:
+        query = query.where(MailAccount.id.in_(requested))
+    rows = await db.execute(query.order_by(MailAccount.id))
     return [
         {
             "id": account_id,
@@ -728,7 +739,7 @@ async def _resolve_mcp_servers(
 ) -> list[dict[str, str | int]]:
     """Snapshot ``{"id", "name"}`` for each of the session's live Connectors.
 
-    ``requested`` is the session's configured Connector ids, whose
+    ``requested`` is the session's or schedule's configured Connector ids, whose
     ownership was validated when it was written. Liveness cannot be: one
     disconnected since is dropped here rather than raising, so it costs the
     turn that Connector and not the message.
@@ -743,7 +754,7 @@ async def _resolve_mcp_servers(
     """
     if not requested:
         return []
-    # ``requested`` comes from ``session_mcp_server``, whose primary key rules
+    # ``requested`` comes from a binding table whose primary key rules
     # out a duplicate; the worker connects by its own rule (failed-last), so
     # the snapshot's order carries no meaning.
     stmt = select(MCPServer.id, MCPServer.name).where(

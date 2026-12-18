@@ -28,10 +28,11 @@ from app.models.project_member import ProjectRole
 from app.models.schedule import (
     Schedule,
     ScheduleFrequency,
+    ScheduleSessionMode,
     ScheduleSkipReason,
     ScheduleStatus,
 )
-from app.models.session import AgentType, Tier
+from app.models.session import AgentType, SessionStatus, Tier
 from app.services.schedule import catch_up_grace, render_run_reminder
 from app.workers import schedule_dispatcher
 from tests.compiled_sql import compiled_sql
@@ -83,7 +84,7 @@ async def test_list_candidates_filters_before_limit() -> None:
 # these and the re-SELECT in ``_settle_skip`` reads the committed values
 # back; without modelling that, a fake would let the failed attempt's
 # in-memory writes leak into the refusal path and hide a real ordering bug.
-_MUTATED = ("status", "next_run_at", "consecutive_failures")
+_MUTATED = ("status", "next_run_at", "consecutive_failures", "reuse_session_id")
 
 
 class _FakeDb:
@@ -139,6 +140,7 @@ def _schedule(*, late_by: timedelta = timedelta(minutes=1), **overrides) -> Sche
         "user_id": 42,
         "prompt": "Summarise today's news",
         "status": ScheduleStatus.ACTIVE,
+        "session_mode": ScheduleSessionMode.NEW_EACH_RUN,
         "frequency": ScheduleFrequency.DAILY,
         "at_time": time(9, 0),
         "timezone": "Asia/Shanghai",
@@ -179,8 +181,9 @@ def _patch(
     # later succeeds is expressed; anything else applies to every attempt.
     scripted = queue_raises if isinstance(queue_raises, list) else None
 
-    async def fake_queue(_db, _redis, _session, **kwargs):
+    async def fake_queue(_db, _redis, _session, *, stage_turn, **kwargs):
         calls["queue"].append(kwargs)
+        stage_turn(len(calls["queue"]))
         if scripted is not None:
             exc = scripted.pop(0) if scripted else None
         else:
@@ -382,6 +385,7 @@ class TestHappyPath:
         run = _runs(db)[0]
         assert run.scheduled_for == occurrence
         assert run.session_id is not None
+        assert run.turn_id == 1
         assert run.skip_reason is None
 
     async def test_does_not_commit_itself(self, monkeypatch):
@@ -414,6 +418,81 @@ class TestHappyPath:
         # point can legitimately be minutes ago when catching up.
         assert schedule.next_run_at > occurrence
         assert schedule.consecutive_failures == 0
+
+
+class TestReuse:
+    async def test_first_run_creates_one_session_and_later_runs_append_turns(self, monkeypatch):
+        schedule = _schedule(session_mode=ScheduleSessionMode.REUSE)
+        db, calls = _patch(monkeypatch, schedule, connectors=(12,), mailboxes=(22,))
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
+        session_id = schedule.reuse_session_id
+        assert session_id is not None
+        await db.commit()
+        schedule.next_run_at = datetime.now(UTC) - timedelta(minutes=1)
+
+        target = SimpleNamespace(id=session_id, status=SessionStatus.COMPLETE)
+        db.scalar = AsyncMock(side_effect=[target, False, None])
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
+        assert len(calls["build"]) == len(calls["rename"]) == 1
+        assert [(run.session_id, run.turn_id) for run in _runs(db)] == [
+            (session_id, 1),
+            (session_id, 2),
+        ]
+        assert calls["queue"][1]["turn_connector_ids"] == [12]
+        assert calls["queue"][1]["turn_mail_account_ids"] == [22]
+        lookup = compiled_sql(db.scalar.await_args_list[0].args[0])
+        assert "session.user_id = 42" in lookup
+        assert "session.deleted_at IS NULL" in lookup
+        assert "session.project_id IS NULL" in lookup
+        assert "FOR UPDATE" in lookup
+
+    async def test_a_missing_target_is_replaced(self, monkeypatch):
+        old_id = uuid4()
+        schedule = _schedule(session_mode=ScheduleSessionMode.REUSE, reuse_session_id=old_id)
+        db, calls = _patch(monkeypatch, schedule)
+        db.scalar = AsyncMock(return_value=None)
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
+        assert len(calls["build"]) == 1
+        assert schedule.reuse_session_id != old_id
+        assert _runs(db)[0].session_id == schedule.reuse_session_id
+
+    async def test_a_busy_target_defers_without_opening_a_new_conversation(self, monkeypatch):
+        schedule = _schedule(session_mode=ScheduleSessionMode.REUSE, reuse_session_id=uuid4())
+        occurrence = schedule.next_run_at
+        db, calls = _patch(monkeypatch, schedule)
+        db.scalar = AsyncMock(return_value=SimpleNamespace(status=SessionStatus.RUNNING))
+        congested = set()
+
+        assert await schedule_dispatcher._process_one(7, redis=None, congested=congested) is False
+        assert schedule.next_run_at == occurrence
+        assert not congested
+        assert not calls["build"] and not calls["queue"]
+        assert not _runs(db)
+
+    async def test_a_target_still_busy_at_deadline_records_why_it_skipped(self, monkeypatch):
+        schedule = _schedule(
+            session_mode=ScheduleSessionMode.REUSE,
+            reuse_session_id=uuid4(),
+            late_by=timedelta(hours=2) - timedelta(seconds=10),
+        )
+        db, calls = _patch(monkeypatch, schedule)
+        db.scalar = AsyncMock(return_value=SimpleNamespace(status=SessionStatus.RUNNING))
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is True
+        (run,) = _runs(db)
+        assert run.skip_reason is ScheduleSkipReason.SESSION_BUSY
+        assert run.turn_id is None
+        assert not calls["build"]
+
+    async def test_a_refused_first_run_does_not_bind_a_conversation(self, monkeypatch):
+        schedule = _schedule(session_mode=ScheduleSessionMode.REUSE)
+        db, _ = _patch(monkeypatch, schedule, queue_raises=ConcurrentTaskLimitError(5))
+
+        assert await schedule_dispatcher._process_one(7, redis=None) is False
+        assert schedule.reuse_session_id is None
+        assert not _runs(db)
 
 
 class TestNotActionable:

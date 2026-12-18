@@ -10,7 +10,7 @@ recurrence by :mod:`app.services.schedule.lifecycle` whenever the recurrence
 changes or the schedule is activated, so the dispatcher's scan column and the
 spec the owner sees can never disagree.
 
-An occurrence's outcome is the **first turn** of the session it created, and
+An occurrence's outcome comes from the exact turn it queued, and
 every read here — the history, the card's latest run, the unread badge —
 joins it through :func:`_with_outcome`, so they cannot answer differently.
 """
@@ -28,7 +28,6 @@ from sqlalchemy import (
     func,
     or_,
     select,
-    true,
     update as sql_update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +38,7 @@ from app.common.pagination import paginate
 from app.errors import ScheduleActiveLimitError, ScheduleLimitError
 from app.models.project import Project
 from app.models.project_member import ProjectMember, ProjectRole
-from app.models.schedule import Schedule, ScheduleRun, ScheduleStatus
+from app.models.schedule import Schedule, ScheduleRun, ScheduleSessionMode, ScheduleStatus
 from app.models.session import AgentType, Session
 from app.models.session_turn import SessionTurn, SessionTurnStatus, TerminationReason
 from app.models.user import User
@@ -150,35 +149,17 @@ async def _assert_activation_headroom(
 
 # --- Occurrences ------------------------------------------------------------
 
-# The turn the *dispatcher* enqueued — the first one, by id. A scheduled
-# session is an ordinary session once it exists: nothing in the message
-# endpoint knows about schedules, so its owner can keep prompting it and
-# sessions run hundreds of turns deep. ``order_by`` + ``limit(1)`` is what
-# picks the scheduled run out of everything that followed it.
-_first_turn = (
-    select(
-        SessionTurn.status.label("status"),
-        SessionTurn.termination_reason.label("termination_reason"),
-        SessionTurn.created_at.label("started_at"),
-        SessionTurn.terminated_at.label("ended_at"),
-    )
-    .where(SessionTurn.session_id == ScheduleRun.session_id)
-    .order_by(SessionTurn.id.asc())
-    .limit(1)
-    .lateral("first_turn")
-)
-
 
 def _with_outcome(query: Select) -> Select:
     """*query* over ``schedule_run``, joined to what decides each outcome:
-    the session it created, and that session's first turn.
+    the destination session and the particular turn this occurrence queued.
 
     The one definition of an occurrence's outcome — the history, the card's
     latest run and the unread badge all build on it, so they cannot join it
     differently. Both joins are outer: a skipped occurrence has neither.
     """
-    return query.join(Session, Session.id == ScheduleRun.session_id, isouter=True).outerjoin(
-        _first_turn, true()
+    return query.outerjoin(Session, Session.id == ScheduleRun.session_id).outerjoin(
+        SessionTurn, SessionTurn.id == ScheduleRun.turn_id
     )
 
 
@@ -190,10 +171,10 @@ def _runs(condition: ColumnElement[bool]) -> Select:
         select(
             ScheduleRun,
             Session.deleted_at.label("session_deleted_at"),
-            _first_turn.c.status,
-            _first_turn.c.termination_reason,
-            _first_turn.c.started_at,
-            _first_turn.c.ended_at,
+            SessionTurn.status,
+            SessionTurn.termination_reason,
+            SessionTurn.created_at.label("started_at"),
+            SessionTurn.terminated_at.label("ended_at"),
         )
     ).where(condition)
 
@@ -267,7 +248,7 @@ def _unread(user_id: int) -> Select[tuple[int]]:
             ScheduleRun.skip_reason.is_not(None),
             and_(
                 Session.deleted_at.is_(None),
-                _first_turn.c.status.in_(_TURN_ENDED),
+                SessionTurn.status.in_(_TURN_ENDED),
             ),
         ),
     )
@@ -372,6 +353,7 @@ async def create_schedule(
         user_id=current_user.id,
         prompt=body.prompt,
         status=ScheduleStatus.ACTIVE,
+        session_mode=body.session_mode,
         tier=body.tier,
         thinking_effort=body.thinking_effort,
         # Not exposed by the create form: a scheduled task runs the sandbox
@@ -498,6 +480,14 @@ async def update_schedule(
         await _assert_activation_headroom(db, current_user.id, excluding=schedule.id)
     if body.prompt is not None:
         schedule.prompt = body.prompt
+    if (
+        body.session_mode is ScheduleSessionMode.NEW_EACH_RUN
+        or (body.tier is not None and body.tier != schedule.tier)
+        or (moving and body.project_id != schedule.project_id)
+    ):
+        schedule.reuse_session_id = None
+    if body.session_mode is not None:
+        schedule.session_mode = body.session_mode
     if body.tier is not None:
         schedule.tier = body.tier
     if "thinking_effort" in body.model_fields_set:

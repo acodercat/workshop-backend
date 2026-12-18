@@ -19,7 +19,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.common.text import printable
 from app.common.timezones import is_known_timezone
 from app.integrations.mail.protocol import MailProvider
-from app.models.schedule import ScheduleFrequency, ScheduleSkipReason, ScheduleStatus
+from app.models.schedule import (
+    ScheduleFrequency,
+    ScheduleSessionMode,
+    ScheduleSkipReason,
+    ScheduleStatus,
+)
 from app.models.session import DEFAULT_THINKING_EFFORT, ThinkingEffort, Tier
 from app.models.session_turn import SessionTurnStatus, TerminationReason
 from app.schemas.session import CONNECTORS_MAX, SKILLS_MAX
@@ -132,6 +137,7 @@ class ScheduleCreate(BaseModel):
     # occurrence asking it.
     prompt: str = Field(..., min_length=1, max_length=8000)
     recurrence: RecurrenceSpec
+    session_mode: ScheduleSessionMode = ScheduleSessionMode.NEW_EACH_RUN
     # Left out by the form, which offers no model choice: FAST, as a new
     # session.
     tier: Tier = Tier.FAST
@@ -172,6 +178,7 @@ class ScheduleUpdate(BaseModel):
 
     prompt: str | None = Field(default=None, min_length=1, max_length=8000)
     recurrence: RecurrenceSpec | None = None
+    session_mode: ScheduleSessionMode | None = None
     tier: Tier | None = None
     thinking_effort: ThinkingEffort | None = None
     # Whole-set replacements, not deltas: the form submits what it wants,
@@ -191,9 +198,8 @@ class ScheduleRunResponse(BaseModel):
     """One occurrence the dispatcher acted on, and how it went.
 
     Exactly one of three shapes. Skipped: ``skip_reason`` is set and nothing
-    else is. Ran: ``turn_status`` is set, from the *first* turn of the
-    session it created — the turn the dispatcher queued, not whatever the
-    owner went on to send in that session afterwards. Neither: a row no
+    else is. Ran: ``turn_status`` is set, from the exact turn the dispatcher
+    queued, whether it opened a new session or reused one. Neither: a row no
     current path writes, or a session hard-deleted along with its turns; the
     client renders it as "did not run".
 
@@ -237,6 +243,7 @@ class ScheduleResponse(BaseModel):
     id: int
     prompt: str
     status: ScheduleStatus
+    session_mode: ScheduleSessionMode
     frequency: ScheduleFrequency
     at_time: time
     timezone: str

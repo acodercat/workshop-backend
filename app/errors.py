@@ -508,6 +508,13 @@ class QueuedMessageLimitError(AppError):
         )
 
 
+class ShareSnapshotChangedError(AppError):
+    """The owner has not confirmed the current end of this conversation."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "share_snapshot_changed"
+
+
 class ShareNotFoundError(AppError):
     """No live share behind that token: never created, revoked, or its
     session is gone. One type for all of them, because the visitor's next
