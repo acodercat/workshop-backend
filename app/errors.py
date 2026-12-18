@@ -767,6 +767,37 @@ class ProjectLimitError(AppError):
         )
 
 
+# ── Workspaces ──────────────────────────────────────────────────────────────
+
+
+class WorkspaceNotFoundError(AppError):
+    """No workspace with that id owned by the caller."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_type = "workspace_not_found"
+
+
+class WorkspaceLimitError(AppError):
+    """The caller is at the per-account cap on workspaces. Cleared by
+    deleting one."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_type = "workspace_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} workspaces per account; delete some to make room.",
+            details={"limit": limit},
+        )
+
+
+class DefaultWorkspaceDeleteError(AppError):
+    """The user's default workspace cannot be deleted."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "default_workspace_cannot_delete"
+
+
 class ProjectFileNotFoundError(AppError):
     """No live file with that id in the project — the project itself has
     already been resolved as one the caller is a member of."""

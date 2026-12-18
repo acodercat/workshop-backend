@@ -103,6 +103,9 @@ class SessionCreate(BaseModel):
     # Start the session in this project. Membership is checked in the
     # endpoint.
     project_id: UUID | None = None
+    # Start the session in this workspace folder; when omitted or null, it
+    # belongs to the user's default workspace.
+    workspace_id: UUID | None = None
     # The to-do in that project the session is started from — a task of
     # the project's plan. Checked to be in the project in the endpoint.
     work_item_id: UUID | None = None
@@ -146,6 +149,7 @@ class SessionUpdate(BaseModel):
 
     title: str | None = None
     project_id: UUID | None = None
+    workspace_id: UUID | None = None
     pinned: bool | None = None
     thinking_effort: ThinkingEffort | None = None
 
@@ -160,6 +164,7 @@ class SessionResponse(BaseModel):
     tier: Tier
     agent_type: AgentType
     project_id: UUID | None
+    workspace_id: UUID | None = None
     # The expert the session runs under; never changes.
     expert_id: int | None
     created_at: datetime
@@ -432,6 +437,7 @@ class SessionDetailResponse(BaseModel):
     tier: Tier
     agent_type: AgentType
     project_id: UUID | None
+    workspace_id: UUID | None = None
     work_item_id: UUID | None = None
     # The expert the session runs under; never changes.
     expert_id: int | None

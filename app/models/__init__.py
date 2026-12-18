@@ -64,6 +64,7 @@ from app.models.user import User, UserStatus
 from app.models.user_feedback import FeedbackStatus, UserFeedback
 from app.models.user_identity import UserIdentity
 from app.models.user_skill_preference import UserSkillPreference
+from app.models.workspace import Workspace
 
 __all__ = [
     "Base",
@@ -127,4 +128,5 @@ __all__ = [
     "UserIdentity",
     "UserSkillPreference",
     "UserStatus",
+    "Workspace",
 ]

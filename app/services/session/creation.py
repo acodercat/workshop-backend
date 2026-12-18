@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import UnconfiguredTierError
 from app.models.session import AgentType, Session, SessionStatus, ThinkingEffort, Tier
+from app.services import workspace as workspace_service
 from app.services.credits.rates import snapshot_rate
 from app.services.session import (
     connectors as session_connectors,
@@ -82,19 +83,26 @@ async def build_session(
     project_id: uuid.UUID | None,
     expert_id: int | None,
     mail_conversation: bool,
+    workspace_id: uuid.UUID | None = None,
 ) -> Session:
     """Add a new session to *db* and flush it, without committing.
 
     ``connector_ids`` and ``mail_account_ids`` must already be
-    ownership-filtered, and ``project_id``
-    must name an open project the caller is an editor in, locked, and ``expert_id``
-    a published expert — these checks read a request's untrusted input and
-    belong to whoever accepted it.
+    ownership-filtered, ``project_id`` must name an open project the caller
+    is an editor in, locked, ``workspace_id`` (when set) must name an owned
+    workspace, locked, and ``expert_id`` a published expert — these checks
+    read a request's untrusted input and belong to whoever accepted it. When
+    ``workspace_id`` is omitted, the session is placed in the user's default
+    workspace.
 
     Raises:
         UnconfiguredTierError: the tier maps to no model, or to one absent
             from ``settings.supported_session_model_ids``.
     """
+    resolved_workspace_id = workspace_id
+    if resolved_workspace_id is None:
+        default_workspace = await workspace_service.ensure_default_workspace(db, user_id)
+        resolved_workspace_id = default_workspace.id
     session = Session(
         title=title,
         user_id=user_id,
@@ -104,6 +112,7 @@ async def build_session(
         thinking_effort=thinking_effort,
         status=SessionStatus.IDLE,
         project_id=project_id,
+        workspace_id=resolved_workspace_id,
         expert_id=expert_id,
         mail_conversation=mail_conversation,
     )

@@ -106,7 +106,7 @@ from app.schemas.session import (
 )
 from app.schemas.session_share import ShareCreate, ShareResponse, ShareSettings
 from app.schemas.site import SessionSiteResponse
-from app.services import credits, file_storage
+from app.services import credits, file_storage, workspace as workspace_service
 from app.services.connector import ownership as connector_ownership
 from app.services.expert import render_expert_reminder, require_ready_expert
 from app.services.file_storage import (
@@ -166,7 +166,7 @@ DEFAULT_HISTORY_TURNS = 5
 
 #: ``PATCH`` fields that are not activity on the session: sent on their own,
 #: they leave its place among the recent ones alone.
-_NOT_ACTIVITY = frozenset({"pinned", "thinking_effort"})
+_NOT_ACTIVITY = frozenset({"pinned", "thinking_effort", "workspace_id"})
 
 router = APIRouter(tags=["sessions"])
 
@@ -250,11 +250,12 @@ async def _project_to_write_in(db: AsyncSession, user_id: int, project_id: uuid.
 
 
 def _response(session: Session, owner_name: str | None, viewer_id: int) -> SessionResponse:
-    """A session as ``viewer_id`` reads it. A pin sorts its owner's own
-    list, so another member reads none."""
+    """A session as ``viewer_id`` reads it. A pin and workspace belong to
+    its owner's own sidebar, so another member reads neither."""
     update: dict[str, object] = {"owner_name": owner_name}
     if session.user_id != viewer_id:
         update["pinned_at"] = None
+        update["workspace_id"] = None
     return SessionResponse.model_validate(session).model_copy(update=update)
 
 
@@ -442,6 +443,10 @@ async def create_session(
             )
     if body.expert_id is not None:
         await require_ready_expert(db, body.expert_id)
+    if body.workspace_id is not None:
+        await workspace_service.require_workspace(
+            db, user_id=current_user.id, workspace_id=body.workspace_id, for_update=True
+        )
     session = await build_session(
         db,
         user_id=current_user.id,
@@ -452,6 +457,7 @@ async def create_session(
         connector_ids=configured,
         mail_account_ids=mailboxes,
         project_id=body.project_id,
+        workspace_id=body.workspace_id,
         expert_id=body.expert_id,
         mail_conversation=body.mail_conversation,
     )
@@ -474,13 +480,14 @@ async def list_sessions(
     project_id: Annotated[uuid.UUID | None, Query()] = None,
     source: Annotated[Literal["work_item", "direct"] | None, Query()] = None,
     mail_conversation: Annotated[bool | None, Query()] = None,
+    workspace_id: Annotated[uuid.UUID | None, Query()] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(authenticate_and_get_user),
 ) -> PaginatedResponse[SessionResponse]:
     """List the caller's non-deleted sessions: pinned ones first, the most
     recently pinned on top, then the rest, most recently updated first.
-    A project's list is every member's, so it is in update order alone, and
-    only the caller's own sessions carry their pin.
+    Project lists use update order alone. Only the caller's own sessions
+    carry their pin and workspace.
 
     ``search`` is an optional substring match on the session title,
     applied server-side (like ``GET /sessions/files``) so the client can
@@ -489,19 +496,22 @@ async def list_sessions(
     ``NULL ILIKE`` is NULL — which is the wanted answer: an untitled row
     has nothing to match against.
 
-    ``project_id`` lists one project's sessions — every member's, not only
-    the caller's, so the caller must be a member (404 otherwise). There
-    ``source`` narrows them to the ones started from a to-do
-    (``work_item``) or not (``direct``).
+    ``project_id`` lists all members' sessions in that project and requires
+    membership (404 otherwise). There ``source`` narrows them to the ones
+    started from a to-do (``work_item``) or not (``direct``).
+
+    ``workspace_id`` requires an owned workspace (404 otherwise) and limits
+    results to the caller's sessions in it, including legacy unassigned
+    sessions for the default workspace. With both filters, only the caller's
+    sessions in both the project and the workspace are returned.
 
     ``mail_conversation`` narrows the list to the sessions started on the
     mail page (``true``) or the rest (``false``).
     """
     conditions: list[ColumnElement[bool]] = [Session.deleted_at.is_(None)]
-    # A project's list is every member's, so another's pin cannot sort it.
+    # Keep project ordering even when filtering down to the caller's tasks.
     order: list[UnaryExpression[Any]] = [Session.updated_at.desc()]
     if project_id is None:
-        conditions.append(Session.user_id == current_user.id)
         order.insert(0, Session.pinned_at.desc().nulls_last())
     else:
         await project_access.require_project(db, user_id=current_user.id, project_id=project_id)
@@ -510,6 +520,13 @@ async def list_sessions(
             conditions.append(Session.work_item_id.is_not(None))
         elif source == "direct":
             conditions.append(Session.work_item_id.is_(None))
+    if workspace_id is not None:
+        workspace = await workspace_service.require_workspace(
+            db, user_id=current_user.id, workspace_id=workspace_id
+        )
+        conditions.append(workspace_service.session_filter(workspace))
+    elif project_id is None:
+        conditions.append(Session.user_id == current_user.id)
     if mail_conversation is not None:
         conditions.append(Session.mail_conversation.is_(mail_conversation))
     if search:
@@ -946,6 +963,7 @@ async def get_session(
         tier=session.tier,
         agent_type=session.agent_type,
         project_id=session.project_id,
+        workspace_id=session.workspace_id if own else None,
         expert_id=session.expert_id,
         connectors=await session_connectors.configured_ids(db, session_id) if own else [],
         mail_accounts=(await session_mail_accounts.configured_ids(db, session_id) if own else []),
@@ -983,6 +1001,10 @@ async def update_session(
     ``null`` = off). The user's other tabs and devices are told
     (``session.updated``).
 
+    ``workspace_id`` moves the session to an owned workspace, ``null`` to
+    the default. Omit it to leave the workspace alone. Moving between
+    workspaces alone does not change the session's recent activity time.
+
     A move into a project locks the project before the session — the order
     every write that changes what a project holds takes, so a move cannot
     land in a project being deleted. The session is locked for any move,
@@ -990,12 +1012,25 @@ async def update_session(
     runs under the lock enqueue takes.
     """
     moving = "project_id" in body.model_fields_set
+    moving_workspace = "workspace_id" in body.model_fields_set
     target = (
         await _project_to_write_in(db, current_user.id, body.project_id)
         if moving and body.project_id is not None
         else None
     )
-    session = await _get_or_404(db, session_id, current_user.id, for_update=moving)
+    target_workspace_id: uuid.UUID | None = None
+    if moving_workspace:
+        if body.workspace_id is not None:
+            target_ws = await workspace_service.require_workspace(
+                db, user_id=current_user.id, workspace_id=body.workspace_id, for_update=True
+            )
+            target_workspace_id = target_ws.id
+        else:
+            default_ws = await workspace_service.ensure_default_workspace(db, current_user.id)
+            target_workspace_id = default_ws.id
+    session = await _get_or_404(
+        db, session_id, current_user.id, for_update=moving or moving_workspace
+    )
     if body.title is not None:
         session.title = body.title
     if moving and session.project_id != body.project_id:
@@ -1010,6 +1045,8 @@ async def update_session(
         session.project_id = body.project_id
         # A to-do is in one project; the session has left it.
         session.work_item_id = None
+    if moving_workspace:
+        session.workspace_id = target_workspace_id
     if body.pinned is not None:
         await session_pinning.set_pinned(db, session, body.pinned)
     if "thinking_effort" in body.model_fields_set:
