@@ -5794,5 +5794,1239 @@
         "description": "Read Notion's setup or usage guide for external integrations."
       }
     }
+  },
+  "https://mcp.sentry.dev/mcp": {
+    "add_issue_note": {
+      "zh-CN": {
+        "title": "为 Issue 添加评论",
+        "description": "在 Sentry Issue 的动态中发布一条全团队可见的评论。"
+      },
+      "zh-HK": {
+        "title": "為 Issue 新增留言",
+        "description": "在 Sentry Issue 的動態中發佈一則全團隊可見的留言。"
+      },
+      "en-US": {
+        "title": "Add a comment to an issue",
+        "description": "Post a comment on a Sentry issue's activity feed that the whole team can see."
+      }
+    },
+    "add_team_to_project": {
+      "zh-CN": {
+        "title": "为项目添加团队",
+        "description": "授予某个团队访问指定 Sentry 项目的权限。"
+      },
+      "zh-HK": {
+        "title": "為項目加入團隊",
+        "description": "授予某個團隊存取指定 Sentry 項目的權限。"
+      },
+      "en-US": {
+        "title": "Add a team to a project",
+        "description": "Give a team access to a Sentry project."
+      }
+    },
+    "analyze_issue_with_seer": {
+      "zh-CN": {
+        "title": "用 Seer 分析 Issue 根因",
+        "description": "启动 Seer AI 分析 Issue，给出根本原因、相关代码位置和修复建议。"
+      },
+      "zh-HK": {
+        "title": "用 Seer 分析 Issue 根源",
+        "description": "啟動 Seer AI 分析 Issue，提供根本原因、相關程式碼位置及修正建議。"
+      },
+      "en-US": {
+        "title": "Analyze an issue with Seer",
+        "description": "Run a Seer AI analysis on an issue to find its root cause, the code involved, and a suggested fix."
+      }
+    },
+    "approve_snapshot": {
+      "zh-CN": {
+        "title": "批准快照的视觉变更",
+        "description": "批准一次预发布快照中的界面截图变更，使其状态检查通过。"
+      },
+      "zh-HK": {
+        "title": "批准快照的視覺變更",
+        "description": "批准一次預發佈快照中的介面截圖變更，令其狀態檢查通過。"
+      },
+      "en-US": {
+        "title": "Approve snapshot changes",
+        "description": "Approve the visual changes in a preprod snapshot so its status check passes."
+      }
+    },
+    "create_alert_rule": {
+      "zh-CN": {
+        "title": "创建告警规则",
+        "description": "新建一条告警，在关联的 Issue 或监控触发时通过 Slack、邮件、PagerDuty 等发送通知。"
+      },
+      "zh-HK": {
+        "title": "建立警報規則",
+        "description": "新增一條警報，在相關的 Issue 或監控觸發時透過 Slack、電郵、PagerDuty 等發送通知。"
+      },
+      "en-US": {
+        "title": "Create an alert rule",
+        "description": "Create an alert that sends Slack, email, PagerDuty, or other notifications when its linked issues or monitors trigger."
+      }
+    },
+    "create_dashboard": {
+      "zh-CN": {
+        "title": "创建仪表盘",
+        "description": "新建一个 Sentry 仪表盘，包含基于错误、Span、日志、指标或 Issue 的图表与表格。"
+      },
+      "zh-HK": {
+        "title": "建立儀表板",
+        "description": "新增一個 Sentry 儀表板，包含以錯誤、Span、日誌、指標或 Issue 為基礎的圖表與表格。"
+      },
+      "en-US": {
+        "title": "Create a dashboard",
+        "description": "Create a Sentry dashboard with charts and tables over errors, spans, logs, metrics, or issues."
+      }
+    },
+    "create_dsn": {
+      "zh-CN": {
+        "title": "创建 DSN",
+        "description": "为已有的 Sentry 项目新增一个 DSN（客户端密钥），例如单独的生产环境密钥。"
+      },
+      "zh-HK": {
+        "title": "建立 DSN",
+        "description": "為現有的 Sentry 項目新增一個 DSN（客戶端金鑰），例如獨立的正式環境金鑰。"
+      },
+      "en-US": {
+        "title": "Create a DSN",
+        "description": "Add another DSN (client key) to an existing Sentry project, such as a separate production key."
+      }
+    },
+    "create_explore_saved_query": {
+      "zh-CN": {
+        "title": "保存 Explore 查询",
+        "description": "将一个 Explore 查询连同筛选条件、时间范围和图表设置保存下来，便于之后打开。"
+      },
+      "zh-HK": {
+        "title": "儲存 Explore 查詢",
+        "description": "將一個 Explore 查詢連同篩選條件、時間範圍及圖表設定儲存起來，方便日後開啟。"
+      },
+      "en-US": {
+        "title": "Save an Explore query",
+        "description": "Save an Explore query with its filters, time range, and chart settings so it can be reopened later."
+      }
+    },
+    "create_metric_monitor": {
+      "zh-CN": {
+        "title": "创建指标监控",
+        "description": "新建一个指标监控，在错误数、延迟等指标越过设定阈值时触发。"
+      },
+      "zh-HK": {
+        "title": "建立指標監控",
+        "description": "新增一個指標監控，在錯誤數、延遲等指標超出設定門檻時觸發。"
+      },
+      "en-US": {
+        "title": "Create a metric monitor",
+        "description": "Create a metric monitor that triggers when a metric such as error count or latency crosses a threshold."
+      }
+    },
+    "create_monitor": {
+      "zh-CN": {
+        "title": "创建 Cron 监控",
+        "description": "新建一个 Cron 监控，在定时任务漏跑、失败或超时时发出告警。"
+      },
+      "zh-HK": {
+        "title": "建立 Cron 監控",
+        "description": "新增一個 Cron 監控，在排程工作漏跑、失敗或逾時時發出警報。"
+      },
+      "en-US": {
+        "title": "Create a Cron monitor",
+        "description": "Create a Cron monitor that alerts when a scheduled job is missed, fails, or runs too long."
+      }
+    },
+    "create_project": {
+      "zh-CN": {
+        "title": "创建项目",
+        "description": "为应用或服务新建一个 Sentry 项目，并生成接入 SDK 所需的 DSN。"
+      },
+      "zh-HK": {
+        "title": "建立項目",
+        "description": "為應用程式或服務新增一個 Sentry 項目，並產生接入 SDK 所需的 DSN。"
+      },
+      "en-US": {
+        "title": "Create a project",
+        "description": "Create a new Sentry project for an app or service, along with the DSN its SDK needs."
+      }
+    },
+    "create_team": {
+      "zh-CN": {
+        "title": "创建团队",
+        "description": "在 Sentry 组织中新建一个团队。"
+      },
+      "zh-HK": {
+        "title": "建立團隊",
+        "description": "在 Sentry 組織中新增一個團隊。"
+      },
+      "en-US": {
+        "title": "Create a team",
+        "description": "Create a new team in your Sentry organization."
+      }
+    },
+    "create_uptime_monitor": {
+      "zh-CN": {
+        "title": "创建 Uptime 监控",
+        "description": "新建一个 Uptime 监控，定时通过 HTTP 检查某个网址是否可访问。"
+      },
+      "zh-HK": {
+        "title": "建立 Uptime 監控",
+        "description": "新增一個 Uptime 監控，定時透過 HTTP 檢查某個網址能否存取。"
+      },
+      "en-US": {
+        "title": "Create an uptime monitor",
+        "description": "Create an uptime monitor that checks a URL over HTTP on a regular interval."
+      }
+    },
+    "delete_alert_rule": {
+      "zh-CN": {
+        "title": "删除告警规则",
+        "description": "永久删除一条告警及其对所有关联项目和监控的通知，监控本身保留。"
+      },
+      "zh-HK": {
+        "title": "刪除警報規則",
+        "description": "永久刪除一條警報及其對所有相關項目和監控的通知，監控本身會保留。"
+      },
+      "en-US": {
+        "title": "Delete an alert rule",
+        "description": "Permanently delete an alert and its notifications for every linked project and monitor, keeping the monitors themselves."
+      }
+    },
+    "delete_dashboard": {
+      "zh-CN": {
+        "title": "删除仪表盘",
+        "description": "永久删除一个 Sentry 仪表盘及其全部组件，删除后无法恢复。"
+      },
+      "zh-HK": {
+        "title": "刪除儀表板",
+        "description": "永久刪除一個 Sentry 儀表板及其所有小工具，刪除後無法還原。"
+      },
+      "en-US": {
+        "title": "Delete a dashboard",
+        "description": "Permanently delete a Sentry dashboard and all its widgets, with no way to restore it."
+      }
+    },
+    "delete_metric_monitor": {
+      "zh-CN": {
+        "title": "删除指标监控",
+        "description": "永久删除一个指标监控及其历史告警记录，关联的告警规则保留。"
+      },
+      "zh-HK": {
+        "title": "刪除指標監控",
+        "description": "永久刪除一個指標監控及其歷史警報記錄，相關的警報規則會保留。"
+      },
+      "en-US": {
+        "title": "Delete a metric monitor",
+        "description": "Permanently delete a metric monitor and its alert history, keeping any linked alerts."
+      }
+    },
+    "delete_monitor_environment": {
+      "zh-CN": {
+        "title": "删除 Cron 监控的环境",
+        "description": "从 Cron 监控中不可恢复地删除一个环境，监控本身和其他环境保留。"
+      },
+      "zh-HK": {
+        "title": "刪除 Cron 監控的環境",
+        "description": "從 Cron 監控中不可還原地刪除一個環境，監控本身及其他環境會保留。"
+      },
+      "en-US": {
+        "title": "Delete a Cron monitor environment",
+        "description": "Irreversibly remove one environment from a Cron monitor, keeping the monitor and its other environments."
+      }
+    },
+    "delete_uptime_monitor": {
+      "zh-CN": {
+        "title": "删除 Uptime 监控",
+        "description": "永久删除一个检查网址可用性的 Uptime 监控。"
+      },
+      "zh-HK": {
+        "title": "刪除 Uptime 監控",
+        "description": "永久刪除一個檢查網址可用性的 Uptime 監控。"
+      },
+      "en-US": {
+        "title": "Delete an uptime monitor",
+        "description": "Permanently delete an uptime monitor that checks a URL."
+      }
+    },
+    "find_alert_rules": {
+      "zh-CN": {
+        "title": "查找告警规则",
+        "description": "列出组织中的告警规则及其触发条件、通知方式、负责人和环境。"
+      },
+      "zh-HK": {
+        "title": "查找警報規則",
+        "description": "列出組織中的警報規則及其觸發條件、通知方式、負責人及環境。"
+      },
+      "en-US": {
+        "title": "Find alert rules",
+        "description": "List your organization's alert rules with their conditions, notification actions, owner, and environment."
+      }
+    },
+    "find_dashboards": {
+      "zh-CN": {
+        "title": "查找仪表盘",
+        "description": "按标题列出或搜索组织中的 Sentry 仪表盘。"
+      },
+      "zh-HK": {
+        "title": "查找儀表板",
+        "description": "按標題列出或搜尋組織中的 Sentry 儀表板。"
+      },
+      "en-US": {
+        "title": "Find dashboards",
+        "description": "List or search your organization's Sentry dashboards by title."
+      }
+    },
+    "find_dropped_events": {
+      "zh-CN": {
+        "title": "查找被丢弃的事件",
+        "description": "查看 Sentry 在存储前因采样、过滤、限流或配额而丢弃的事件量及原因。"
+      },
+      "zh-HK": {
+        "title": "查找被捨棄的事件",
+        "description": "查看 Sentry 在儲存前因取樣、篩選、限流或配額而捨棄的事件量及原因。"
+      },
+      "en-US": {
+        "title": "Find dropped events",
+        "description": "Show how many events Sentry dropped before storing them, and why, such as sampling, filters, rate limits, or quota."
+      }
+    },
+    "find_dsns": {
+      "zh-CN": {
+        "title": "查看项目 DSN",
+        "description": "列出某个 Sentry 项目的 DSN（客户端密钥），即 SDK 上报事件所用的地址。"
+      },
+      "zh-HK": {
+        "title": "查看項目 DSN",
+        "description": "列出某個 Sentry 項目的 DSN（客戶端金鑰），即 SDK 上報事件所用的位址。"
+      },
+      "en-US": {
+        "title": "Find project DSNs",
+        "description": "List a Sentry project's DSNs (client keys), the addresses its SDK uses to send events."
+      }
+    },
+    "find_inbox_items": {
+      "zh-CN": {
+        "title": "查看 Sentry 收件箱",
+        "description": "列出分配给你或你团队、提到你的 Issue，以及待审阅的 Seer 拉取请求和已完成的调查。"
+      },
+      "zh-HK": {
+        "title": "查看 Sentry 收件匣",
+        "description": "列出指派給你或你的團隊、提及你的 Issue，以及待審閱的 Seer Pull Request 和已完成的調查。"
+      },
+      "en-US": {
+        "title": "Check your Sentry inbox",
+        "description": "List issues assigned to or mentioning you or your team, Seer pull requests ready for review, and finished investigations."
+      }
+    },
+    "find_metric_monitors": {
+      "zh-CN": {
+        "title": "查找指标监控",
+        "description": "列出在错误数、延迟、崩溃率等指标越过阈值时告警的指标监控。"
+      },
+      "zh-HK": {
+        "title": "查找指標監控",
+        "description": "列出在錯誤數、延遲、當機率等指標超出門檻時發出警報的指標監控。"
+      },
+      "en-US": {
+        "title": "Find metric monitors",
+        "description": "List metric monitors that alert when error counts, latency, crash rate, or other metrics cross a threshold."
+      }
+    },
+    "find_monitors": {
+      "zh-CN": {
+        "title": "查找 Cron 监控",
+        "description": "列出跟踪定时任务运行情况的 Cron 监控及其状态、计划和负责人。"
+      },
+      "zh-HK": {
+        "title": "查找 Cron 監控",
+        "description": "列出追蹤排程工作執行情況的 Cron 監控及其狀態、排程及負責人。"
+      },
+      "en-US": {
+        "title": "Find Cron monitors",
+        "description": "List Cron monitors that track scheduled jobs, with their status, schedule, and owner."
+      }
+    },
+    "find_organizations": {
+      "zh-CN": {
+        "title": "查找组织",
+        "description": "列出或搜索你有权访问的 Sentry 组织。"
+      },
+      "zh-HK": {
+        "title": "查找組織",
+        "description": "列出或搜尋你有權存取的 Sentry 組織。"
+      },
+      "en-US": {
+        "title": "Find organizations",
+        "description": "List or search the Sentry organizations you can access."
+      }
+    },
+    "find_project_members": {
+      "zh-CN": {
+        "title": "查找项目成员",
+        "description": "列出可在某个 Sentry 项目中被分配 Issue 的用户和团队，例如按邮箱查人。"
+      },
+      "zh-HK": {
+        "title": "查找項目成員",
+        "description": "列出可在某個 Sentry 項目中獲指派 Issue 的用戶及團隊，例如按電郵查找某人。"
+      },
+      "en-US": {
+        "title": "Find project members",
+        "description": "List the users and teams that can be assigned issues in a Sentry project, such as finding someone by email."
+      }
+    },
+    "find_projects": {
+      "zh-CN": {
+        "title": "查找项目",
+        "description": "列出或搜索 Sentry 组织中的项目。"
+      },
+      "zh-HK": {
+        "title": "查找項目",
+        "description": "列出或搜尋 Sentry 組織中的項目。"
+      },
+      "en-US": {
+        "title": "Find projects",
+        "description": "List or search the projects in your Sentry organization."
+      }
+    },
+    "find_related_issues": {
+      "zh-CN": {
+        "title": "查找相关 Issue",
+        "description": "找出与某个 Issue 相关的 Issue，如疑似重复、同一 Trace 中的其他错误或 Seer 判定根因相同的问题。"
+      },
+      "zh-HK": {
+        "title": "查找相關 Issue",
+        "description": "找出與某個 Issue 相關的 Issue，例如疑似重複、同一 Trace 中的其他錯誤或 Seer 判定根源相同的問題。"
+      },
+      "en-US": {
+        "title": "Find related issues",
+        "description": "Find issues related to an issue, such as likely duplicates, other errors in the same trace, or issues Seer says share a root cause."
+      }
+    },
+    "find_releases": {
+      "zh-CN": {
+        "title": "查找版本（Release）",
+        "description": "列出或搜索组织或项目中已部署的版本，以及每个版本的新增 Issue 和最近部署情况。"
+      },
+      "zh-HK": {
+        "title": "查找版本（Release）",
+        "description": "列出或搜尋組織或項目中已部署的版本，以及每個版本的新增 Issue 和最近部署情況。"
+      },
+      "en-US": {
+        "title": "Find releases",
+        "description": "List or search deployed releases in an organization or project, with each one's new issues and latest deploy."
+      }
+    },
+    "find_teams": {
+      "zh-CN": {
+        "title": "查找团队",
+        "description": "列出或搜索 Sentry 组织中的团队。"
+      },
+      "zh-HK": {
+        "title": "查找團隊",
+        "description": "列出或搜尋 Sentry 組織中的團隊。"
+      },
+      "en-US": {
+        "title": "Find teams",
+        "description": "List or search the teams in your Sentry organization."
+      }
+    },
+    "find_uptime_monitors": {
+      "zh-CN": {
+        "title": "查找 Uptime 监控",
+        "description": "列出检查网址可用性的 Uptime 监控及其网址、状态和检查间隔。"
+      },
+      "zh-HK": {
+        "title": "查找 Uptime 監控",
+        "description": "列出檢查網址可用性的 Uptime 監控及其網址、狀態及檢查間隔。"
+      },
+      "en-US": {
+        "title": "Find uptime monitors",
+        "description": "List uptime monitors that check URLs, with each one's URL, status, and check interval."
+      }
+    },
+    "get_agent_conversation_details": {
+      "zh-CN": {
+        "title": "查看 Agent 对话记录",
+        "description": "读取 Sentry 中一次 AI Agent 对话的完整记录，包括消息、工具调用以及对应的 Trace。"
+      },
+      "zh-HK": {
+        "title": "查看 Agent 對話記錄",
+        "description": "讀取 Sentry 中一次 AI Agent 對話的完整記錄，包括訊息、工具調用及對應的 Trace。"
+      },
+      "en-US": {
+        "title": "View an agent conversation",
+        "description": "Read the full transcript of one AI agent conversation recorded in Sentry, including messages, tool calls, and their traces."
+      }
+    },
+    "get_alert_options": {
+      "zh-CN": {
+        "title": "查看告警可用选项",
+        "description": "列出告警可使用的通知渠道（如 Slack、邮件、PagerDuty）、触发条件和数据来源。"
+      },
+      "zh-HK": {
+        "title": "查看警報可用選項",
+        "description": "列出警報可使用的通知渠道（如 Slack、電郵、PagerDuty）、觸發條件及資料來源。"
+      },
+      "en-US": {
+        "title": "Get alert options",
+        "description": "List the notification channels (such as Slack, email, or PagerDuty), conditions, and sources an alert can use."
+      }
+    },
+    "get_alert_rule": {
+      "zh-CN": {
+        "title": "查看告警规则详情",
+        "description": "读取一条告警规则的触发条件、通知方式、关联监控和适用项目。"
+      },
+      "zh-HK": {
+        "title": "查看警報規則詳情",
+        "description": "讀取一條警報規則的觸發條件、通知方式、相關監控及適用項目。"
+      },
+      "en-US": {
+        "title": "Get alert rule details",
+        "description": "Read an alert rule's triggers, conditions, notification actions, linked monitors, and projects."
+      }
+    },
+    "get_dashboard_details": {
+      "zh-CN": {
+        "title": "查看仪表盘详情",
+        "description": "读取一个 Sentry 仪表盘的组件、查询定义、筛选条件和布局。"
+      },
+      "zh-HK": {
+        "title": "查看儀表板詳情",
+        "description": "讀取一個 Sentry 儀表板的小工具、查詢定義、篩選條件及版面配置。"
+      },
+      "en-US": {
+        "title": "Get dashboard details",
+        "description": "Read a Sentry dashboard's widgets, their queries, filters, and layout."
+      }
+    },
+    "get_doc": {
+      "zh-CN": {
+        "title": "阅读 Sentry 文档",
+        "description": "获取一篇 Sentry 官方文档页面的完整内容。"
+      },
+      "zh-HK": {
+        "title": "閱讀 Sentry 文件",
+        "description": "取得一篇 Sentry 官方文件頁面的完整內容。"
+      },
+      "en-US": {
+        "title": "Read a Sentry doc",
+        "description": "Fetch the full content of a Sentry documentation page."
+      }
+    },
+    "get_event_attachment": {
+      "zh-CN": {
+        "title": "获取事件附件",
+        "description": "列出或下载随错误上报的附件，如截图、日志文件和崩溃转储。"
+      },
+      "zh-HK": {
+        "title": "取得事件附件",
+        "description": "列出或下載隨錯誤上報的附件，例如截圖、日誌檔案及當機傾印。"
+      },
+      "en-US": {
+        "title": "Get event attachments",
+        "description": "List or download files uploaded with an error report, such as screenshots, log files, and crash dumps."
+      }
+    },
+    "get_event_stacktrace": {
+      "zh-CN": {
+        "title": "查看事件堆栈",
+        "description": "读取某个事件中指定线程的完整堆栈信息（Stack Trace）。"
+      },
+      "zh-HK": {
+        "title": "查看事件堆疊",
+        "description": "讀取某個事件中指定執行緒的完整堆疊追蹤（Stack Trace）。"
+      },
+      "en-US": {
+        "title": "View an event's stack trace",
+        "description": "Read the full stack trace of one thread in a Sentry event."
+      }
+    },
+    "get_explore_saved_query": {
+      "zh-CN": {
+        "title": "打开已保存的 Explore 查询",
+        "description": "读取一个已保存的 Explore 查询的筛选条件、项目范围和图表设置。"
+      },
+      "zh-HK": {
+        "title": "開啟已儲存的 Explore 查詢",
+        "description": "讀取一個已儲存的 Explore 查詢的篩選條件、項目範圍及圖表設定。"
+      },
+      "en-US": {
+        "title": "Open a saved Explore query",
+        "description": "Read a saved Explore query's filters, project scope, and chart settings."
+      }
+    },
+    "get_issue_activity": {
+      "zh-CN": {
+        "title": "查看 Issue 动态",
+        "description": "读取 Issue 的动态与评论：谁在何时解决、忽略、分配或评论了它。"
+      },
+      "zh-HK": {
+        "title": "查看 Issue 動態",
+        "description": "讀取 Issue 的動態與留言：誰在何時解決、忽略、指派或留言。"
+      },
+      "en-US": {
+        "title": "View issue activity",
+        "description": "Read an issue's activity and comments: who resolved, ignored, assigned, or commented on it, and when."
+      }
+    },
+    "get_issue_breadcrumbs": {
+      "zh-CN": {
+        "title": "查看 Issue 面包屑",
+        "description": "读取错误发生前的操作轨迹，包括页面跳转、控制台输出、网络请求和用户操作。"
+      },
+      "zh-HK": {
+        "title": "查看 Issue 麵包屑",
+        "description": "讀取錯誤發生前的操作軌跡，包括頁面導覽、主控台輸出、網絡請求及用戶操作。"
+      },
+      "en-US": {
+        "title": "View issue breadcrumbs",
+        "description": "Read the trail of navigation, console, network, and user actions leading up to an error."
+      }
+    },
+    "get_issue_details": {
+      "zh-CN": {
+        "title": "查看 Issue 详情",
+        "description": "读取一个 Issue 的状态、发生次数、最新事件及堆栈、Seer 根因和可疑提交。"
+      },
+      "zh-HK": {
+        "title": "查看 Issue 詳情",
+        "description": "讀取一個 Issue 的狀態、發生次數、最新事件及堆疊、Seer 根源分析和可疑提交。"
+      },
+      "en-US": {
+        "title": "Get issue details",
+        "description": "Read an issue's status, counts, latest event with its stack trace, Seer root cause, and suspect commit."
+      }
+    },
+    "get_issue_tag_values": {
+      "zh-CN": {
+        "title": "查看 Issue 标签分布",
+        "description": "统计受某个 Issue 影响的浏览器、环境、版本、网址等标签值的分布。"
+      },
+      "zh-HK": {
+        "title": "查看 Issue 標籤分佈",
+        "description": "統計受某個 Issue 影響的瀏覽器、環境、版本、網址等標籤值的分佈。"
+      },
+      "en-US": {
+        "title": "View issue tag breakdown",
+        "description": "Show how an issue is spread across browsers, environments, releases, URLs, and other tags."
+      }
+    },
+    "get_issue_user_reports": {
+      "zh-CN": {
+        "title": "查看 Issue 用户反馈",
+        "description": "读取附在 Issue 上的用户报告和崩溃反馈，了解用户描述的情况。"
+      },
+      "zh-HK": {
+        "title": "查看 Issue 用戶意見",
+        "description": "讀取附在 Issue 上的用戶報告及當機回饋，了解用戶描述的情況。"
+      },
+      "en-US": {
+        "title": "View user reports for an issue",
+        "description": "Read the user reports and crash feedback attached to an issue, describing what users saw."
+      }
+    },
+    "get_metric_monitor_details": {
+      "zh-CN": {
+        "title": "查看指标监控详情",
+        "description": "读取一个指标监控的查询、检测方式、阈值和关联的告警。"
+      },
+      "zh-HK": {
+        "title": "查看指標監控詳情",
+        "description": "讀取一個指標監控的查詢、偵測方式、門檻及相關的警報。"
+      },
+      "en-US": {
+        "title": "Get metric monitor details",
+        "description": "Read a metric monitor's query, detection mode, thresholds, and linked alerts."
+      }
+    },
+    "get_monitor_details": {
+      "zh-CN": {
+        "title": "查看 Cron 监控详情",
+        "description": "读取一个 Cron 监控的计划、状态、环境以及最近的签到记录。"
+      },
+      "zh-HK": {
+        "title": "查看 Cron 監控詳情",
+        "description": "讀取一個 Cron 監控的排程、狀態、環境及最近的簽到記錄。"
+      },
+      "en-US": {
+        "title": "Get Cron monitor details",
+        "description": "Read a Cron monitor's schedule, status, environments, and recent check-ins."
+      }
+    },
+    "get_profile_details": {
+      "zh-CN": {
+        "title": "查看单个性能剖析",
+        "description": "读取一份性能剖析（Profile）的事务、版本、运行环境、线程结构和最耗时的函数。"
+      },
+      "zh-HK": {
+        "title": "查看單個效能剖析",
+        "description": "讀取一份效能剖析（Profile）的交易、版本、執行環境、執行緒結構及最耗時的函數。"
+      },
+      "en-US": {
+        "title": "View a profile",
+        "description": "Read one profile's transaction, release, runtime, thread structure, and hottest functions."
+      }
+    },
+    "get_profile": {
+      "zh-CN": {
+        "title": "分析事务的性能剖析",
+        "description": "汇总分析某个事务的 CPU 性能剖析，找出热点代码路径和相对基线的性能退化。"
+      },
+      "zh-HK": {
+        "title": "分析交易的效能剖析",
+        "description": "彙總分析某個交易的 CPU 效能剖析，找出熱點程式碼路徑及相對基準的效能退化。"
+      },
+      "en-US": {
+        "title": "Analyze a transaction's profiles",
+        "description": "Analyze aggregated CPU profiles for a transaction to find hot code paths and regressions against a baseline."
+      }
+    },
+    "get_release_details": {
+      "zh-CN": {
+        "title": "查看版本详情",
+        "description": "读取一个版本（Release）的项目、部署、环境、最近提交以及可选的版本健康度。"
+      },
+      "zh-HK": {
+        "title": "查看版本詳情",
+        "description": "讀取一個版本（Release）的項目、部署、環境、最近提交及可選的版本健康度。"
+      },
+      "en-US": {
+        "title": "Get release details",
+        "description": "Read a release's projects, deploys, environments, recent commits, and optionally its release health."
+      }
+    },
+    "get_replay_details": {
+      "zh-CN": {
+        "title": "查看会话回放详情",
+        "description": "读取一段会话回放（Replay）的摘要和用户操作时间线，包括点击、输入、页面跳转和报错。"
+      },
+      "zh-HK": {
+        "title": "查看會話重播詳情",
+        "description": "讀取一段會話重播（Replay）的摘要及用戶操作時間線，包括點擊、輸入、頁面導覽及錯誤。"
+      },
+      "en-US": {
+        "title": "Get replay details",
+        "description": "Read a session replay's summary and a timeline of what the user did, including clicks, inputs, page loads, and errors."
+      }
+    },
+    "get_sentry_mcp_info": {
+      "zh-CN": {
+        "title": "查看 Sentry 连接器信息",
+        "description": "查看当前 Sentry 服务的版本与详情，用于确认兼容性。"
+      },
+      "zh-HK": {
+        "title": "查看 Sentry 連接器資訊",
+        "description": "查看目前 Sentry 服務的版本與詳情，用於確認相容性。"
+      },
+      "en-US": {
+        "title": "Get Sentry connector info",
+        "description": "Show the version and details of the Sentry service in use, to check compatibility."
+      }
+    },
+    "get_sentry_resource": {
+      "zh-CN": {
+        "title": "按链接打开 Sentry 资源",
+        "description": "通过网址或 ID 读取 Issue、事件、Trace、Span、会话回放、监控、仪表盘等 Sentry 资源。"
+      },
+      "zh-HK": {
+        "title": "按連結開啟 Sentry 資源",
+        "description": "透過網址或 ID 讀取 Issue、事件、Trace、Span、會話重播、監控、儀表板等 Sentry 資源。"
+      },
+      "en-US": {
+        "title": "Open a Sentry link",
+        "description": "Read a Sentry issue, event, trace, span, replay, monitor, dashboard, or other resource from its URL or ID."
+      }
+    },
+    "get_snapshot_image": {
+      "zh-CN": {
+        "title": "获取快照图片",
+        "description": "读取预发布快照中的一张截图，可选当前图、上一版或差异图。"
+      },
+      "zh-HK": {
+        "title": "取得快照圖片",
+        "description": "讀取預發佈快照中的一張截圖，可選目前圖、上一版或差異圖。"
+      },
+      "en-US": {
+        "title": "Get a snapshot image",
+        "description": "Read one image from a preprod snapshot: the current, previous, or diff screenshot."
+      }
+    },
+    "get_snapshot": {
+      "zh-CN": {
+        "title": "查看快照对比",
+        "description": "读取一次预发布快照对比（如 CI 中的视觉回归测试），包括发生变化的截图及差异比例。"
+      },
+      "zh-HK": {
+        "title": "查看快照對比",
+        "description": "讀取一次預發佈快照對比（例如 CI 中的視覺回歸測試），包括有變化的截圖及差異比例。"
+      },
+      "en-US": {
+        "title": "Get a snapshot comparison",
+        "description": "Read a preprod snapshot comparison, such as a visual regression test from CI, with the changed images and how much they differ."
+      }
+    },
+    "get_span_details": {
+      "zh-CN": {
+        "title": "查看 Span 详情",
+        "description": "读取 Trace 中某个 Span 的属性、耗时、错误和子 Span。"
+      },
+      "zh-HK": {
+        "title": "查看 Span 詳情",
+        "description": "讀取 Trace 中某個 Span 的屬性、耗時、錯誤及子 Span。"
+      },
+      "en-US": {
+        "title": "Get span details",
+        "description": "Read one span's attributes, timing, errors, and child spans within a trace."
+      }
+    },
+    "get_trace_details": {
+      "zh-CN": {
+        "title": "查看 Trace 概览",
+        "description": "读取一条 Trace 的统计数据和 Span 分布概况。"
+      },
+      "zh-HK": {
+        "title": "查看 Trace 概覽",
+        "description": "讀取一條 Trace 的統計數據及 Span 分佈概況。"
+      },
+      "en-US": {
+        "title": "Get trace overview",
+        "description": "Read an overview of one trace: its statistics and a breakdown of its spans."
+      }
+    },
+    "get_uptime_monitor_details": {
+      "zh-CN": {
+        "title": "查看 Uptime 监控详情",
+        "description": "读取一个 Uptime 监控的网址、检查间隔、阈值、状态和最近的 HTTP 检查结果。"
+      },
+      "zh-HK": {
+        "title": "查看 Uptime 監控詳情",
+        "description": "讀取一個 Uptime 監控的網址、檢查間隔、門檻、狀態及最近的 HTTP 檢查結果。"
+      },
+      "en-US": {
+        "title": "Get uptime monitor details",
+        "description": "Read an uptime monitor's URL, interval, thresholds, status, and recent HTTP check results."
+      }
+    },
+    "link_issue": {
+      "zh-CN": {
+        "title": "关联外部工单",
+        "description": "将已有的 Jira、GitHub、GitLab、Linear 等工单或拉取请求关联到 Sentry Issue。"
+      },
+      "zh-HK": {
+        "title": "連結外部工單",
+        "description": "將現有的 Jira、GitHub、GitLab、Linear 等工單或 Pull Request 連結到 Sentry Issue。"
+      },
+      "en-US": {
+        "title": "Link an external ticket",
+        "description": "Link an existing Jira, GitHub, GitLab, Linear, or other ticket or pull request to a Sentry issue."
+      }
+    },
+    "onboarding_status_update": {
+      "zh-CN": {
+        "title": "更新接入引导进度",
+        "description": "向 Sentry 的入门引导界面汇报 SDK 接入流程的阶段进度。"
+      },
+      "zh-HK": {
+        "title": "更新上手指引進度",
+        "description": "向 Sentry 的入門指引介面匯報 SDK 接入流程的階段進度。"
+      },
+      "en-US": {
+        "title": "Update onboarding progress",
+        "description": "Report progress on an SDK setup stage to Sentry's getting-started screen."
+      }
+    },
+    "remove_team_from_project": {
+      "zh-CN": {
+        "title": "从项目移除团队",
+        "description": "撤销某个团队对指定 Sentry 项目的访问权限。"
+      },
+      "zh-HK": {
+        "title": "從項目移除團隊",
+        "description": "撤銷某個團隊對指定 Sentry 項目的存取權限。"
+      },
+      "en-US": {
+        "title": "Remove a team from a project",
+        "description": "Revoke a team's access to a Sentry project."
+      }
+    },
+    "render_issue_chart": {
+      "zh-CN": {
+        "title": "绘制 Issue 趋势图",
+        "description": "将某个 Issue 的事件数和受影响用户数随时间的变化绘制成图表。"
+      },
+      "zh-HK": {
+        "title": "繪製 Issue 趨勢圖",
+        "description": "將某個 Issue 的事件數及受影響用戶數隨時間的變化繪製成圖表。"
+      },
+      "en-US": {
+        "title": "Chart an issue over time",
+        "description": "Chart an issue's events and affected users over time."
+      }
+    },
+    "render_sentry_chart": {
+      "zh-CN": {
+        "title": "绘制 Sentry 数据图表",
+        "description": "将错误、日志、Span、指标或性能剖析的计数、比率、耗时等随时间的变化绘制成图表。"
+      },
+      "zh-HK": {
+        "title": "繪製 Sentry 數據圖表",
+        "description": "將錯誤、日誌、Span、指標或效能剖析的計數、比率、耗時等隨時間的變化繪製成圖表。"
+      },
+      "en-US": {
+        "title": "Chart Sentry data",
+        "description": "Chart counts, rates, durations, or other figures for errors, logs, spans, metrics, or profiles over time."
+      }
+    },
+    "search_agent_conversations": {
+      "zh-CN": {
+        "title": "搜索 Agent 对话",
+        "description": "搜索 Sentry 记录的 AI Agent 对话，查看每次对话的标题、费用、Token 用量和相关 Issue。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Agent 對話",
+        "description": "搜尋 Sentry 記錄的 AI Agent 對話，查看每次對話的標題、費用、Token 用量及相關 Issue。"
+      },
+      "en-US": {
+        "title": "Search agent conversations",
+        "description": "Search AI agent conversations recorded in Sentry, with each one's title, cost, token usage, and related issues."
+      }
+    },
+    "search_agent_names": {
+      "zh-CN": {
+        "title": "查看 AI Agent 列表",
+        "description": "列出 Sentry 中记录的 AI Agent 及其运行次数、错误率、Token 用量和费用。"
+      },
+      "zh-HK": {
+        "title": "查看 AI Agent 清單",
+        "description": "列出 Sentry 中記錄的 AI Agent 及其執行次數、錯誤率、Token 用量及費用。"
+      },
+      "en-US": {
+        "title": "List AI agents",
+        "description": "List the AI agents recorded in Sentry with their runs, error rate, token usage, and cost."
+      }
+    },
+    "search_attributes": {
+      "zh-CN": {
+        "title": "搜索数据属性",
+        "description": "按含义或名称查找 Span、日志或指标的属性字段及其类型、说明和示例。"
+      },
+      "zh-HK": {
+        "title": "搜尋數據屬性",
+        "description": "按含義或名稱查找 Span、日誌或指標的屬性欄位及其類型、說明及範例。"
+      },
+      "en-US": {
+        "title": "Search attributes",
+        "description": "Find span, log, or metric attributes by meaning or name, with their types, descriptions, and examples."
+      }
+    },
+    "search_docs": {
+      "zh-CN": {
+        "title": "搜索 Sentry 文档",
+        "description": "在 Sentry 官方文档中搜索 SDK 接入、框架集成和配置相关的内容。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Sentry 文件",
+        "description": "在 Sentry 官方文件中搜尋 SDK 接入、框架整合及設定相關的內容。"
+      },
+      "en-US": {
+        "title": "Search Sentry docs",
+        "description": "Search Sentry's documentation for SDK setup, framework integrations, and configuration."
+      }
+    },
+    "search_errors": {
+      "zh-CN": {
+        "title": "搜索错误事件",
+        "description": "搜索 Sentry 中的异常、崩溃和堆栈等错误事件，可查看明细、统计或趋势。"
+      },
+      "zh-HK": {
+        "title": "搜尋錯誤事件",
+        "description": "搜尋 Sentry 中的例外、當機及堆疊等錯誤事件，可查看明細、統計或趨勢。"
+      },
+      "en-US": {
+        "title": "Search errors",
+        "description": "Search error events such as exceptions and crashes, returning individual events, counts, or trends."
+      }
+    },
+    "search_events": {
+      "zh-CN": {
+        "title": "搜索事件（旧版）",
+        "description": "旧版的跨数据类型事件搜索，仅为兼容保留。"
+      },
+      "zh-HK": {
+        "title": "搜尋事件（舊版）",
+        "description": "舊版的跨數據類型事件搜尋，僅為相容而保留。"
+      },
+      "en-US": {
+        "title": "Search events (legacy)",
+        "description": "Legacy search across all event types, kept for backward compatibility."
+      }
+    },
+    "search_issue_events": {
+      "zh-CN": {
+        "title": "搜索 Issue 的事件",
+        "description": "按环境、版本、用户或时间筛选某个 Issue 的每一次发生记录。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Issue 的事件",
+        "description": "按環境、版本、用戶或時間篩選某個 Issue 的每一次發生記錄。"
+      },
+      "en-US": {
+        "title": "Search an issue's events",
+        "description": "Search the individual occurrences of one issue, filtered by environment, release, user, or time."
+      }
+    },
+    "search_issues": {
+      "zh-CN": {
+        "title": "搜索 Issue",
+        "description": "搜索 Sentry Issue（归并后的错误、崩溃和用户反馈），查看状态、发生次数、受影响用户和负责人。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Issue",
+        "description": "搜尋 Sentry Issue（歸併後的錯誤、當機及用戶意見），查看狀態、發生次數、受影響用戶及負責人。"
+      },
+      "en-US": {
+        "title": "Search issues",
+        "description": "Search Sentry issues (grouped errors, crashes, and user feedback) with their status, occurrences, affected users, and assignee."
+      }
+    },
+    "search_logs": {
+      "zh-CN": {
+        "title": "搜索日志",
+        "description": "搜索应用上报到 Sentry 的各级别日志，可查看明细、统计或趋势。"
+      },
+      "zh-HK": {
+        "title": "搜尋日誌",
+        "description": "搜尋應用程式上報到 Sentry 的各級別日誌，可查看明細、統計或趨勢。"
+      },
+      "en-US": {
+        "title": "Search logs",
+        "description": "Search application logs sent to Sentry, returning individual lines, counts, or trends."
+      }
+    },
+    "search_metrics": {
+      "zh-CN": {
+        "title": "搜索指标",
+        "description": "查询 Sentry 中的计数器、仪表值和分布指标，查看数值、百分位和趋势。"
+      },
+      "zh-HK": {
+        "title": "搜尋指標",
+        "description": "查詢 Sentry 中的計數器、量表值及分佈指標，查看數值、百分位及趨勢。"
+      },
+      "en-US": {
+        "title": "Search metrics",
+        "description": "Query counters, gauges, and distributions in Sentry for values, percentiles, and trends."
+      }
+    },
+    "search_profiles": {
+      "zh-CN": {
+        "title": "搜索性能剖析",
+        "description": "搜索事务的性能剖析（Profile），找到被剖析的事务及对应记录。"
+      },
+      "zh-HK": {
+        "title": "搜尋效能剖析",
+        "description": "搜尋交易的效能剖析（Profile），找出被剖析的交易及對應記錄。"
+      },
+      "en-US": {
+        "title": "Search profiles",
+        "description": "Search transaction profiles to find profiled transactions and their profiles."
+      }
+    },
+    "search_replays": {
+      "zh-CN": {
+        "title": "搜索会话回放",
+        "description": "按愤怒点击、无效点击、访问页面、报错和用户搜索会话回放（Replay）。"
+      },
+      "zh-HK": {
+        "title": "搜尋會話重播",
+        "description": "按憤怒點擊、無效點擊、瀏覽頁面、錯誤及用戶搜尋會話重播（Replay）。"
+      },
+      "en-US": {
+        "title": "Search replays",
+        "description": "Search session replays by rage clicks, dead clicks, pages visited, errors seen, or user."
+      }
+    },
+    "search_traces": {
+      "zh-CN": {
+        "title": "搜索 Trace 与 Span",
+        "description": "搜索请求、接口、数据库和 AI 调用等 Trace 与 Span，分析延迟和吞吐量。"
+      },
+      "zh-HK": {
+        "title": "搜尋 Trace 與 Span",
+        "description": "搜尋請求、介面、資料庫及 AI 調用等 Trace 與 Span，分析延遲及吞吐量。"
+      },
+      "en-US": {
+        "title": "Search traces and spans",
+        "description": "Search traces and spans such as requests, endpoints, database and AI calls to analyze latency and throughput."
+      }
+    },
+    "submit_feedback_to_sentry_team": {
+      "zh-CN": {
+        "title": "向 Sentry 团队提交反馈",
+        "description": "向 Sentry 连接器的维护团队报告问题或建议，不会发到你的 Sentry 组织。"
+      },
+      "zh-HK": {
+        "title": "向 Sentry 團隊提交意見",
+        "description": "向 Sentry 連接器的維護團隊報告問題或建議，不會發送到你的 Sentry 組織。"
+      },
+      "en-US": {
+        "title": "Send feedback to the Sentry team",
+        "description": "Send a problem report or suggestion to the team that maintains the Sentry connector, not to your organization."
+      }
+    },
+    "unlink_issue": {
+      "zh-CN": {
+        "title": "取消关联外部工单",
+        "description": "移除 Sentry Issue 与外部工单或拉取请求之间的关联，工单和 Issue 本身不受影响。"
+      },
+      "zh-HK": {
+        "title": "取消連結外部工單",
+        "description": "移除 Sentry Issue 與外部工單或 Pull Request 之間的連結，工單及 Issue 本身不受影響。"
+      },
+      "en-US": {
+        "title": "Unlink an external ticket",
+        "description": "Remove the link between a Sentry issue and an external ticket or pull request, leaving both intact."
+      }
+    },
+    "update_alert_rule": {
+      "zh-CN": {
+        "title": "更新告警规则",
+        "description": "修改告警的名称、状态、负责人、触发条件、通知方式或关联的项目与监控。"
+      },
+      "zh-HK": {
+        "title": "更新警報規則",
+        "description": "修改警報的名稱、狀態、負責人、觸發條件、通知方式或相關的項目與監控。"
+      },
+      "en-US": {
+        "title": "Update an alert rule",
+        "description": "Change an alert's name, status, owner, triggers, notification actions, or linked projects and monitors."
+      }
+    },
+    "update_attribute": {
+      "zh-CN": {
+        "title": "更新属性说明",
+        "description": "为自定义的 Span、日志或指标属性设置在 Sentry 中显示的说明、备注和示例值。"
+      },
+      "zh-HK": {
+        "title": "更新屬性說明",
+        "description": "為自訂的 Span、日誌或指標屬性設定在 Sentry 中顯示的說明、備註及範例值。"
+      },
+      "en-US": {
+        "title": "Update an attribute description",
+        "description": "Set the description, notes, and example values Sentry shows for a custom span, log, or metric attribute."
+      }
+    },
+    "update_dashboard": {
+      "zh-CN": {
+        "title": "更新仪表盘",
+        "description": "修改仪表盘的名称，或添加、修改、删除其中的组件。"
+      },
+      "zh-HK": {
+        "title": "更新儀表板",
+        "description": "修改儀表板的名稱，或新增、修改、刪除其中的小工具。"
+      },
+      "en-US": {
+        "title": "Update a dashboard",
+        "description": "Rename a dashboard or adds, changes, and removes its widgets."
+      }
+    },
+    "update_dsn": {
+      "zh-CN": {
+        "title": "更新 DSN",
+        "description": "重命名、启用或停用项目的 DSN（客户端密钥），或调整其速率限制。"
+      },
+      "zh-HK": {
+        "title": "更新 DSN",
+        "description": "重新命名、啟用或停用項目的 DSN（客戶端金鑰），或調整其速率限制。"
+      },
+      "en-US": {
+        "title": "Update a DSN",
+        "description": "Rename, enable, or disable a project's DSN (client key), or changes its rate limit."
+      }
+    },
+    "update_explore_saved_query": {
+      "zh-CN": {
+        "title": "更新已保存的 Explore 查询",
+        "description": "修改一个已保存的 Explore 查询的条件、范围或图表设置。"
+      },
+      "zh-HK": {
+        "title": "更新已儲存的 Explore 查詢",
+        "description": "修改一個已儲存的 Explore 查詢的條件、範圍或圖表設定。"
+      },
+      "en-US": {
+        "title": "Update a saved Explore query",
+        "description": "Change a saved Explore query's conditions, scope, or chart settings."
+      }
+    },
+    "update_issue": {
+      "zh-CN": {
+        "title": "更新 Issue",
+        "description": "将 Issue 标为已解决、忽略或重新打开，分配给用户或团队，或修改其优先级。"
+      },
+      "zh-HK": {
+        "title": "更新 Issue",
+        "description": "將 Issue 標為已解決、忽略或重新開啟，指派給用戶或團隊，或修改其優先次序。"
+      },
+      "en-US": {
+        "title": "Update an issue",
+        "description": "Resolve, ignore, or reopen an issue, assigns it to a person or team, or changes its priority."
+      }
+    },
+    "update_metric_monitor": {
+      "zh-CN": {
+        "title": "更新指标监控",
+        "description": "修改指标监控的查询、检测条件、名称、负责人、状态或关联的告警。"
+      },
+      "zh-HK": {
+        "title": "更新指標監控",
+        "description": "修改指標監控的查詢、偵測條件、名稱、負責人、狀態或相關的警報。"
+      },
+      "en-US": {
+        "title": "Update a metric monitor",
+        "description": "Change a metric monitor's query, detection conditions, name, owner, status, or linked alerts."
+      }
+    },
+    "update_project": {
+      "zh-CN": {
+        "title": "更新项目",
+        "description": "修改 Sentry 项目的名称、标识（slug）或平台。"
+      },
+      "zh-HK": {
+        "title": "更新項目",
+        "description": "修改 Sentry 項目的名稱、識別碼（slug）或平台。"
+      },
+      "en-US": {
+        "title": "Update a project",
+        "description": "Rename a Sentry project or changes its slug or platform."
+      }
+    },
+    "update_uptime_monitor": {
+      "zh-CN": {
+        "title": "更新 Uptime 监控",
+        "description": "修改 Uptime 监控的网址、检查间隔、超时、请求设置、状态或失败阈值。"
+      },
+      "zh-HK": {
+        "title": "更新 Uptime 監控",
+        "description": "修改 Uptime 監控的網址、檢查間隔、逾時、請求設定、狀態或失敗門檻。"
+      },
+      "en-US": {
+        "title": "Update an uptime monitor",
+        "description": "Change an uptime monitor's URL, interval, timeout, request settings, status, or failure thresholds."
+      }
+    },
+    "whoami": {
+      "zh-CN": {
+        "title": "查看当前 Sentry 账号",
+        "description": "显示当前连接所使用的 Sentry 用户姓名和邮箱。"
+      },
+      "zh-HK": {
+        "title": "查看目前 Sentry 帳戶",
+        "description": "顯示目前連接所使用的 Sentry 用戶姓名及電郵。"
+      },
+      "en-US": {
+        "title": "Check the connected Sentry account",
+        "description": "Show the name and email of the Sentry user this connection signs in as."
+      }
+    }
   }
 }
