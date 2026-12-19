@@ -7,6 +7,8 @@ one read path:
 
 - **User uploads**: ``services/session/enqueue.py#queue_user_message``
   inserts a row in the same transaction as the user message.
+- **Edited copies**: ``services/session/edited_files.py#save``
+  inserts a row for a deliverable the user edited in the browser.
 - **Tool outputs**: the worker
   (``agent-worker/agent_worker/runtime/runner.py``) inserts rows in a
   short transaction *before* emitting the SSE ``tool_result`` event,
@@ -119,6 +121,11 @@ class SessionFile(Base):
         ),
         nullable=False,
     )
+    # For a copy the user edited in the browser (an ``UPLOAD``): the
+    # ``file_key`` of the deliverable it was edited from. Always the
+    # original, also when the copy was made from an earlier copy, so a
+    # deliverable's copies are one flat list. Null for every other row.
+    edited_from: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

@@ -603,6 +603,15 @@ class FileNotInSessionError(AppError):
     error_type = "file_not_in_session"
 
 
+class FileNotEditableError(AppError):
+    """An edited copy was offered for a file that cannot take one: the
+    source is not a deliverable or a copy of one, or the copy's key is
+    already a different file of the session."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_type = "file_not_editable"
+
+
 class FileNotOwnedError(AppError):
     """A ``file_key`` the caller tried to store is held by another user.
 

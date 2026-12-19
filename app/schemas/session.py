@@ -222,6 +222,31 @@ class FileRef(BaseModel):
         return validate_input_filename(value)
 
 
+class EditedFileCreate(BaseModel):
+    """A copy of a deliverable the user edited in the browser.
+
+    ``upload`` is the copy, just PUT through ``/sessions/upload-url``;
+    ``source_file_key`` is the session file they opened, the deliverable
+    itself or an earlier copy of it."""
+
+    source_file_key: str = Field(..., min_length=1, max_length=512)
+    upload: FileRef
+
+
+class EditedFileResponse(BaseModel):
+    """An edited copy in its session, under the deliverable it was made
+    from (``edited_from``, always the original)."""
+
+    file_key: str
+    filename: str
+    mime_type: str | None
+    size_bytes: int | None
+    edited_from: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class AnsweredQuestion(BaseModel):
     """One question of an ``ask_user`` card with the user's answer to it.
 
@@ -471,6 +496,9 @@ class SessionDetailResponse(BaseModel):
     has_more_messages: bool = False
     # Messages sent while a turn was running, in the order they go out.
     queued_messages: list[QueuedMessageResponse] = Field(default_factory=list)
+    # Copies of the session's deliverables the user edited, oldest first.
+    # The owner's alone, like the queue.
+    edited_files: list[EditedFileResponse] = Field(default_factory=list)
     # What the user did with the emails the agent drafted, by the call that
     # drafted each; a draft not here is still waiting for them.
     email_draft_outcomes: list[EmailDraftOutcomeResponse] = Field(default_factory=list)

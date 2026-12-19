@@ -89,6 +89,8 @@ from app.schemas.message_feedback import FeedbackResponse, FeedbackUpsert
 from app.schemas.session import (
     QUEUED_MESSAGES_MAX,
     CancelAcceptedResponse,
+    EditedFileCreate,
+    EditedFileResponse,
     ExpertReference,
     MessageCreate,
     MessageInput,
@@ -130,6 +132,7 @@ from app.services.session import (
     build_session,
     cancel_unclaimed_turn,
     connectors as session_connectors,
+    edited_files,
     generate_title,
     mail_accounts as session_mail_accounts,
     pinning as session_pinning,
@@ -978,6 +981,14 @@ async def get_session(
         messages=messages,
         has_more_messages=has_more,
         queued_messages=await list_queued_messages(db, session_id) if own else [],
+        edited_files=(
+            [
+                EditedFileResponse.model_validate(copy)
+                for copy in await edited_files.list_for_session(db, session_id)
+            ]
+            if own
+            else []
+        ),
         email_draft_outcomes=(
             [
                 EmailDraftOutcomeResponse.of(outcome)
@@ -1875,9 +1886,35 @@ async def delete_share(
 #
 # Authorization is a single ``session_files`` lookup —
 # ``(session_id, file_key)`` is the FK invariant set up at write time
-# (user uploads in ``services/session/enqueue.py``, tool outputs in
-# the worker before its SSE emit). Upload (``/sessions/upload-url``)
+# (user uploads in ``services/session/enqueue.py``, edited copies in
+# ``services/session/edited_files.py``, tool outputs in the worker before
+# its SSE emit). Upload (``/sessions/upload-url``)
 # lives at the top of this module.
+
+
+@router.post(
+    "/sessions/{session_id}/edited-files",
+    response_model=EditedFileResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("30/minute")
+async def create_edited_file(
+    request: Request,
+    session_id: uuid.UUID,
+    body: EditedFileCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> EditedFileResponse:
+    """Keep a copy of a deliverable the user edited in the browser.
+
+    The copy is a new file of the session, listed under the deliverable it
+    was made from; the deliverable itself is never changed. The owner's
+    alone: a project member reads the session but does not write to it.
+    """
+    copy = await edited_files.save(db, user_id=current_user.id, session_id=session_id, body=body)
+    response = EditedFileResponse.model_validate(copy)
+    await db.commit()
+    return response
 
 
 @router.get(
