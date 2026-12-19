@@ -372,9 +372,20 @@ def _is_not_found(exc: ClientError) -> bool:
     return exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
 
 
-def download(policy: UploadPolicy, file_key: str) -> bytes:
-    """Read an object's bytes into memory."""
-    return _ops_client().get_object(Bucket=policy.bucket_name, Key=file_key)["Body"].read()
+def download(policy: UploadPolicy, file_key: str, *, max_bytes: int | None = None) -> bytes:
+    """Read an object's bytes into memory.
+
+    ``max_bytes`` bounds the read for a caller whose limit is below what an
+    upload may hold. The size is the one this response declares, so unlike an
+    earlier ``head_size`` it cannot be outrun by an upload that overwrites the
+    object in between: :class:`FileTooLargeError` is raised with nothing read.
+    """
+    response = _ops_client().get_object(Bucket=policy.bucket_name, Key=file_key)
+    # Closed either way: a refused body would otherwise hold its connection.
+    with response["Body"] as body:
+        if max_bytes is not None and response["ContentLength"] > max_bytes:
+            raise FileTooLargeError(response["ContentLength"], max_bytes)
+        return body.read()
 
 
 def head_size(policy: UploadPolicy, file_key: str) -> int:

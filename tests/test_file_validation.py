@@ -370,3 +370,27 @@ def test_message_create_accepts_skills_list():
 def test_message_create_rejects_too_many_skills():
     with pytest.raises(ValidationError):
         MessageCreate(content="hi", skills=[f"skill-{index}" for index in range(21)])
+
+
+def _stored(s3: MagicMock, data: bytes) -> MagicMock:
+    """Storage answering a read with ``data``; returns the body it hands over."""
+    body = MagicMock()
+    body.__enter__.return_value.read.return_value = data
+    s3.get_object.return_value = {"Body": body, "ContentLength": len(data)}
+    return body
+
+
+def test_a_bounded_download_reads_an_object_within_the_bound(s3):
+    _stored(s3, b"12345")
+
+    assert file_storage.download(file_storage.SESSION_FILE_POLICY, "k", max_bytes=5) == b"12345"
+
+
+def test_a_bounded_download_refuses_a_larger_object_unread_and_closes_it(s3):
+    body = _stored(s3, b"123456")
+
+    with pytest.raises(file_storage.FileTooLargeError):
+        file_storage.download(file_storage.SESSION_FILE_POLICY, "k", max_bytes=5)
+
+    body.__enter__.return_value.read.assert_not_called()
+    body.__exit__.assert_called_once()

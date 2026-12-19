@@ -11,10 +11,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.errors import FileNotOwnedError, SkillBundleTooLargeError
+from app.errors import FileNotOwnedError, FileNotUploadedError, SkillBundleTooLargeError
 from app.models.skill import Skill, SkillOrigin, SkillStatus
 from app.schemas.file import SessionFileRef
 from app.services import skill_registration
+from app.services.file_storage import FileObjectNotFoundError
 
 
 def _skill_zip(
@@ -114,7 +115,9 @@ def _stub_session_file(monkeypatch, *, size: int) -> MagicMock:
     monkeypatch.setattr(skill_registration, "assert_files_owned_by", AsyncMock())
     monkeypatch.setattr(skill_registration.file_storage, "head_size", lambda policy, key: size)
     monkeypatch.setattr(
-        skill_registration.file_storage, "download", lambda policy, key: _skill_zip("probe")
+        skill_registration.file_storage,
+        "download",
+        lambda policy, key, max_bytes: _skill_zip("probe"),
     )
     monkeypatch.setattr(skill_registration.file_storage, "upload", lambda policy, key, data: None)
     return _user_db()
@@ -149,6 +152,22 @@ async def test_an_oversized_session_file_is_refused_before_it_is_read(monkeypatc
             session_file=SessionFileRef(session_id=uuid.uuid4(), file_key="k"),
         )
     download.assert_not_called()
+
+
+async def test_a_session_file_gone_from_storage_is_refused_as_not_uploaded(monkeypatch):
+    db = _stub_session_file(monkeypatch, size=100)
+
+    def missing(policy: object, key: str) -> int:
+        raise FileObjectNotFoundError(key)
+
+    monkeypatch.setattr(skill_registration.file_storage, "head_size", missing)
+
+    with pytest.raises(FileNotUploadedError):
+        await skill_registration.register_skill_from_session_file(
+            db,
+            user_id=1,
+            session_file=SessionFileRef(session_id=uuid.uuid4(), file_key="k"),
+        )
 
 
 class _FlushFails:

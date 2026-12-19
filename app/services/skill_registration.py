@@ -183,8 +183,8 @@ async def register_skill_from_session_file(
 
     Same validation, quota and conflict rules as an upload
     (:func:`register_skill_bundle`), read from storage instead of a request
-    body. The size is checked before the bytes are read, so an oversized
-    file is refused without being loaded.
+    body. The size is checked before the bytes are read, and the read is
+    bounded too, so an oversized file is refused without being loaded.
 
     The skill lands **enabled**, unlike an upload: adding it from the
     conversation is asking to use it, and the next message is where it gets
@@ -199,10 +199,15 @@ async def register_skill_from_session_file(
     # A team file attached to the conversation is history once access to it
     # is lost, not a fresh reference: the same rule as every session-file source.
     await assert_files_owned_by(db, user_id=user_id, file_keys=[bound.file_key])
-    size = await asyncio.to_thread(file_storage.head_size, SESSION_FILE_POLICY, bound.file_key)
+    (size,) = await file_storage.confirmed_sizes(SESSION_FILE_POLICY, [bound.file_key])
     if size > SKILL_POLICY.max_bytes:
         raise SkillBundleTooLargeError(f"file is {size} bytes; limit is {SKILL_POLICY.max_bytes}")
-    data = await asyncio.to_thread(file_storage.download, SESSION_FILE_POLICY, bound.file_key)
+    data = await asyncio.to_thread(
+        file_storage.download,
+        SESSION_FILE_POLICY,
+        bound.file_key,
+        max_bytes=SKILL_POLICY.max_bytes,
+    )
     skill = await register_skill_bundle(
         db,
         user_id=user_id,

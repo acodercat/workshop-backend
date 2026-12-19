@@ -3,6 +3,7 @@ image validation/dimensions, DOCX & PDF logo extraction, per-section table
 parsing/validation, prompt stripping, logo ownership/retention, and
 tri-state meeting minutes branding with backup/restore."""
 
+import base64
 import io
 import json
 import struct
@@ -366,13 +367,17 @@ def _png_rows(data: bytes) -> list[bytes]:
     return [raw[y + 1 : y + 1 + row_bytes] for y in range(0, len(raw), row_bytes + 1)]
 
 
+def _never_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    def decode(self: pdfium.PdfImage, *args: object, **kwargs: object) -> pdfium.PdfBitmap:
+        raise AssertionError("this image must not be decoded")
+
+    monkeypatch.setattr(pdfium.PdfImage, "get_bitmap", decode)
+
+
 def test_pdf_logo_past_the_pixel_cap_is_skipped_without_decoding_its_bitmap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def decode(self: pdfium.PdfImage, *args: object, **kwargs: object) -> pdfium.PdfBitmap:
-        raise AssertionError("an oversized image must not be decoded")
-
-    monkeypatch.setattr(pdfium.PdfImage, "get_bitmap", decode)
+    _never_decoded(monkeypatch)
     # Each side is within the reader's per-side limit; only the area is over.
     width = 2000
     height = pdf_reader._MAX_DECODED_LOGO_PIXELS // width + 1
@@ -380,6 +385,55 @@ def test_pdf_logo_past_the_pixel_cap_is_skipped_without_decoding_its_bitmap(
     extracted, unsupported = _pdf_header_logo(
         width, height, pdfium.raw.FPDFBitmap_BGRA, (200, 80, 20)
     )
+
+    assert extracted is None
+    assert unsupported is True
+
+
+# A whole 64x32 grey JPEG: PDFium embeds only one it can read to the end.
+_JPEG_64X32 = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////"
+    "////////////////////////////////////////wAALCAAgAEABAREA/8QAFAABAAAAAAAAAAAAAAAA"
+    "AAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AAAAAAAAAAAD/2Q=="
+)
+
+
+def _pdf_header_jpeg(jpeg: bytes) -> tuple[ExtractedLogo | None, bool]:
+    """What the reader extracts from a page whose header holds one JPEG."""
+    doc = pdfium.PdfDocument.new()
+    try:
+        page = doc.new_page(612, 792)
+        try:
+            image = pdfium.PdfImage.new(doc)
+            image.load_jpeg(io.BytesIO(jpeg))
+            image.set_matrix(pdfium.PdfMatrix().scale(120, 48).translate(40, 710))
+            page.insert_obj(image)
+            page.gen_content()
+            return pdf_reader._extract_pdf_page_logo(page)
+        finally:
+            page.close()
+    finally:
+        doc.close()
+
+
+def test_pdf_jpeg_logo_is_passed_through_undecoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    _never_decoded(monkeypatch)
+    extracted, unsupported = _pdf_header_jpeg(_JPEG_64X32)
+
+    assert unsupported is False
+    assert extracted is not None
+    assert extracted.data == _JPEG_64X32
+
+
+def test_pdf_jpeg_too_big_for_a_logo_is_skipped_rather_than_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PDFium decodes a JPEG at the size its own stream gives, whatever the PDF
+    # declares, so decoding one is never bounded by the declared pixel count.
+    _never_decoded(monkeypatch)
+    padded = _JPEG_64X32[:-2] + bytes(logos.MAX_LOGO_BYTES) + _JPEG_64X32[-2:]
+
+    extracted, unsupported = _pdf_header_jpeg(padded)
 
     assert extracted is None
     assert unsupported is True

@@ -102,20 +102,24 @@ def _pdf_image_bytes(obj: pdfium.PdfImage, *, pixel_count: int) -> bytes | None:
     """The image as logo bytes: its own JPEG stream, else a PNG of its bitmap.
 
     An embedded JPEG is passed through undecoded, so its pixel count costs
-    nothing. Anything else has to be decoded to a bitmap, and ``pixel_count``
-    (the image's declared size) is checked first: an image past
+    nothing, and it is never decoded here at all: PDFium sizes a JPEG's
+    bitmap from the stream, not from the size the PDF declares, so no check
+    on ``pixel_count`` would bound it. Anything else is decoded at its
+    declared size, which is checked first: an image past
     :data:`_MAX_DECODED_LOGO_PIXELS` is refused without being decoded.
 
     Only PDFium operations require the lock, not PNG encoding.
     """
     try:
         with _PDFIUM_LOCK:
-            if obj.get_filters() == ["DCTDecode"]:
-                raw_jpeg = bytes(obj.get_data(decode_simple=False))
-                if raw_jpeg.startswith(b"\xff\xd8") and len(raw_jpeg) <= logos.MAX_LOGO_BYTES:
-                    return raw_jpeg
+            if obj.get_filters()[-1:] == ["DCTDecode"]:
+                # Any filters wrapping the JPEG are undone; it is left encoded.
+                jpeg = bytes(obj.get_data(decode_simple=True))
+                if jpeg.startswith(b"\xff\xd8") and len(jpeg) <= logos.MAX_LOGO_BYTES:
+                    return jpeg
+                return None
     except (pdfium.PdfiumError, ValueError, TypeError):
-        pass
+        return None
     if pixel_count > _MAX_DECODED_LOGO_PIXELS:
         return None
     try:
