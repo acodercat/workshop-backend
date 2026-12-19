@@ -277,24 +277,40 @@ def generate_upload_url(
     # afterwards is decided at the point of use (see
     # ``_INLINE_ALLOWED_EXTENSIONS`` for the inline-preview gate).
     content_type = policy.allowed_types.get(ext, "application/octet-stream")
-
     file_key = f"{policy.key_prefix}/{uuid.uuid4()}/{filename}"
+    # An orphan until something keeps it (:func:`retain`).
+    return _presigned_put(policy, file_key, content_type, tagging=_ORPHAN_TAGGING)
+
+
+def generate_overwrite_url(
+    file_key: str, size_bytes: int, policy: UploadPolicy
+) -> UploadUrlResponse:
+    """Mint a presigned PUT URL that replaces the bytes of *file_key*, an
+    object already kept. Untagged, so it stays kept."""
+    if size_bytes > policy.max_bytes:
+        raise FileTooLargeError(size_bytes, policy.max_bytes)
+    # A key ends in the file's name (:func:`generate_upload_url`).
+    ext = os.path.splitext(file_key)[1].lower()
+    content_type = policy.allowed_types.get(ext, "application/octet-stream")
+    return _presigned_put(policy, file_key, content_type, tagging=None)
+
+
+def _presigned_put(
+    policy: UploadPolicy, file_key: str, content_type: str, *, tagging: str | None
+) -> UploadUrlResponse:
+    params = {"Bucket": policy.bucket_name, "Key": file_key, "ContentType": content_type}
+    # Signed into the URL: the PUT must send exactly these headers.
+    headers = {"Content-Type": content_type}
+    if tagging is not None:
+        params["Tagging"] = headers["x-amz-tagging"] = tagging
     upload_url = _signing_client().generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": policy.bucket_name,
-            "Key": file_key,
-            "ContentType": content_type,
-            "Tagging": _ORPHAN_TAGGING,
-        },
-        ExpiresIn=UPLOAD_URL_TTL_SECONDS,
+        "put_object", Params=params, ExpiresIn=UPLOAD_URL_TTL_SECONDS
     )
     return UploadUrlResponse(
         upload_url=upload_url,
         file_key=file_key,
         content_type=content_type,
-        # Both are signed into the URL: the PUT must send exactly these.
-        headers={"Content-Type": content_type, "x-amz-tagging": _ORPHAN_TAGGING},
+        headers=headers,
         expires_in=UPLOAD_URL_TTL_SECONDS,
     )
 

@@ -227,10 +227,19 @@ class EditedFileCreate(BaseModel):
 
     ``upload`` is the copy, just PUT through ``/sessions/upload-url``;
     ``source_file_key`` is the session file they opened, the deliverable
-    itself or an earlier copy of it."""
+    itself or an earlier copy of it. Sent again for a copy whose bytes were
+    replaced (``edited-files/upload-url``), it records the new size."""
 
     source_file_key: str = Field(..., min_length=1, max_length=512)
     upload: FileRef
+
+
+class EditedFileUploadUrlRequest(BaseModel):
+    """Replace the bytes of the edited copy ``file_key`` with ``size_bytes``
+    new ones. The per-file cap is checked where the URL is minted."""
+
+    file_key: str = Field(..., min_length=1, max_length=512)
+    size_bytes: int = Field(..., ge=0)
 
 
 class EditedFileResponse(BaseModel):

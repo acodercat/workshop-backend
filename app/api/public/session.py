@@ -91,6 +91,7 @@ from app.schemas.session import (
     CancelAcceptedResponse,
     EditedFileCreate,
     EditedFileResponse,
+    EditedFileUploadUrlRequest,
     ExpertReference,
     MessageCreate,
     MessageInput,
@@ -1897,7 +1898,7 @@ async def delete_share(
     response_model=EditedFileResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@limiter.limit("30/minute")
+@limiter.limit("60/minute")
 async def create_edited_file(
     request: Request,
     session_id: uuid.UUID,
@@ -1915,6 +1916,24 @@ async def create_edited_file(
     response = EditedFileResponse.model_validate(copy)
     await db.commit()
     return response
+
+
+@router.post("/sessions/{session_id}/edited-files/upload-url")
+@limiter.limit("60/minute")
+async def create_edited_file_upload_url(
+    request: Request,
+    session_id: uuid.UUID,
+    body: EditedFileUploadUrlRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(authenticate_and_get_user),
+) -> UploadUrlResponse:
+    """Mint a presigned PUT that replaces an edited copy's bytes — the
+    browser saving it again. ``POST /edited-files`` with the same copy then
+    records its new size. No quota check: the copy is already counted, and
+    the per-file cap still applies."""
+    return await edited_files.overwrite_url(
+        db, user_id=current_user.id, session_id=session_id, body=body
+    )
 
 
 @router.get(

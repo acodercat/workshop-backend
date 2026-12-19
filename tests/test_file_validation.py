@@ -137,6 +137,33 @@ def test_generate_upload_url_signs_a_put_with_the_content_type(s3):
     assert response.file_key.endswith("/report.pdf")
 
 
+def test_generate_overwrite_url_keeps_the_key_and_leaves_it_kept(s3):
+    response = file_storage.generate_overwrite_url(
+        "session-files/a/deck (edited).pptx",
+        1,
+        file_storage.SESSION_FILE_POLICY,
+    )
+
+    _, params, _ = _presign_call(s3)
+    # No orphan tag: the object is already kept, and a tagged PUT would
+    # hand it to the lifecycle rule.
+    assert "Tagging" not in params
+    assert params["Key"] == response.file_key == "session-files/a/deck (edited).pptx"
+    assert response.headers == {"Content-Type": params["ContentType"]}
+    assert params["ContentType"].endswith("presentationml.presentation")
+
+
+def test_generate_overwrite_url_refuses_past_the_cap(s3):
+    with pytest.raises(file_storage.FileTooLargeError):
+        file_storage.generate_overwrite_url(
+            "session-files/a/x.docx",
+            file_storage.SESSION_FILE_POLICY.max_bytes + 1,
+            file_storage.SESSION_FILE_POLICY,
+        )
+
+    s3.generate_presigned_url.assert_not_called()
+
+
 def test_generate_upload_url_accepts_any_extension(s3):
     # Uploads are no longer gated on extension. An unknown one still mints a
     # URL; it just carries the inert generic Content-Type, which is what
